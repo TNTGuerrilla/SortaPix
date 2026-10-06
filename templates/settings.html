@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+
+{% block title %}SortaPix - Settings{% endblock %}
+
+{% block content %}
+<div class="settings-header" style="margin-bottom: 32px;">
+    <h1 style="font-family: 'Google Sans', sans-serif; font-weight: 500; font-size: 28px; margin-bottom: 8px;">Settings</h1>
+    <p style="color: var(--text-muted);">Configure your neural network paths</p>
+    <p style="color: var(--accent-primary); font-size: 13px; margin-top: 8px; font-weight: 500;">
+        <span class="material-symbols-outlined" style="font-size: 16px; vertical-align: middle;">info</span>
+        Note: The folder browser only works when accessing this site from the host machine.
+    </p>
+    <p style="color: var(--text-muted); font-size: 13px; margin-top: 4px;">
+        <span class="material-symbols-outlined" style="font-size: 16px; vertical-align: middle;">restart_alt</span>
+        The scan folder applies immediately. The other paths take effect after a restart.
+    </p>
+</div>
+
+<div class="settings-card" style="background: var(--bg-secondary); border: 1px solid var(--wireframe); border-radius: 16px; padding: 32px; max-width: 800px;">
+    <form method="post" action="/settings" style="display: flex; flex-direction: column; gap: 24px;">
+        <div class="form-group">
+            <label style="display: block; margin-bottom: 8px; font-weight: 500; color: var(--text-secondary);">Upload Temp Folder</label>
+            <div style="display: flex; gap: 8px;">
+                <input type="text" id="upload_dir" name="upload_dir" value="{{ settings['UPLOAD_DIR'] }}" 
+                    style="flex: 1; background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px; padding: 12px; color: var(--text-primary);">
+                <button type="button" class="icon-btn" onclick="selectFolder('upload_dir')" style="background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px;">
+                    <span class="material-symbols-outlined">folder_open</span>
+                </button>
+            </div>
+        </div>
+
+        <div class="form-group">
+            <label style="display: block; margin-bottom: 8px; font-weight: 500; color: var(--text-secondary);">Permanent Media Directory</label>
+            <div style="display: flex; gap: 8px;">
+                <input type="text" id="media_dir" name="media_dir" value="{{ settings['PERMANENT_MEDIA_DIR'] }}"
+                    style="flex: 1; background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px; padding: 12px; color: var(--text-primary);">
+                <button type="button" class="icon-btn" onclick="selectFolder('media_dir')" style="background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px;">
+                    <span class="material-symbols-outlined">folder_open</span>
+                </button>
+            </div>
+        </div>
+
+        <div class="form-group">
+            <label style="display: block; margin-bottom: 8px; font-weight: 500; color: var(--text-secondary);">Thumbnail Output Directory</label>
+            <div style="display: flex; gap: 8px;">
+                <input type="text" id="thumb_dir" name="thumb_dir" value="{{ settings['THUMBNAIL_DIR'] }}"
+                    style="flex: 1; background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px; padding: 12px; color: var(--text-primary);">
+                <button type="button" class="icon-btn" onclick="selectFolder('thumb_dir')" style="background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px;">
+                    <span class="material-symbols-outlined">folder_open</span>
+                </button>
+            </div>
+        </div>
+
+        <div class="form-group">
+            <label style="display: block; margin-bottom: 8px; font-weight: 500; color: var(--text-secondary);">Network Scan Folder</label>
+            <div style="display: flex; gap: 8px;">
+                <input type="text" id="scan_dir" name="scan_dir" value="{{ settings['NETWORK_SCAN_DIR'] }}"
+                    style="flex: 1; background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px; padding: 12px; color: var(--text-primary);">
+                <button type="button" class="icon-btn" onclick="selectFolder('scan_dir')" style="background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px;">
+                    <span class="material-symbols-outlined">folder_open</span>
+                </button>
+            </div>
+        </div>
+
+        <div class="form-group">
+            <label style="display: block; margin-bottom: 8px; font-weight: 500; color: var(--text-secondary);">Tesseract Path (OCR)</label>
+            <div style="display: flex; gap: 8px;">
+                <input type="text" id="tesseract_path" name="tesseract_path" value="{{ settings.get('TESSERACT_PATH') or '' }}"
+                    placeholder="e.g. C:\Program Files\Tesseract-OCR\tesseract.exe"
+                    style="flex: 1; background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px; padding: 12px; color: var(--text-primary);">
+                <button type="button" class="icon-btn" onclick="selectFolder('tesseract_path')" style="background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px;">
+                    <span class="material-symbols-outlined">folder_open</span>
+                </button>
+            </div>
+        </div>
+
+        <div class="form-group">
+            <label for="embedding_search" style="display: block; margin-bottom: 8px; font-weight: 500; color: var(--text-secondary);">Description Search</label>
+            <select id="embedding_search" name="embedding_search"
+                style="width: 100%; background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px; padding: 12px; color: var(--text-primary);">
+                {% for value, label in [("off", "Off"), ("light", "Light (fastest, for low-end PCs)"), ("standard", "Standard"), ("large", "Large (slowest, needs 7 GB or more of RAM)")] %}
+                <option value="{{ value }}" {% if embedding_size == value %}selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+            </select>
+            <p style="margin-top: 8px; font-size: 13px; color: var(--text-muted);">Search by describing a photo, in any language. Takes effect after restarting SortaPix. Changing the size rebuilds the search index in the background. Off removes the search index.</p>
+        </div>
+
+        <div style="margin-top: 12px; display: flex; justify-content: flex-end;">
+            <button type="submit" style="background: var(--accent-primary); color: var(--bg-primary); font-weight: 600; padding: 12px 32px; border-radius: 24px; border: none; cursor: pointer; transition: transform 0.2s;">
+                Save Changes
+            </button>
+        </div>
+    </form>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    async function selectFolder(inputId) {
+        // Tesseract is a file, the rest are folders
+        const mode = (inputId === 'tesseract_path') ? 'file' : 'folder';
+        
+        try {
+            const response = await fetch(`/api/browse?mode=${mode}`);
+            const data = await response.json();
+            
+            if (data.path) {
+                // Normalize slashes for Windows consistency
+                document.getElementById(inputId).value = data.path.replace(/\//g, '\\');
+            } else if (data.error) {
+                customAlert("Failed to open browser: " + data.error, "Error");
+            }
+        } catch (err) {
+            console.error(err);
+            customAlert("Browser could not be opened. Ensure you are on the host machine.", "Error");
+        }
+    }
+</script>
+{% endblock %}

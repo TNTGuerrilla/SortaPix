@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+
+{% block title %}SortaPix - People{% endblock %}
+
+{% block content %}
+<div class="people-header" style="margin-bottom: 32px;">
+    <h1 style="font-family: 'Google Sans', sans-serif; font-weight: 500; font-size: 28px; margin-bottom: 8px;">People</h1>
+    <p style="color: var(--text-muted);">Faces identified by the neural network</p>
+</div>
+
+<div class="people-grid">
+    {% for person in people %}
+    <a href="/people/{{ person.name }}" class="person-card">
+        <img src="{{ person.thumb }}" alt="{{ person.name }}" class="person-thumb" onerror="this.src='/static/video-placeholder.png'">
+        <span class="person-name">{{ person.name }}</span>
+    </a>
+    {% endfor %}
+</div>
+
+{% if not people %}
+<div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 50vh; color: var(--text-muted);">
+    <span class="material-symbols-outlined" style="font-size: 64px; margin-bottom: 16px;">face_retouching_off</span>
+    <p>No faces detected yet. Scan your media to begin.</p>
+</div>
+{% endif %}
+
+{% endblock %}

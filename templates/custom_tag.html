@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+
+{% block title %}SortaPix - {{ tag.name if tag else "Custom Tag" }}{% endblock %}
+
+{% block content %}
+<div class="custom-tag-page">
+{% if not tag %}
+    <p class="tag-empty">That custom tag does not exist. <a href="/custom_tags">Back to Custom Tags</a></p>
+{% else %}
+    <div class="results-header" style="margin-bottom: 16px;">
+        <a href="/custom_tags" class="custom-tag-back">Custom Tags</a>
+        <h1 style="font-family: 'Google Sans', sans-serif; font-weight: 500; font-size: 28px; margin: 8px 0;">{{ tag.name }}</h1>
+        <form id="phrase-form" class="custom-tag-form">
+            <input id="phrase-input" type="text" maxlength="200" value="{{ tag.phrase }}" aria-label="Description">
+            <button type="submit">Save description</button>
+            <button type="button" id="delete-tag" class="danger">Delete tag</button>
+        </form>
+        <p id="ct-status" class="search-status" style="color: var(--text-muted); font-size: 14px;"></p>
+        <p id="ct-count" style="color: var(--text-secondary); font-size: 14px;"></p>
+    </div>
+
+    <h3 class="ct-subheading">Examples</h3>
+    <div id="ct-examples" class="ct-examples"></div>
+
+    <h3 class="ct-subheading">Best matches first. Press "Line here" on the last photo that should have the tag.</h3>
+    <div id="ct-grid" class="ct-grid"></div>
+{% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+{% if tag %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const tagId = {{ tag.id }};
+    const grid = document.getElementById("ct-grid");
+    const examples = document.getElementById("ct-examples");
+    const isVideo = p => /\.(mp4|mov|avi|mkv)$/i.test(p);
+    const thumbUrl = p => `/${isVideo(p) ? "video_thumb" : "image_thumb"}?path=${encodeURIComponent(p)}`;
+
+    async function post(url, body) {
+        const res = await fetch(url, {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || res.statusText);
+        return data;
+    }
+
+    function thumb(path) {
+        const img = document.createElement("img");
+        img.loading = "lazy";
+        img.alt = "";
+        img.src = thumbUrl(path);
+        img.addEventListener("click", () => openMedia(path, isVideo(path), {}));
+        return img;
+    }
+
+    async function load() {
+        const res = await fetch(`/api/custom_tags/${tagId}/ranking`);
+        const data = await res.json();
+        if (!res.ok) { customAlert("Error: " + (data.error || res.statusText)); return; }
+
+        document.getElementById("ct-status").textContent = data.pending
+            ? "This tag has nothing to rank yet. It needs description search, a description the model has embedded, or a boxed example."
+            : (data.status || "");
+        document.getElementById("ct-count").textContent = !data.has_line
+            ? "No line yet, so nothing is tagged. Choose where the tag stops below."
+            : `${data.above_count} photo${data.above_count === 1 ? "" : "s"} above the line.`;
+
+        examples.innerHTML = "";
+        if (!data.examples.length) {
+            const none = document.createElement("span");
+            none.className = "tag-empty";
+            none.textContent = "No boxed examples. Use \"Tag an object\" on a photo to add one.";
+            examples.appendChild(none);
+        }
+        data.examples.forEach(ex => {
+            const item = document.createElement("div");
+            item.className = "ct-example";
+            const remove = document.createElement("button");
+            remove.type = "button";
+            remove.className = "tag-chip-action";
+            remove.title = "Remove example";
+            remove.setAttribute("aria-label", "Remove example");
+            remove.innerHTML = `<span class="material-symbols-outlined">close</span>`;
+            remove.addEventListener("click", async () => {
+                const res = await fetch(`/api/custom_tag_examples/${ex.id}`, { method: "DELETE" });
+                if (!res.ok) { customAlert("Could not remove the example."); return; }
+                load();
+            });
+            item.append(thumb(ex.path), remove);
+            examples.appendChild(item);
+        });
+
+        grid.innerHTML = "";
+        const divider = () => {
+            const line = document.createElement("div");
+            line.className = "ct-divider";
+            line.textContent = "Line: photos above are tagged";
+            return line;
+        };
+        if (data.line_after === -1 && data.items.length) grid.appendChild(divider());
+        data.items.forEach((item, index) => {
+            const cell = document.createElement("div");
+            cell.className = "ct-item" + (item.removed ? " removed" : "");
+            cell.appendChild(thumb(item.path));
+            if (item.removed) {
+                const badge = document.createElement("span");
+                badge.className = "ct-badge";
+                badge.textContent = "removed";
+                cell.appendChild(badge);
+            } else {
+                const lineBtn = document.createElement("button");
+                lineBtn.type = "button";
+                lineBtn.className = "ct-line-btn";
+                lineBtn.textContent = "Line here";
+                lineBtn.addEventListener("click", async () => {
+                    try { await post(`/api/custom_tags/${tagId}/line`, { media_id: item.media_id }); load(); }
+                    catch (err) { customAlert("Error: " + err.message); }
+                });
+                cell.appendChild(lineBtn);
+            }
+            grid.appendChild(cell);
+            if (data.line_after === index) grid.appendChild(divider());
+        });
+    }
+
+    document.getElementById("phrase-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        try { await post(`/api/custom_tags/${tagId}`, { phrase: document.getElementById("phrase-input").value }); load(); }
+        catch (err) { customAlert("Error: " + err.message); }
+    });
+
+    document.getElementById("delete-tag").addEventListener("click", async () => {
+        if (!await customConfirm("Delete this custom tag? Photos you tagged or confirmed yourself keep it.", "Delete Tag")) return;
+        const res = await fetch(`/api/custom_tags/${tagId}`, { method: "DELETE" });
+        if (!res.ok) { customAlert("Could not delete the tag."); return; }
+        window.location.href = "/custom_tags";
+    });
+
+    load().catch(err => { console.error(err); customAlert("Could not load this tag."); });
+});
+</script>
+{% endif %}
+{% endblock %}

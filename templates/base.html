@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}SortaPix{% endblock %}</title>
+
+    <!-- Fonts & Icons -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" />
+
+    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.1/cropper.min.css">
+    <link rel="icon" type="image/x-icon" href="/static/favicon.ico">
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.1/cropper.min.js"></script>
+    <script>
+        // Default to the dark theme
+        if (localStorage.getItem("theme") === "light") {
+            document.documentElement.classList.remove("dark");
+        } else {
+            document.documentElement.classList.add("dark");
+        }
+    </script>
+    <script src="/static/theme.js" defer></script>
+    {% block scripts %}{% endblock %}
+</head>
+
+<body class="dark">
+    <div class="app-container">
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div class="logo-area">
+                <span class="material-symbols-outlined logo-icon">hub</span>
+                <span class="logo-text">SortaPix</span>
+            </div>
+
+            <nav class="nav-menu">
+                <a href="/" class="nav-item {% if request.path == '/' %}active{% endif %}">
+                    <span class="material-symbols-outlined">image</span>
+                    <span class="nav-label">Photos</span>
+                </a>
+                <a href="/map" class="nav-item {% if 'map' in request.path %}active{% endif %}">
+                    <span class="material-symbols-outlined">map</span>
+                    <span class="nav-label">Map</span>
+                </a>
+
+                <div class="nav-divider"></div>
+
+                <a href="/albums" class="nav-item {% if 'albums' in request.path %}active{% endif %}">
+                    <span class="material-symbols-outlined">photo_album</span>
+                    <span class="nav-label">Albums</span>
+                </a>
+                <a href="/people" class="nav-item {% if 'people' in request.path %}active{% endif %}">
+                    <span class="material-symbols-outlined">face</span>
+                    <span class="nav-label">People</span>
+                </a>
+                <a href="/custom_tags" class="nav-item {% if 'custom_tags' in request.path %}active{% endif %}">
+                    <span class="material-symbols-outlined">sell</span>
+                    <span class="nav-label">Custom Tags</span>
+                </a>
+
+                <div class="nav-divider"></div>
+
+                <a href="/settings" class="nav-item {% if 'settings' in request.path %}active{% endif %}">
+                    <span class="material-symbols-outlined">settings</span>
+                    <span class="nav-label">Settings</span>
+                </a>
+            </nav>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <!-- Top Bar -->
+            <header class="top-bar">
+                <div class="search-container">
+                    <div class="search-bar">
+                        <span class="material-symbols-outlined search-icon">search</span>
+                        <form action="/search" method="get" style="flex: 1; margin: 0; display: flex;">
+                            <input type="text" name="q" placeholder="Search tags, people, or describe a photo"
+                                value="{{ request.query_params.get('q', '') }}">
+                        </form>
+                    </div>
+                </div>
+
+                <div class="top-actions">
+                    <button id="select-btn" class="icon-btn" title="Select photos" onclick="toggleSelectMode()" hidden>
+                        <span class="material-symbols-outlined">check_box</span>
+                    </button>
+                    <button id="scan-btn" class="icon-btn" title="Detect New Media">
+                        <span class="material-symbols-outlined">sync</span>
+                    </button>
+                    <button id="toggle-theme" class="icon-btn" title="Toggle Theme">
+                        <span class="material-symbols-outlined">dark_mode</span>
+                    </button>
+                    <div class="profile-avatar">
+                        <span>B</span>
+                    </div>
+                </div>
+            </header>
+
+            <div class="content-area">
+                {% block content %}{% endblock %}
+                <div id="sentinel" style="height: 50px; width: 100%; text-align: center; padding: 20px; color: var(--text-muted);">
+                    <span class="loader hidden">Loading...</span>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Media Viewer Modal (Global) -->
+    <div id="media-modal" class="modal" onclick="closeMedia()">
+        <span class="material-symbols-outlined modal-close" onclick="closeMedia()">close</span>
+        <div id="modal-container" class="modal-container" onclick="event.stopPropagation()">
+            <div id="media-view" class="media-view">
+                <!-- Media content injected via JS -->
+            </div>
+            <div id="media-sidebar" class="media-sidebar">
+                <div id="sidebar-content">
+                    <!-- Metadata injected via JS -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Dialog Modal (Alert/Confirm/Prompt) -->
+    <div id="dialog-modal" class="modal" style="z-index: 2000;">
+        <div class="modal-container" style="max-width: 400px; height: auto; padding: 24px; flex-direction: column;" onclick="event.stopPropagation()">
+            <h2 id="dialog-title" style="margin-bottom: 16px; font-size: 20px;"></h2>
+            <p id="dialog-message" style="color: var(--text-secondary); margin-bottom: 24px;"></p>
+            
+            <div id="dialog-input-container" class="hidden" style="margin-bottom: 24px;">
+                <input type="text" id="dialog-input" style="width: 100%; padding: 12px; background: var(--bg-secondary); border: 1px solid var(--wireframe); color: var(--text-primary); border-radius: 4px;">
+            </div>
+            
+            <div style="display: flex; justify-content: flex-end; gap: 12px;">
+                <button id="dialog-cancel" style="background: none; border: none; color: var(--text-secondary); cursor: pointer; padding: 8px 16px;">Cancel</button>
+                <button id="dialog-confirm" class="icon-btn" style="width: auto; padding: 0 24px; border-radius: 8px; background: var(--accent-primary); color: var(--bg-primary); font-weight: 500;">OK</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Crop Modal -->
+    <div id="crop-modal" class="modal" style="z-index: 2100;">
+        <div class="modal-container" style="max-width: 600px; height: auto; padding: 24px; flex-direction: column;" onclick="event.stopPropagation()">
+            <h2 style="margin-bottom: 16px; font-size: 20px;">Adjust Image</h2>
+            <div style="width: 100%; height: 400px; background: #000; margin-bottom: 24px; border-radius: 8px; overflow: hidden;">
+                <img id="crop-image" style="max-width: 100%;">
+            </div>
+            <div style="display: flex; justify-content: flex-end; gap: 12px;">
+                <button onclick="closeCropModal()" style="background: none; border: none; color: var(--text-secondary); cursor: pointer; padding: 8px 16px;">Cancel</button>
+                <button id="crop-confirm" class="icon-btn" style="width: auto; padding: 0 24px; border-radius: 8px; background: var(--accent-primary); color: var(--bg-primary); font-weight: 500;">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Snackbar -->
+    <div id="snackbar"></div>
+
+    <!-- Drag Drop Overlay -->
+    <div id="drag-overlay">
+        <span class="material-symbols-outlined icon">cloud_upload</span>
+        <span class="text">Drop files to upload</span>
+    </div>
+
+    <script src="/static/dialogs.js"></script>
+    <script src="/static/modal.js"></script>
+    <script src="/static/options.js"></script>
+    <script src="/static/select.js"></script>
+    <script>
+        // Drag and Drop Logic
+        const dragOverlay = document.getElementById('drag-overlay');
+        let dragCounter = 0;
+
+        document.body.addEventListener('dragenter', (e) => {
+            e.preventDefault();
+            dragCounter++;
+            dragOverlay.classList.add('active');
+        });
+
+        document.body.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            dragCounter--;
+            if (dragCounter === 0) {
+                dragOverlay.classList.remove('active');
+            }
+        });
+
+        document.body.addEventListener('dragover', (e) => {
+            e.preventDefault();
+        });
+
+        document.body.addEventListener('drop', async (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            dragCounter = 0;
+            dragOverlay.classList.remove('active');
+
+            const files = e.dataTransfer.files;
+            if (files.length > 0) {
+                handleFiles(files);
+            }
+        });
+
+        async function handleFiles(files) {
+            let successCount = 0;
+            let failCount = 0;
+
+            showToast(`Uploading ${files.length} files...`);
+
+            for (let i = 0; i < files.length; i++) {
+                const formData = new FormData();
+                formData.append('file', files[i]);
+
+                try {
+                    const response = await fetch('/upload', {
+                        method: 'POST',
+                        body: formData
+                    });
+
+                    if (response.ok) {
+                        successCount++;
+                    } else {
+                        failCount++;
+                    }
+                } catch (error) {
+                    console.error('Upload error:', error);
+                    failCount++;
+                }
+            }
+
+            if (failCount === 0) {
+                showToast(`Successfully uploaded ${successCount} files.`);
+            } else {
+                showToast(`Uploaded ${successCount}, failed ${failCount}.`);
+            }
+            
+            // The upload endpoint triggers processing, and its websocket update
+            // prepends each new item to the gallery.
+        }
+    </script>
+    <script>
+        // Centralized Lazy Loading Logic
+        (function() {
+            let loading = false;
+            let hasMore = true;
+            const sentinel = document.getElementById('sentinel');
+            const loader = sentinel ? sentinel.querySelector('.loader') : null;
+
+            if (!sentinel) return;
+
+            // Only the pages /search_lazy can continue: the gallery, a search,
+            // and a person. Album and nearby pages render everything at once.
+            const pagePath = window.location.pathname;
+            const pageQuery = new URL(window.location.href).searchParams.get('q') || '';
+            const pageSimilar = new URL(window.location.href).searchParams.get('path') || '';
+            const pagePerson = pagePath.match(/^\/people\/(.+)/);
+            if (!(pagePath === '/' || pagePerson || (pagePath === '/search' && pageQuery.trim())
+                || (pagePath === '/similar' && pageSimilar))) return;
+
+            // The next page starts after what is on screen: the server-rendered
+            // items, then what each response actually returned. A short page
+            // (Tagged only while description search starts up) must not be
+            // followed by a request past results the user has not seen.
+            const startContainer = document.querySelector('.gallery-container');
+            let offset = startContainer ? startContainer.querySelectorAll('.gallery .thumb').length : 0;
+
+            const observer = new IntersectionObserver(async (entries) => {
+                if (entries[0].isIntersecting && !loading && hasMore) {
+                    // Only run if there's a gallery-container and we're not on a page that shouldn't lazy load (like settings)
+                    const container = document.querySelector('.gallery-container');
+                    if (!container) return;
+
+                    loading = true;
+                    if (loader) loader.classList.remove('hidden');
+                    
+                    try {
+                        const url = new URL(window.location.href);
+                        const q = url.searchParams.get('q') || '';
+                        const path = window.location.pathname;
+                        
+                        let fetchUrl = `/search_lazy?offset=${offset}&q=${encodeURIComponent(q)}`;
+                        
+                        // Handle person profile pages specifically if needed
+                        const personMatch = path.match(/\/people\/(.+)/);
+                        if (personMatch) {
+                            const personName = decodeURIComponent(personMatch[1]);
+                            fetchUrl = `/search_lazy?offset=${offset}&person=${encodeURIComponent(personName)}`;
+                        }
+                        if (path === '/similar') {
+                            fetchUrl = `/similar_lazy?offset=${offset}&path=${encodeURIComponent(url.searchParams.get('path') || '')}`;
+                        }
+
+                        const response = await fetch(fetchUrl);
+                        if (!response.ok) throw new Error('Network response was not ok');
+                        
+                        const data = await response.json();
+                        
+                        const returned = (data || []).reduce((n, group) => n + group.paths.length, 0);
+                        if (returned > 0) {
+                            renderGroups(data);
+                            offset += returned;
+                        } else {
+                            hasMore = false;
+                            sentinel.innerHTML = "<div style='padding: 20px; color: var(--text-muted);'>End of gallery</div>";
+                        }
+                    } catch (error) {
+                        console.error('Error loading more media:', error);
+                    } finally {
+                        loading = false;
+                        if (loader) loader.classList.add('hidden');
+                    }
+                }
+            }, { rootMargin: '400px' });
+
+            observer.observe(sentinel);
+
+            function renderGroups(groups) {
+                const container = document.querySelector('.gallery-container');
+                if (!container) return;
+
+                groups.forEach(group => {
+                    let lastGroup = container.querySelector('.date-group:last-of-type');
+                    let lastDate = lastGroup ? lastGroup.querySelector('.date-label').textContent.trim() : null;
+
+                    let gallery;
+                    if (lastDate === group.date) {
+                        gallery = lastGroup.querySelector('.gallery');
+                    }
+                    else {
+                        const groupDiv = document.createElement('div');
+                        groupDiv.className = 'date-group';
+                        // The label can be an album name: set it as text.
+                        const label = document.createElement('div');
+                        label.className = 'date-label';
+                        label.textContent = group.date;
+                        gallery = document.createElement('div');
+                        gallery.className = 'gallery';
+                        groupDiv.append(label, gallery);
+                        container.appendChild(groupDiv);
+                    }
+
+                    group.paths.forEach(path => {
+                        gallery.appendChild(createThumb(path, group.is_album, group.person_name, (group.stacks || {})[path] || []));
+                    });
+                });
+            }
+
+            function createThumb(path, isAlbumGroup = false, personName = null, stack = []) {
+                const isVideo = /\.(mp4|mov|avi|mkv)$/i.test(path);
+                const normalizedPath = path.replace(/\\/g, '/');
+                const encodedPath = encodeURIComponent(normalizedPath);
+
+                const div = document.createElement('div');
+                div.className = 'thumb';
+                div.dataset.path = normalizedPath;
+                div.dataset.stack = JSON.stringify(stack);
+                
+                let options = {};
+                if (isAlbumGroup) {
+                    const lastGroup = document.querySelector('.date-group:last-of-type .date-label');
+                    options.album = lastGroup ? lastGroup.textContent.trim() : '';
+                }
+                if (personName) {
+                    options.person = personName;
+                } else {
+                    // Try to get person from URL if on profile
+                    const match = window.location.pathname.match(/\/people\/(.+)/);
+                    if (match) options.person = decodeURIComponent(match[1]);
+                }
+
+                div.onclick = () => openMedia(encodedPath, isVideo, options);
+                
+                fillThumb(div, normalizedPath, isVideo);
+                if (stack.length) {
+                    const badge = document.createElement('div');
+                    badge.className = 'stack-badge';
+                    badge.title = `${stack.length + 1} photos stacked`;
+                    const icon = document.createElement('span');
+                    icon.className = 'material-symbols-outlined';
+                    icon.style.fontSize = '16px';
+                    icon.textContent = 'stacks';
+                    badge.append(icon, String(stack.length + 1));
+                    div.insertBefore(badge, div.querySelector('.thumb-overlay'));
+                }
+                return div;
+            }
+        })();
+    </script>
+    <script>
+        function openMedia(path, isVideo, options = {}) {
+            if (typeof showModal === 'function') {
+                showModal(decodeURIComponent(path), isVideo, options);
+            } else {
+                console.error("showModal function not found. Is modal.js loaded?");
+            }
+        }
+        function closeMedia() {
+            if (typeof closeModal === 'function') {
+                closeModal();
+            }
+        }
+    </script>
+
+    <script>
+        const scanBtn = document.getElementById("scan-btn");
+        if (scanBtn) {
+            scanBtn.onclick = async () => {
+                scanBtn.classList.add("spinning");
+                try {
+                    const res = await fetch("/scan");
+                    const data = await res.json();
+                    showToast(data.status || "Scan initiated");
+                } catch (err) {
+                    showToast("Failed to start scan");
+                } finally {
+                    setTimeout(() => scanBtn.classList.remove("spinning"), 2000);
+                }
+            };
+        }
+
+        function showToast(message) {
+            const x = document.getElementById("snackbar");
+            x.innerText = message;
+            x.className = "show";
+            setTimeout(function () { x.className = x.className.replace("show", ""); }, 3000);
+        }
+    </script>
+</body>
+
+</html>

@@ -1,0 +1,38 @@
+fastapi==0.115.14
+pillow==11.3.0
+starlette==0.46.2
+uvicorn==0.35.0
+python-multipart==0.0.20
+websockets==15.0.1
+click==8.2.1
+pydantic==2.11.7
+httpx==0.28.1
+opencv-contrib-python==4.13.0.92
+# Ultralytics and albumentations pull in the plain and headless OpenCV builds,
+# which install the same cv2 module. Pinned to the contrib version so all
+# three agree instead of pip choosing a newer major for two of them.
+opencv-python==4.13.0.92
+opencv-python-headless==4.13.0.92
+# 2.3.5 or newer is needed for Ultralytics on macOS, and needs Python 3.11+.
+numpy==2.3.5
+torch==2.9.1
+torchvision==0.24.1
+pytesseract==0.3.13
+rich==14.2.0
+typer==0.21.0
+psutil==7.2.1
+ultralytics==8.4.161
+# Ultralytics' text models (ultralytics/nn/text_model.py) import clip, and
+# auto-install it from this same URL on first use if it is missing, which
+# needs git and network access. Listed explicitly so it installs with
+# everything else instead of surprising an offline first run.
+clip @ git+https://github.com/ultralytics/CLIP.git
+insightface==0.7.3
+matplotlib==3.10.8
+onnxruntime==1.23.2
+websockets==15.0.1
+# Description search: SigLIP 2 through open_clip. open_clip builds SigLIP 2's
+# tokenizer through transformers, which is only imported when a search runs.
+open_clip_torch==3.3.0
+transformers==5.17.0
+pytest==9.1.1

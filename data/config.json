@@ -1,0 +1,7 @@
+{
+    "UPLOAD_DIR": "./data/uploads_temp",
+    "PERMANENT_MEDIA_DIR": "./media",
+    "THUMBNAIL_DIR": "./static/thumbs",
+    "NETWORK_SCAN_DIR": "./media",
+    "TESSERACT_PATH": "C:\\Program Files\\Tesseract-OCR\\tesseract.exe"
+}

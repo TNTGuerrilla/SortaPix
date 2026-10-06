@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+{% from "_thumb.html" import thumb %}
+
+{% block title %}SortaPix - {{ person_name }}{% endblock %}
+
+{% block content %}
+<div class="gallery-container">
+    <div class="profile-header" style="margin-bottom: 32px; display: flex; align-items: center; justify-content: space-between;">
+        <div style="display: flex; align-items: center; gap: 24px;">
+            <a href="/people" class="icon-btn" style="background: var(--bg-secondary); border: 1px solid var(--wireframe);">
+                <span class="material-symbols-outlined">arrow_back</span>
+            </a>
+            <div style="display: flex; align-items: center; gap: 16px;">
+                <img id="profile-pic-header" src="/api/person_avatar/{{ person_name | urlencode }}" 
+                     style="width: 64px; height: 64px; border-radius: 50%; object-fit: cover; border: 2px solid var(--wireframe);"
+                     onerror="this.src='/static/video-placeholder.png'">
+                <div>
+                    <h1 style="font-family: 'Google Sans', sans-serif; font-weight: 500; font-size: 28px; margin-bottom: 4px;">{{ person_name }}</h1>
+                    <p style="color: var(--text-muted);">Media featuring this person</p>
+                </div>
+            </div>
+        </div>
+        
+        <div style="display: flex; gap: 12px;">
+            <button class="icon-btn" onclick="renamePerson({{ person_name | tojson | forceescape }})" title="Rename or Merge this person" style="width: auto; padding: 0 16px; border-radius: 8px; background: var(--bg-secondary); border: 1px solid var(--wireframe); gap: 8px;">
+                <span class="material-symbols-outlined" style="font-size: 20px;">edit</span>
+                <span style="font-size: 14px; font-weight: 500;">Rename</span>
+            </button>
+            <button class="icon-btn" onclick="openMergeModal({{ person_name | tojson | forceescape }})" title="Merge another person into this one" style="width: auto; padding: 0 16px; border-radius: 8px; background: var(--bg-secondary); border: 1px solid var(--wireframe); gap: 8px;">
+                <span class="material-symbols-outlined" style="font-size: 20px;">merge</span>
+                <span style="font-size: 14px; font-weight: 500;">Merge</span>
+            </button>
+            <a href="/export_person/{{ person_name | urlencode }}" class="icon-btn" title="Download all media for this person" style="width: auto; padding: 0 16px; border-radius: 8px; background: var(--bg-secondary); border: 1px solid var(--wireframe); gap: 8px; text-decoration: none;">
+                <span class="material-symbols-outlined" style="font-size: 20px;">download</span>
+                <span style="font-size: 14px; font-weight: 500;">Download All</span>
+            </a>
+        </div>
+    </div>
+
+    {% if grouped_results %}
+        {% for group in grouped_results %}
+        <div class="date-group">
+            <div class="date-label">{{ group.date }}</div>
+            <div class="gallery">
+                {% for path in group.paths %}
+                {{ thumb(path, group.stacks.get(path) if group.stacks else None, {"person": person_name}) }}
+                {% endfor %}
+            </div>
+        </div>
+        {% endfor %}
+    {% else %}
+        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 50vh; color: var(--text-muted);">
+            <span class="material-symbols-outlined" style="font-size: 64px; margin-bottom: 16px;">no_photography</span>
+            <p>No media found for this person.</p>
+        </div>
+    {% endif %}
+</div>
+
+<!-- Merge Person Modal -->
+<div id="merge-modal" class="modal" onclick="closeMergeModal()">
+    <div class="modal-container" style="max-width: 600px; height: auto; padding: 24px; flex-direction: column;" onclick="event.stopPropagation()">
+        <h2 style="margin-bottom: 16px; font-size: 20px;">Merge {{ person_name }} into...</h2>
+        <p style="color: var(--text-secondary); margin-bottom: 24px;">Select the person you want to merge <strong>{{ person_name }}</strong> into. {{ person_name }} will be deleted and all media moved to the selected person.</p>
+        
+        <input type="text" id="merge-search" placeholder="Search people..." style="width: 100%; padding: 12px; margin-bottom: 16px; background: var(--bg-secondary); border: 1px solid var(--wireframe); color: var(--text-primary); border-radius: 4px;">
+        
+        <div id="merge-list" class="merge-grid">
+            <!-- Populated via JS -->
+            <p>Loading people...</p>
+        </div>
+        
+        <div style="display: flex; justify-content: flex-end; margin-top: 24px;">
+            <button onclick="closeMergeModal()" style="background: none; border: none; color: var(--text-secondary); cursor: pointer; padding: 8px 16px;">Cancel</button>
+        </div>
+    </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+    // Merge Modal Logic
+    let allPeople = [];
+    const currentPerson = {{ person_name | tojson }};
+
+    function openMergeModal() {
+        const modal = document.getElementById("merge-modal");
+        modal.style.display = "flex";
+        
+        // Fetch people if not already loaded
+        if (allPeople.length === 0) {
+            fetch('/api/people')
+                .then(res => res.json())
+                .then(data => {
+                    allPeople = data.filter(p => p.name !== currentPerson); // Exclude self
+                    renderMergeList(allPeople);
+                });
+        } else {
+            renderMergeList(allPeople);
+        }
+    }
+
+    function closeMergeModal() {
+        document.getElementById("merge-modal").style.display = "none";
+        document.getElementById("merge-search").value = "";
+    }
+
+    function renderMergeList(people) {
+        const container = document.getElementById("merge-list");
+        container.innerHTML = "";
+        
+        if (people.length === 0) {
+            container.innerHTML = "<p style='color: var(--text-muted);'>No other people found.</p>";
+            return;
+        }
+
+        people.forEach(p => {
+            const card = document.createElement("div");
+            card.className = "merge-card";
+            card.onclick = () => confirmMerge(p.name);
+            
+            card.innerHTML = `
+                <img src="${p.thumb}" class="merge-thumb" onerror="this.src='/static/video-placeholder.png'">
+                <span class="merge-name">${p.name}</span>
+            `;
+            container.appendChild(card);
+        });
+    }
+
+    async function confirmMerge(targetName) {
+        if (await customConfirm(`Are you sure you want to merge "${currentPerson}" into "${targetName}"? "${currentPerson}" will be deleted. This cannot be undone.`)) {
+            fetch("/merge_people", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    source: currentPerson,
+                    target: targetName
+                })
+            }).then(res => res.json()).then(async data => {
+                await customAlert((data.message || "Merged successfully.") + (data.warning ? " " + data.warning : ""));
+                window.location.href = `/people/${encodeURIComponent(targetName)}`;
+            });
+        }
+    }
+
+    // Filter search
+    document.getElementById("merge-search").addEventListener("input", (e) => {
+        const term = e.target.value.toLowerCase();
+        const filtered = allPeople.filter(p => p.name.toLowerCase().includes(term));
+        renderMergeList(filtered);
+    });
+</script>
+{% endblock %}

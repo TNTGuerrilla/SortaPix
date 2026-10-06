@@ -1,0 +1,941 @@
+// static/modal.js
+
+let currentCropper = null;
+let currentGallery = {
+    paths: [],
+    stacks: [],
+    shownPath: null,
+    currentIndex: -1,
+    options: {}
+};
+
+function isVideoPath(path) {
+    return /\.(mp4|mov|avi|mkv)$/i.test(path);
+}
+
+function showModal(path, isVideo, options = {}) {
+    // The gallery on screen, as tiles: each tile's path and its folded stack.
+    // Rebuilt on every open so lazily loaded tiles are included.
+    const tiles = Array.from(document.querySelectorAll('.thumb[data-path]'));
+    currentGallery.paths = tiles.map(t => t.dataset.path);
+    currentGallery.stacks = tiles.map(t => {
+        try { return JSON.parse(t.dataset.stack || "[]"); } catch (e) { return []; }
+    });
+    currentGallery.currentIndex = currentGallery.paths.indexOf(path);
+    currentGallery.options = options;
+    renderModalContent(path, isVideo, options);
+}
+
+function renderModalContent(path, isVideo, options) {
+    // The photo on screen: a stack member picked in the strip, not always
+    // the tile at currentIndex.
+    currentGallery.shownPath = path;
+    const modal = document.getElementById("media-modal");
+    const mediaContainer = document.getElementById("media-view");
+    const sidebarContainer = document.getElementById("sidebar-content");
+    
+    if (!modal || !mediaContainer || !sidebarContainer) {
+        console.error("Modal elements not found!", { modal, mediaContainer, sidebarContainer });
+        return;
+    }
+
+    // Clear previous
+    mediaContainer.innerHTML = "";
+    sidebarContainer.innerHTML = "<p style='color: var(--text-secondary);'>Loading details...</p>";
+
+    // Add Navigation Buttons
+    const navOverlay = document.createElement("div");
+    navOverlay.className = "nav-overlay";
+    navOverlay.style.position = "absolute";
+    navOverlay.style.top = "0";
+    navOverlay.style.left = "0";
+    navOverlay.style.width = "100%";
+    navOverlay.style.height = "100%";
+    navOverlay.style.pointerEvents = "none";
+    navOverlay.style.display = "flex";
+    navOverlay.style.justifyContent = "space-between";
+    navOverlay.style.alignItems = "center";
+    navOverlay.style.padding = "0 20px";
+    
+    const prevBtn = document.createElement("button");
+    prevBtn.className = "nav-btn";
+    prevBtn.innerHTML = "<span class='material-symbols-outlined'>arrow_back_ios</span>";
+    prevBtn.onclick = (e) => { e.stopPropagation(); prevMedia(); };
+    prevBtn.style.pointerEvents = "auto";
+    prevBtn.style.background = "rgba(0,0,0,0.5)";
+    prevBtn.style.border = "none";
+    prevBtn.style.color = "white";
+    prevBtn.style.borderRadius = "50%";
+    prevBtn.style.width = "48px";
+    prevBtn.style.height = "48px";
+    prevBtn.style.cursor = "pointer";
+    prevBtn.style.display = "flex";
+    prevBtn.style.alignItems = "center";
+    prevBtn.style.justifyContent = "center";
+    
+    const nextBtn = document.createElement("button");
+    nextBtn.className = "nav-btn";
+    nextBtn.innerHTML = "<span class='material-symbols-outlined'>arrow_forward_ios</span>";
+    nextBtn.onclick = (e) => { e.stopPropagation(); nextMedia(); };
+    nextBtn.style.pointerEvents = "auto";
+    nextBtn.style.background = "rgba(0,0,0,0.5)";
+    nextBtn.style.border = "none";
+    nextBtn.style.color = "white";
+    nextBtn.style.borderRadius = "50%";
+    nextBtn.style.width = "48px";
+    nextBtn.style.height = "48px";
+    nextBtn.style.cursor = "pointer";
+    nextBtn.style.display = "flex";
+    nextBtn.style.alignItems = "center";
+    nextBtn.style.justifyContent = "center";
+
+    if (currentGallery.currentIndex > 0) navOverlay.appendChild(prevBtn);
+    else navOverlay.appendChild(document.createElement("div")); // spacer
+
+    if (currentGallery.currentIndex < currentGallery.paths.length - 1) navOverlay.appendChild(nextBtn);
+    else navOverlay.appendChild(document.createElement("div")); // spacer
+
+    mediaContainer.appendChild(navOverlay);
+  
+    // 1. Load Media
+    try {
+        if (isVideo) {
+            const video = document.createElement("video");
+            video.controls = true;
+            video.autoplay = true;
+            video.playsInline = true;
+            
+            const source = document.createElement("source");
+            source.src = `/media_proxy?path=${encodeURIComponent(path)}`;
+            
+            const parts = path.split('.');
+            const ext = parts.length > 1 ? parts.pop().toLowerCase() : 'mp4';
+            source.type = `video/${ext === 'mkv' ? 'x-matroska' : ext}`;
+            
+            video.appendChild(source);
+            mediaContainer.appendChild(video);
+        } else {
+            const img = document.createElement("img");
+            img.alt = "media";
+            img.style.opacity = "0";
+            
+            img.addEventListener('load', () => {
+                img.style.transition = "opacity 0.3s ease";
+                img.style.opacity = "1";
+            });
+            
+            img.addEventListener('error', () => {
+                img.alt = "Failed to load image";
+                img.style.opacity = "1";
+            });
+            
+            img.src = `/media_proxy?path=${encodeURIComponent(path)}`;
+            mediaContainer.appendChild(img);
+        }
+        renderStackStrip(mediaContainer, path, isVideo);
+
+        modal.style.display = "flex";
+        document.body.style.overflow = "hidden";
+        
+        // 2. Fetch & Render Metadata (Sidebar)
+        fetchMetadata(path, sidebarContainer, options);
+
+    } catch (e) {
+        console.error("Error building modal content:", e);
+        customAlert("Failed to display media.", "Error");
+    }
+}
+
+function prevMedia() {
+    if (currentGallery.currentIndex > 0) {
+        currentGallery.currentIndex--;
+        const path = currentGallery.paths[currentGallery.currentIndex];
+        const isVideo = path.match(/\.(mp4|mov|avi|mkv)$/i);
+        renderModalContent(path, isVideo, currentGallery.options);
+    }
+}
+
+function nextMedia() {
+    if (currentGallery.currentIndex < currentGallery.paths.length - 1) {
+        currentGallery.currentIndex++;
+        const path = currentGallery.paths[currentGallery.currentIndex];
+        const isVideo = path.match(/\.(mp4|mov|avi|mkv)$/i);
+        renderModalContent(path, isVideo, currentGallery.options);
+    }
+}
+
+// The folded members of the current tile's stack, or null.
+function currentStack() {
+    const i = currentGallery.currentIndex;
+    if (i < 0) return null;
+    const others = (currentGallery.stacks || [])[i] || [];
+    return others.length ? [currentGallery.paths[i], ...others] : null;
+}
+
+function renderStackStrip(container, shownPath, isVideo = false) {
+    const folded = currentStack();
+    if (!folded) return;
+    const strip = document.createElement("div");
+    // At the bottom the strip would cover a video's native controls.
+    strip.className = "stack-strip" + (isVideo ? " over-video" : "");
+    strip.addEventListener("click", e => e.stopPropagation());
+
+    const items = document.createElement("div");
+    items.className = "stack-strip-items";
+    const addItem = (p, dimmed) => {
+        const button = document.createElement("button");
+        button.className = "stack-strip-item" + (p === shownPath ? " current" : "") + (dimmed ? " dimmed" : "");
+        button.title = p.split("/").pop();
+        const img = document.createElement("img");
+        img.alt = "";
+        img.src = (isVideoPath(p) ? "/video_thumb?path=" : "/image_thumb?path=") + encodeURIComponent(p);
+        button.appendChild(img);
+        button.onclick = () => renderModalContent(p, isVideoPath(p), currentGallery.options);
+        items.appendChild(button);
+    };
+    folded.forEach(p => addItem(p, false));
+    strip.appendChild(items);
+
+    const actions = document.createElement("div");
+    actions.className = "stack-strip-actions";
+    const action = (label, handler) => {
+        const b = document.createElement("button");
+        b.textContent = label;
+        b.onclick = handler;
+        actions.appendChild(b);
+        return b;
+    };
+    const showAll = action("Show all", async () => {
+        const data = await fetch(`/api/stack?path=${encodeURIComponent(folded[0])}`).then(r => r.json());
+        (data.members || []).filter(p => !folded.includes(p)).forEach(p => addItem(p, true));
+        showAll.remove();
+    });
+    showAll.hidden = true;
+    fetch(`/api/stack?path=${encodeURIComponent(folded[0])}`).then(r => r.json()).then(data => {
+        const total = (data.members || []).length;
+        if (total > folded.length) {
+            showAll.textContent = `Show all ${total}`;
+            showAll.hidden = false;
+        }
+    }).catch(e => console.error(e));
+
+    const post = async (url, message) => {
+        if (!(await customConfirm(message, "Stacks"))) return;
+        const res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: shownPath })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) { customAlert("Error: " + (data.error || res.statusText)); return; }
+        window.location.reload();
+    };
+    action("Remove from stack", () => post("/api/stacks/remove",
+        "Take this photo out of its stack? It will not be stacked with these photos again unless you stack them yourself."));
+    action("Unstack all", () => post("/api/stacks/unstack",
+        "Separate every photo in this stack? They will not be stacked together again unless you stack them yourself."));
+    strip.appendChild(actions);
+    container.appendChild(strip);
+}
+
+function fetchMetadata(path, container, options = {}) {
+    fetch(`/metadata/${encodeURIComponent(path)}`)
+    .then(res => res.json())
+    .then(data => {
+        if (!container) return; // closed before fetch finished
+
+        if (data.error) {
+            container.innerHTML = `<p style="color: red;">Error: ${data.error}</p>`;
+            return;
+        }
+        
+        container.innerHTML = ""; // Clear loading text
+
+        // Title
+        const title = document.createElement("h2");
+        title.textContent = data.filename || "Unknown File";
+        title.style.marginBottom = "1.5rem";
+        title.style.fontSize = "1.2rem";
+        title.style.wordBreak = "break-all";
+        container.appendChild(title);
+
+        // Conditional Buttons
+        const isImage = !path.match(/\.(mp4|mov|avi|mkv)$/i);
+        
+        if (isImage) {
+            if (options.person) {
+                const btn = document.createElement("button");
+                btn.className = "icon-btn";
+                btn.style.width = "100%";
+                btn.style.marginBottom = "12px";
+                btn.style.background = "var(--bg-secondary)";
+                btn.style.border = "1px solid var(--wireframe)";
+                btn.style.color = "var(--text-primary)";
+                btn.style.borderRadius = "8px";
+                btn.style.gap = "8px";
+                btn.innerHTML = `<span class="material-symbols-outlined">face</span><span>Set as Profile Pic</span>`;
+                btn.onclick = () => openCropModal(path, 'person', options.person);
+                container.appendChild(btn);
+            }
+            
+            if (options.album) {
+                const btn = document.createElement("button");
+                btn.className = "icon-btn";
+                btn.style.width = "100%";
+                btn.style.marginBottom = "12px";
+                btn.style.background = "var(--bg-secondary)";
+                btn.style.border = "1px solid var(--wireframe)";
+                btn.style.color = "var(--text-primary)";
+                btn.style.borderRadius = "8px";
+                btn.style.gap = "8px";
+                btn.innerHTML = `<span class="material-symbols-outlined">photo_album</span><span>Set as Album Cover</span>`;
+                btn.onclick = () => openCropModal(path, 'album', options.album);
+                container.appendChild(btn);
+            }
+        }
+
+        // Download Button
+        const downloadBtn = document.createElement("a");
+        downloadBtn.href = `/download/${encodeURIComponent(data.filename)}`;
+        downloadBtn.className = "icon-btn";
+        downloadBtn.style.width = "100%";
+        downloadBtn.style.marginBottom = "24px";
+        downloadBtn.style.background = "var(--accent-primary)";
+        downloadBtn.style.color = "var(--bg-primary)";
+        downloadBtn.style.borderRadius = "8px";
+        downloadBtn.style.textDecoration = "none";
+        downloadBtn.style.gap = "8px";
+        downloadBtn.innerHTML = `
+            <span class="material-symbols-outlined">download</span>
+            <span style="font-weight: 500;">Download Original</span>
+        `;
+        container.appendChild(downloadBtn);
+
+        // Add Missing Face Button
+        const addFaceBtn = document.createElement("button");
+        addFaceBtn.className = "icon-btn";
+        addFaceBtn.style.width = "100%";
+        addFaceBtn.style.marginBottom = "24px";
+        addFaceBtn.style.background = "rgba(255, 255, 255, 0.05)";
+        addFaceBtn.style.border = "1px solid var(--wireframe)";
+        addFaceBtn.style.color = "var(--text-secondary)";
+        addFaceBtn.style.borderRadius = "8px";
+        addFaceBtn.style.gap = "8px";
+        addFaceBtn.innerHTML = `
+            <span class="material-symbols-outlined">person_add</span>
+            <span>Add Missing Face</span>
+        `;
+        addFaceBtn.onclick = () => enableManualSelection(path);
+        container.appendChild(addFaceBtn);
+
+        if (isImage) {
+            const tagObjectBtn = document.createElement("button");
+            tagObjectBtn.className = "icon-btn";
+            tagObjectBtn.style.width = "100%";
+            tagObjectBtn.style.marginBottom = "24px";
+            tagObjectBtn.style.background = "rgba(255, 255, 255, 0.05)";
+            tagObjectBtn.style.border = "1px solid var(--wireframe)";
+            tagObjectBtn.style.color = "var(--text-secondary)";
+            tagObjectBtn.style.borderRadius = "8px";
+            tagObjectBtn.style.gap = "8px";
+            tagObjectBtn.innerHTML = `
+                <span class="material-symbols-outlined">sell</span>
+                <span>Tag an object</span>
+            `;
+            tagObjectBtn.onclick = () => enableManualSelection(path, "object");
+            container.appendChild(tagObjectBtn);
+        }
+
+        const addSection = (title, obj) => {
+            if (!obj || Object.keys(obj).length === 0) return;
+            const section = document.createElement("div");
+            section.className = "meta-section";
+            
+            const heading = document.createElement("h3");
+            heading.textContent = title;
+            section.appendChild(heading);
+            
+            Object.entries(obj).forEach(([key, value]) => {
+                const row = document.createElement("div");
+                row.className = "meta-item";
+                
+                const label = document.createElement("span");
+                label.textContent = key;
+                
+                const val = document.createElement("span");
+                
+                if (key === "faces" && Array.isArray(value)) {
+                    // Extract labels from face objects
+                    const names = value.map(f => typeof f === 'string' ? f : f.label);
+                    val.textContent = names.join(", ");
+                } else {
+                    val.textContent = Array.isArray(value) ? value.join(", ") : value;
+                }
+                
+                row.appendChild(label);
+                row.appendChild(val);
+                section.appendChild(row);
+            });
+  
+            container.appendChild(section);
+        };
+        
+        // Format timestamps
+        const formatDate = ts => new Date(ts * 1000).toLocaleString();
+        
+        const fileInfo = {
+            "Size": (data.size_bytes / 1024 / 1024).toFixed(2) + " MB",
+            "Created": formatDate(data.created),
+            "Modified": formatDate(data.modified),
+            ...(data.dimensions ? { "Dimensions": `${data.dimensions[0]} x ${data.dimensions[1]}` } : {})
+        };
+        
+        addSection("File Info", fileInfo);
+        // Objects get their own editable section; faces, scenes, colors, and
+        // text keep the plain rows. Skipped entirely when the file has no
+        // database record yet (still being analyzed, or skipped), since the
+        // add/remove/confirm form has no media_path to edit.
+        if (data.tags) {
+            const { objects, ...otherTags } = data.tags;
+            addSection("Analysis Tags", otherTags);
+            renderObjectTags(container, path, objects || [], data.suggestions || [], options);
+        }
+        addSection("GPS Data", data.gps);
+        addSection("EXIF Data", data.exif);
+
+        // Draw Faces if image
+        const img = document.querySelector("#media-view img");
+        if (img && data.tags && data.tags.faces) {
+            // Wait for image to be sized
+            if (img.complete) {
+                drawFaceBoxes(img, data.tags.faces);
+            } else {
+                img.addEventListener('load', () => drawFaceBoxes(img, data.tags.faces));
+            }
+            // Redraw on resize
+            window.addEventListener('resize', () => drawFaceBoxes(img, data.tags.faces));
+        }
+    })
+    .catch(err => {
+        if (container) container.innerHTML = `<p style="color: red;">Failed to load metadata.</p>`;
+        console.error(err);
+    });
+}
+
+function renderObjectTags(container, path, objects, suggestions, options) {
+    const section = document.createElement("div");
+    section.className = "meta-section";
+
+    const heading = document.createElement("h3");
+    heading.textContent = "Objects";
+    section.appendChild(heading);
+
+    const chips = document.createElement("div");
+    chips.className = "tag-chips";
+    if (objects.length === 0) {
+        const none = document.createElement("span");
+        none.className = "tag-empty";
+        none.textContent = "No objects tagged";
+        chips.appendChild(none);
+    }
+    objects.forEach(tag => {
+        chips.appendChild(makeTagChip(tag, "close", "Remove tag",
+            () => editTag(path, tag, "remove", container, options)));
+    });
+    section.appendChild(chips);
+
+    if (suggestions.length) {
+        const subheading = document.createElement("div");
+        subheading.className = "tag-subheading";
+        subheading.textContent = "Suggestions";
+        section.appendChild(subheading);
+
+        const suggestionChips = document.createElement("div");
+        suggestionChips.className = "tag-chips";
+        suggestions.forEach(s => {
+            const label = `Confirm tag (${Math.round(s.confidence * 100)}% sure)`;
+            suggestionChips.appendChild(makeTagChip(s.tag, "add", label,
+                () => editTag(path, s.tag, "confirm", container, options), true));
+        });
+        section.appendChild(suggestionChips);
+    }
+
+    const form = document.createElement("form");
+    form.className = "tag-add";
+    const input = document.createElement("input");
+    input.type = "text";
+    input.placeholder = "Add a tag";
+    input.maxLength = 64;
+    input.setAttribute("aria-label", "Add a tag");
+    const addBtn = document.createElement("button");
+    addBtn.type = "submit";
+    addBtn.className = "tag-chip-action";
+    addBtn.title = "Add tag";
+    addBtn.setAttribute("aria-label", "Add tag");
+    addBtn.innerHTML = `<span class="material-symbols-outlined">add</span>`;
+    form.append(input, addBtn);
+    form.onsubmit = e => {
+        e.preventDefault();
+        const tag = input.value.trim();
+        if (tag) editTag(path, tag, "add", container, options);
+    };
+    section.appendChild(form);
+
+    container.appendChild(section);
+}
+
+function makeTagChip(text, icon, actionLabel, onAction, isSuggestion = false) {
+    const chip = document.createElement("span");
+    chip.className = isSuggestion ? "tag-chip suggestion" : "tag-chip";
+
+    const label = document.createElement("span");
+    label.textContent = text;
+    label.title = text;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tag-chip-action";
+    btn.title = actionLabel;
+    btn.setAttribute("aria-label", `${actionLabel}: ${text}`);
+    btn.innerHTML = `<span class="material-symbols-outlined">${icon}</span>`;
+    btn.onclick = onAction;
+
+    chip.append(label, btn);
+    return chip;
+}
+
+async function editTag(path, tag, action, container, options) {
+    try {
+        const res = await fetch('/tags', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ media_path: path, tag, action })
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) {
+            customAlert("Error: " + (data.error || res.statusText));
+            return;
+        }
+        fetchMetadata(path, container, options);
+    } catch (e) {
+        console.error(e);
+        customAlert("Failed to update tag.");
+    }
+}
+
+function enableManualSelection(path, mode = "face") {
+    const img = document.querySelector("#media-view img");
+    if (!img) return;
+
+    // Destroy any existing cropper
+    if (currentCropper) currentCropper.destroy();
+
+    // 1. Initialize Cropper on the main view image
+    currentCropper = new Cropper(img, {
+        viewMode: 1,
+        dragMode: 'crop',
+        autoCrop: true,
+        autoCropArea: 0.2, // Start small
+        movable: false,
+        zoomable: false,
+        rotatable: false,
+        scalable: false,
+        ready() {
+            // Add Confirm/Cancel buttons overlaid on the view
+            showSelectionControls(path, mode);
+        }
+    });
+}
+
+function showSelectionControls(path, mode = "face") {
+    const container = document.getElementById("media-view");
+    
+    // Remove existing controls if any
+    const existing = document.getElementById("selection-controls");
+    if (existing) existing.remove();
+
+    const controls = document.createElement("div");
+    controls.id = "selection-controls";
+    controls.style.position = "absolute";
+    controls.style.bottom = "20px";
+    controls.style.left = "50%";
+    controls.style.transform = "translateX(-50%)";
+    controls.style.zIndex = "2000";
+    controls.style.display = "flex";
+    controls.style.gap = "12px";
+
+    controls.innerHTML = `
+        <button id="sel-cancel" class="nav-btn" style="background: #ef4444; width:auto; padding: 8px 16px; border-radius: 4px; font-size: 14px;">Cancel</button>
+        <button id="sel-confirm" class="nav-btn" style="background: #22c55e; width:auto; padding: 8px 16px; border-radius: 4px; font-size: 14px;">${mode === "object" ? "Confirm Object" : "Confirm Face"}</button>
+    `;
+
+    container.appendChild(controls);
+
+    document.getElementById("sel-cancel").onclick = (e) => {
+        e.stopPropagation();
+        if (currentCropper) currentCropper.destroy();
+        currentCropper = null;
+        controls.remove();
+    };
+
+    document.getElementById("sel-confirm").onclick = async (e) => {
+        e.stopPropagation();
+        const data = currentCropper.getData(true); // true = rounded integers
+        const box = [data.x, data.y, data.x + data.width, data.y + data.height];
+        
+        // Cleanup UI
+        if (currentCropper) currentCropper.destroy();
+        currentCropper = null;
+        controls.remove();
+
+        if (mode === "object") {
+            await saveObjectExample(path, box);
+        } else {
+            await saveManualFace(path, box);
+        }
+    };
+}
+
+async function saveManualFace(path, box) {
+    const name = await customPrompt("Who is this?", "", "Name Person");
+    if (!name) return;
+
+    try {
+        const res = await fetch('/manual_add_face', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                media_path: path,
+                name: name,
+                box: box
+            })
+        });
+
+        const data = await res.json();
+        if (data.error) {
+            customAlert("Error: " + data.error);
+        } else {
+            if (data.warning) {
+                customAlert(`Added ${name}! ${data.warning}`);
+            } else {
+                customAlert(`Added ${name}! The AI is learning from this...`);
+            }
+            // Refresh
+            const sidebar = document.getElementById("sidebar-content");
+            fetchMetadata(path, sidebar, currentGallery.options);
+        }
+    } catch (e) {
+        console.error(e);
+        customAlert("Failed to add face.");
+    }
+}
+
+async function saveObjectExample(path, box) {
+    // Offer existing tag names in the prompt through a datalist.
+    const input = document.getElementById("dialog-input");
+    let options = document.getElementById("tag-name-options");
+    if (!options) {
+        options = document.createElement("datalist");
+        options.id = "tag-name-options";
+        document.body.appendChild(options);
+    }
+    // Several names are separated by commas, so suggest for the name after
+    // the last comma and keep the names before it in each suggestion.
+    const fill = async (typed) => {
+        const cut = typed.lastIndexOf(",");
+        const segment = typed.slice(cut + 1);
+        const head = cut < 0 ? "" : typed.slice(0, cut + 1) + (segment.match(/^\s*/)[0] || " ");
+        try {
+            const names = await fetch(`/api/tag_names?prefix=${encodeURIComponent(segment.trim())}`).then(r => r.json());
+            options.replaceChildren();
+            names.forEach(n => { const o = document.createElement("option"); o.value = head + n; options.appendChild(o); });
+        } catch (e) { console.error(e); }
+    };
+    const onInput = () => fill(input.value);
+    if (input) {
+        input.setAttribute("list", "tag-name-options");
+        input.addEventListener("input", onInput);
+    }
+    fill("");
+
+    let name;
+    try {
+        name = await customPrompt("What is this? Separate several names with commas.", "", "Tag an Object");
+    } finally {
+        if (input) {
+            input.removeAttribute("list");
+            input.removeEventListener("input", onInput);
+        }
+    }
+    if (!name) return;
+
+    // Refresh the photo's tags whatever happened: a request that failed part
+    // way through may still have tagged the photo with some of the names.
+    const refreshSidebar = () => {
+        const sidebar = document.getElementById("sidebar-content");
+        fetchMetadata(path, sidebar, currentGallery.options);
+    };
+    try {
+        const res = await fetch("/api/custom_tag_examples", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ media_path: path, name: name, box: box })
+        });
+        const data = await res.json().catch(() => ({}));
+        refreshSidebar();
+        if (!res.ok || data.error) {
+            customAlert("Error: " + (data.error || res.statusText));
+            return;
+        }
+        const tags = data.tags || [{ tag_id: data.tag_id, name: data.name || name }];
+        const first = tags[0];
+        const message = tags.length === 1
+            ? `Tagged this photo "${first.name}". Open the tag's page to set where it stops across your library?`
+            : `Tagged this photo ${tags.map(t => `"${t.name}"`).join(", ")}. Each tag's line is set on its own page. `
+              + `Open the page for "${first.name}" now? The others are under Custom Tags.`;
+        if (await customConfirm(message, "Set the Line")) {
+            window.location.href = `/custom_tags/${first.tag_id}`;
+        }
+    } catch (e) {
+        console.error(e);
+        refreshSidebar();
+        customAlert("Failed to tag the object.");
+    }
+}
+
+function drawFaceBoxes(img, faces) {
+    const container = document.getElementById("media-view");
+    // Remove existing boxes
+    container.querySelectorAll('.face-box').forEach(b => b.remove());
+    
+    if (!faces || faces.length === 0) return;
+
+    // Calculate rendering offsets because object-fit: contain centers the image
+    const ratio = img.naturalWidth / img.naturalHeight;
+    const viewWidth = img.width;
+    const viewHeight = img.height;
+    const viewRatio = viewWidth / viewHeight;
+    
+    let renderWidth, renderHeight, offsetX, offsetY;
+
+    if (ratio > viewRatio) {
+        // Image constrained by width
+        renderWidth = viewWidth;
+        renderHeight = viewWidth / ratio;
+        offsetX = 0;
+        offsetY = (viewHeight - renderHeight) / 2;
+    } else {
+        // Image constrained by height
+        renderWidth = viewHeight * ratio;
+        renderHeight = viewHeight;
+        offsetX = (viewWidth - renderWidth) / 2;
+        offsetY = 0;
+    }
+
+    const scale = renderWidth / img.naturalWidth;
+
+    console.log("Draw Debug:", {
+        natW: img.naturalWidth, natH: img.naturalHeight,
+        viewW: viewWidth, viewH: viewHeight,
+        ratio, viewRatio,
+        renderW: renderWidth, renderH: renderHeight,
+        offX: offsetX, offY: offsetY, scale,
+        elOffX: img.offsetLeft, elOffY: img.offsetTop
+    });
+
+    faces.forEach(face => {
+        // Handle both old string format and new object format
+        let label, box;
+        if (typeof face === 'string') {
+            return; // Can't draw box for legacy string tags
+        } else {
+            label = face.label;
+            box = face.box;
+        }
+
+        if (!box || box.length < 4 || box[0] === null) return;
+
+        const [x1, y1, x2, y2] = box;
+        
+        // Add element position (Flex centering) + object-fit padding (calculated offset)
+        const finalX = img.offsetLeft + offsetX + (x1 * scale);
+        const finalY = img.offsetTop + offsetY + (y1 * scale);
+
+        const div = document.createElement('div');
+        div.className = 'face-box';
+        div.style.left = `${finalX}px`;
+        div.style.top = `${finalY}px`;
+        div.style.width = `${(x2 - x1) * scale}px`;
+        div.style.height = `${(y2 - y1) * scale}px`;
+        
+        const labelSpan = document.createElement('span');
+        labelSpan.className = 'face-label';
+        labelSpan.textContent = label;
+        div.appendChild(labelSpan);
+        
+        // Click to rename (Training trigger)
+        div.onclick = (e) => {
+            e.stopPropagation();
+            correctFaceName(label, box);
+        };
+
+        container.appendChild(div);
+    });
+}
+
+// Named apart from options.js renamePerson (the profile page's rename),
+// which loads later and would otherwise replace this function.
+async function correctFaceName(oldName, box) {
+    const newName = await customPrompt(`Rename "${oldName}" to:`, oldName, "Correct Identity");
+    if (!newName || newName === oldName) return;
+
+    const currentPath = currentGallery.shownPath || currentGallery.paths[currentGallery.currentIndex];
+    if (!currentPath) return;
+
+    try {
+        const res = await fetch('/correct_face_instance', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                // Tile paths are stored decoded; decoding again breaks a name with %.
+                media_path: currentPath,
+                old_name: oldName,
+                new_name: newName,
+                box: box
+            })
+        });
+
+        const data = await res.json();
+        if (data.error) {
+            customAlert("Error: " + data.error);
+        } else {
+            if (data.warning) {
+                customAlert(`Identity updated to ${newName}. ${data.warning}`);
+            } else {
+                customAlert(`Identity updated to ${newName}. The AI will use this face to improve future recognition.`);
+            }
+            // Refresh metadata to show new label
+            const sidebar = document.getElementById("sidebar-content");
+            fetchMetadata(currentPath, sidebar, currentGallery.options);
+        }
+    } catch (e) {
+        console.error(e);
+        customAlert("Failed to update identity.");
+    }
+}
+
+function closeModal() {
+    const modal = document.getElementById("media-modal");
+    const mediaContainer = document.getElementById("media-view");
+    const sidebarContainer = document.getElementById("sidebar-content");
+  
+    if (mediaContainer) {
+        // Stop video if playing
+        const video = mediaContainer.querySelector('video');
+        if (video) {
+            video.pause();
+            video.src = "";
+            video.load();
+        }
+        mediaContainer.innerHTML = "";
+    }
+
+    if (sidebarContainer) {
+        sidebarContainer.innerHTML = "";
+    }
+
+    if (modal) {
+        modal.style.display = "none";
+    }
+    document.body.style.overflow = "";
+}
+
+// Close modal on escape key or navigate
+document.addEventListener('keydown', (e) => {
+    const modal = document.getElementById("media-modal");
+    if (!modal || modal.style.display === "none") return;
+
+    if (e.key === 'Escape') {
+        closeModal();
+        closeCropModal();
+    } else if (e.key === 'ArrowLeft') {
+        prevMedia();
+    } else if (e.key === 'ArrowRight') {
+        nextMedia();
+    }
+});
+
+function openCropModal(path, type, targetName) {
+    const modal = document.getElementById("crop-modal");
+    const image = document.getElementById("crop-image");
+    
+    image.src = `/media_proxy?path=${encodeURIComponent(path)}`;
+    modal.style.display = "flex";
+
+    if (currentCropper) {
+        currentCropper.destroy();
+    }
+
+    image.onload = () => {
+        currentCropper = new Cropper(image, {
+            aspectRatio: 1,
+            viewMode: 1,
+            dragMode: 'move',
+            autoCropArea: 1,
+            restore: false,
+            guides: false,
+            center: false,
+            highlight: false,
+            cropBoxMovable: true,
+            cropBoxResizable: true,
+            toggleDragModeOnDblclick: false,
+        });
+    };
+
+    document.getElementById("crop-confirm").onclick = () => saveCrop(path, type, targetName);
+}
+
+function closeCropModal() {
+    const modal = document.getElementById("crop-modal");
+    if (modal) modal.style.display = "none";
+    if (currentCropper) {
+        currentCropper.destroy();
+        currentCropper = null;
+    }
+}
+
+async function saveCrop(originalPath, type, targetName) {
+    if (!currentCropper) return;
+
+    const canvas = currentCropper.getCroppedCanvas({
+        width: 400,
+        height: 400,
+    });
+
+    canvas.toBlob(async (blob) => {
+        const formData = new FormData();
+        formData.append('file', blob, 'avatar.jpg');
+        formData.append('type', type);
+        formData.append('target', targetName);
+        formData.append('original_path', originalPath);
+
+        try {
+            const res = await fetch('/api/save_avatar', {
+                method: 'POST',
+                body: formData
+            });
+            const data = await res.json();
+            
+            if (data.error) {
+                customAlert(data.error, "Error");
+            } else {
+                closeCropModal();
+                await customAlert("Updated successfully!");
+                location.reload();
+            }
+        } catch (e) {
+            console.error("Save failed:", e);
+            customAlert("Failed to save image.", "Error");
+        }
+    }, 'image/jpeg', 0.9);
+}

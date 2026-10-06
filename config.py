@@ -1,0 +1,66 @@
+import json
+import os
+
+# Centralized config values
+CONFIG_FILE = "./data/config.json"
+RAM_BUFFER = 3000 * 1024 * 1024  # 3000 MB
+DB_PATH = "./data/media/metadata.db"
+PEOPLE_DIR = "./data/people"
+
+
+def resolve_analysis_threads(configured=None, cpu_count=None):
+    """Threads a single inference call may use.
+
+    0, None, or a negative value means auto, which leaves one core free for the
+    OS and the web server and clamps at 4, where measured throughput peaks.
+    """
+    try:
+        if configured and int(configured) > 0:
+            return int(configured)
+    except (TypeError, ValueError):
+        print(f"[CONFIG WARN] ANALYSIS_THREADS value {configured!r} is not a number; using auto.")
+    cores = cpu_count if cpu_count is not None else (os.cpu_count() or 2)
+    return max(1, min(4, cores - 1))
+
+
+def load_settings():
+    # Auto-detect Tesseract installation (Windows default)
+    tesseract_default = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+    tesseract_path = tesseract_default if os.path.exists(tesseract_default) else None
+    
+    default = {
+        "UPLOAD_DIR": "./data/uploads_temp",
+        "PERMANENT_MEDIA_DIR": "./media",
+        "THUMBNAIL_DIR": "./static/thumbs",
+        "NETWORK_SCAN_DIR": "./media",
+        "TESSERACT_PATH": tesseract_path,
+        "ANALYSIS_THREADS": 0,
+        # Description search model size: off, light, standard, or large. See
+        # analyzer/embeddings.py. Takes effect on restart.
+        "EMBEDDING_SEARCH": "standard",
+    }
+    if os.path.exists(CONFIG_FILE):
+        with open(CONFIG_FILE, "r") as f:
+            return {**default, **json.load(f)}
+    return default
+
+def save_settings(new_settings):
+    os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
+    with open(CONFIG_FILE, "w") as f:
+        json.dump(new_settings, f, indent=4)
+
+    # Refresh the shared dict in place so already-imported modules (and the
+    # Settings page) see the new values instead of the ones loaded at startup.
+    settings.clear()
+    settings.update(load_settings())
+
+# Load settings on startup
+settings = load_settings()
+
+UPLOAD_DIR = settings["UPLOAD_DIR"]
+PERMANENT_MEDIA_DIR = settings["PERMANENT_MEDIA_DIR"]
+THUMBNAIL_DIR = settings["THUMBNAIL_DIR"]
+NETWORK_SCAN_DIR = settings["NETWORK_SCAN_DIR"]
+TESSERACT_PATH = settings.get("TESSERACT_PATH")
+
+ANALYSIS_THREADS = resolve_analysis_threads(settings.get("ANALYSIS_THREADS"))

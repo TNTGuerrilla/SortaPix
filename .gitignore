@@ -1,0 +1,17 @@
+data/people/
+data/media/metadata.db
+data/uploads_temp/
+static/thumbs/
+media/
+*.pt
+places365/categories_places365.txt
+places365/resnet18_places365.pth.tar
+.venv/
+.vscode/
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+data/yoloe-vocab-*.npz
+tests/samples/
+mobileclip*.ts

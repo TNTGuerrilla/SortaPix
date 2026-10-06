@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% from "_thumb.html" import thumb %}
+
+{% block title %}SortaPix - Home{% endblock %}
+
+{% block content %}
+<div class="gallery-container">
+    {% if grouped_results %}
+        {% for group in grouped_results %}
+        <div class="date-group">
+            <div class="date-label">{{ group.date }}</div>
+            <div class="gallery">
+                {% for path in group.paths %}
+                {{ thumb(path, group.stacks.get(path) if group.stacks else None) }}
+                {% endfor %}
+            </div>
+        </div>
+        {% endfor %}
+    {% else %}
+        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 60vh; color: var(--text-muted);">
+            <span class="material-symbols-outlined" style="font-size: 64px; margin-bottom: 16px;">image_search</span>
+            <p>No media found. Try detecting new media.</p>
+        </div>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+{% endblock %}

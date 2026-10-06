@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+
+{% block title %}SortaPix - Places{% endblock %}
+
+{% block scripts %}
+<link rel="stylesheet" href="/static/leaflet.css" />
+<link rel="stylesheet" href="/static/MarkerCluster.css" />
+<link rel="stylesheet" href="/static/MarkerCluster.Default.css" />
+<script src="/static/leaflet.js"></script>
+<script src="/static/leaflet.markercluster.js"></script>
+<script src="https://unpkg.com/leaflet.heat/dist/leaflet-heat.js"></script>
+<script src="/static/theme.js" defer></script>
+<style>
+    #map {
+        height: calc(100vh - 120px);
+        width: 100%;
+        border-radius: 16px;
+        z-index: 1;
+        border: 1px solid var(--wireframe);
+    }
+    .leaflet-popup-content-wrapper, .leaflet-popup-tip {
+        background-color: var(--bg-secondary) !important;
+        color: var(--text-primary) !important;
+        border: 1px solid var(--wireframe);
+    }
+    .custom-pin {
+        position: relative;
+        width: 48px;
+        height: 48px;
+    }
+    .pin-icon {
+        font-size: 48px;
+        color: var(--accent-primary);
+        filter: drop-shadow(0 2px 4px rgba(0,0,0,0.5));
+    }
+    .pin-thumb {
+        position: absolute;
+        top: 6px;
+        left: 12px;
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        object-fit: cover;
+        border: 1px solid white;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="map-header" style="margin-bottom: 24px;">
+    <h1 style="font-family: 'Google Sans', sans-serif; font-weight: 500; font-size: 28px; margin-bottom: 4px;">Places</h1>
+    <p style="color: var(--text-muted);">Explore your photos by location</p>
+</div>
+
+<div id="map"></div>
+
+<script>
+    document.addEventListener('DOMContentLoaded', async () => {
+        const map = L.map('map').setView([0, 0], 2);
+        
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+            subdomains: 'abcd',
+            maxZoom: 20
+        }).addTo(map);
+
+        try {
+            const res = await fetch('/map_data');
+            const data = await res.json();
+            console.log("Map Data received:", data);
+            
+            if (!data || data.length === 0) {
+                console.log("No GPS data found in database.");
+                return;
+            }
+
+            // 1. Heatmap
+            const heatPoints = data.map(p => [p.lat, p.lng, 1.0]); // Intensity 1.0
+            
+            if (L.heatLayer) {
+                L.heatLayer(heatPoints, {
+                    radius: 25,
+                    blur: 15,
+                    maxZoom: 10,
+                    gradient: {0.4: 'blue', 0.65: 'lime', 1: 'red'}
+                }).addTo(map);
+            }
+
+            // 2. Markers
+            const markers = L.markerClusterGroup({
+                showCoverageOnHover: false,
+                zoomToBoundsOnClick: true
+            });
+
+            // Plot every item and let the cluster group handle grouping; each
+            // individual pin gets a custom icon showing its photo.
+            
+            data.forEach(item => {
+                const iconHtml = `
+                    <div class="custom-pin">
+                        <span class="material-symbols-outlined pin-icon">location_on</span>
+                        <img src="/image_thumb?path=${encodeURIComponent(item.path)}" class="pin-thumb" onerror="this.src='/static/video-placeholder.png'">
+                    </div>
+                `;
+                
+                const customIcon = L.divIcon({
+                    html: iconHtml,
+                    className: '', // remove default
+                    iconSize: [48, 48],
+                    iconAnchor: [24, 48], // Tip of the pin
+                    popupAnchor: [0, -48]
+                });
+
+                const marker = L.marker([item.lat, item.lng], { icon: customIcon });
+                
+                // Popup with image
+                const popupContent = `
+                    <div style="text-align: center;">
+                        <img src="/image_thumb?path=${encodeURIComponent(item.path)}" style="width: 200px; border-radius: 8px; margin-bottom: 8px;">
+                        <br>
+                        <button onclick="openMedia('${encodeURIComponent(item.path.replace(/\\/g, '/'))}', ${/\.(mp4|mov|avi|mkv)$/i.test(item.path)})" class="icon-btn" style="width: auto; padding: 4px 12px; font-size: 12px; margin: 0 auto;">
+                            View
+                        </button>
+                    </div>
+                `;
+                
+                marker.bindPopup(popupContent);
+                markers.addLayer(marker);
+            });
+
+            map.addLayer(markers);
+
+            // Fit bounds
+            if (data.length > 0) {
+                const group = new L.featureGroup(data.map(p => L.marker([p.lat, p.lng])));
+                map.fitBounds(group.getBounds().pad(0.1));
+            }
+
+        } catch (e) {
+            console.error("Map error:", e);
+        }
+    });
+</script>
+{% endblock %}

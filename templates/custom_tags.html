@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+
+{% block title %}SortaPix - Custom Tags{% endblock %}
+
+{% block content %}
+<div class="custom-tags-page">
+    <div class="results-header" style="margin-bottom: 24px;">
+        <h1 style="font-family: 'Google Sans', sans-serif; font-weight: 500; font-size: 28px; margin-bottom: 8px;">Custom Tags</h1>
+        <p style="color: var(--text-muted);">Name something, then set where the tag stops on its page. You can also box an object on any photo with "Tag an object".</p>
+        {% if not search_enabled %}
+        <p class="search-status" style="color: var(--text-muted); font-size: 14px; margin-top: 8px;">Custom tags need description search. Turn it on in Settings and restart SortaPix.</p>
+        {% endif %}
+    </div>
+
+    <form id="new-tag-form" class="custom-tag-form">
+        <input id="new-tag-name" type="text" maxlength="64" required placeholder="Tag name, for example koozie" aria-label="Tag name">
+        <input id="new-tag-phrase" type="text" maxlength="200" placeholder="Optional description, for example a foam sleeve on a drink can" aria-label="Description">
+        <button type="submit">New tag</button>
+    </form>
+
+    <div id="custom-tag-list" class="custom-tag-list"></div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const list = document.getElementById("custom-tag-list");
+
+    async function load() {
+        const res = await fetch("/api/custom_tags");
+        const tags = await res.json();
+        list.innerHTML = "";
+        if (!tags.length) {
+            const empty = document.createElement("p");
+            empty.className = "tag-empty";
+            empty.textContent = "No custom tags yet.";
+            list.appendChild(empty);
+            return;
+        }
+        tags.forEach(tag => {
+            const row = document.createElement("a");
+            row.className = "custom-tag-row";
+            row.href = `/custom_tags/${tag.id}`;
+            const name = document.createElement("span");
+            name.className = "custom-tag-name";
+            name.textContent = tag.name;
+            const phrase = document.createElement("span");
+            phrase.className = "custom-tag-phrase";
+            phrase.textContent = tag.phrase === tag.name ? "" : tag.phrase;
+            const counts = document.createElement("span");
+            counts.className = "custom-tag-counts";
+            counts.textContent = tag.has_line
+                ? `${tag.tagged} tagged, ${tag.examples} example${tag.examples === 1 ? "" : "s"}`
+                : "Line not set yet";
+            row.append(name, phrase, counts);
+            list.appendChild(row);
+        });
+    }
+
+    document.getElementById("new-tag-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const name = document.getElementById("new-tag-name").value.trim();
+        const phrase = document.getElementById("new-tag-phrase").value.trim();
+        if (!name) return;
+        const res = await fetch("/api/custom_tags", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(phrase ? { name, phrase } : { name })
+        });
+        const data = await res.json();
+        if (!res.ok) { customAlert("Error: " + (data.error || res.statusText)); return; }
+        window.location.href = `/custom_tags/${data.id}`;
+    });
+
+    load().catch(err => { console.error(err); customAlert("Could not load custom tags."); });
+});
+</script>
+{% endblock %}
