@@ -8,7 +8,6 @@ import datetime
 import mimetypes
 import numpy as np
 import onnxruntime as ort
-import urllib.request
 from PIL import Image
 from PIL.ExifTags import TAGS
 from database import db
@@ -24,6 +23,7 @@ from analyzer.registry import models as model_registry
 from insightface.app import FaceAnalysis
 from torchvision import models, transforms
 from utils import ocr_extractor, global_features, tag_policy
+from utils.download import download_if_missing
 from utils.image import (save_identity, save_identity_reference, iter_identity_crops,
                          load_identity_embeddings, embedding_path_for, write_embedding,
                          PEOPLE_DIR, PERMANENT_MEDIA_DIR)
@@ -263,26 +263,6 @@ def learn_face(label, image_array):
     except Exception as e:
         print(f"[LEARN ERROR] {e}")
         return False
-
-
-def download_if_missing(url, dest_path):
-    if dest_path.exists():
-        return
-    print(f"[DL] Downloading {dest_path.name}...")
-    # Download to a temporary name and rename on success, so an interrupted
-    # download does not leave a truncated file that looks complete forever.
-    partial = dest_path.with_suffix(dest_path.suffix + ".part")
-    try:
-        with urllib.request.urlopen(url, timeout=60) as response, open(partial, "wb") as handle:
-            shutil.copyfileobj(response, handle)
-        os.replace(partial, dest_path)
-    except Exception:
-        if partial.exists():
-            try:
-                os.remove(partial)
-            except OSError:
-                pass
-        raise
 
 
 def _load_scene():
