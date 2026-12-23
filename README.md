@@ -7,7 +7,7 @@ The web interface allows users to upload, search, organize, and manage media fil
 
 - Automated face, object, scene, and text analysis of photos and videos, run entirely on your own machine
 
-- Local facial recognition and grouping with InsightFace (buffalo_l), with tools to rename, merge, correct, and hide people
+- Local facial recognition and grouping with OpenCV's YuNet and SFace models, with tools to rename, merge, correct, and hide people
 
 - Object detection using YOLOE-26s with a custom vocabulary of everyday objects
 
@@ -51,11 +51,11 @@ The web interface allows users to upload, search, organize, and manage media fil
 
 ## Technology Stack:
 
-- Backend: FastAPI (Python 3.11+), SQLite, OpenCV, PyTorch, Ultralytics, InsightFace, open_clip, Pytesseract
+- Backend: FastAPI (Python 3.11+), SQLite, OpenCV, PyTorch, Ultralytics, open_clip, Pytesseract
 
 - Frontend: HTML, CSS, JavaScript (vanilla), Jinja2 templates (custom), Leaflet (map)
 
-- AI Models: InsightFace (buffalo_l), YOLOE-26s, SigLIP 2, ResNet18 (Places365), Tesseract OCR
+- AI Models: YuNet and SFace (OpenCV Zoo), YOLOE-26s, SigLIP 2, ResNet18 (Places365), Tesseract OCR
 
 ### Directory Structure Overview
 
@@ -83,7 +83,7 @@ SortaPix/ # contains main files (main_web.py, main.py, config.py, requirements.t
 
 ## Setup Instructions
 
-These steps are written for Windows. On macOS or Linux, skip the C++ Build Tools and activate the virtual environment with `source .venv/bin/activate` in step 7.
+These steps are written for Windows. On macOS or Linux, activate the virtual environment with `source .venv/bin/activate` in step 7.
 
 ### 1. Install Python (3.11 or newer, tested on 3.11.9)
 
@@ -91,12 +91,10 @@ These steps are written for Windows. On macOS or Linux, skip the C++ Build Tools
 - During install, check the box that says "Add Python to PATH" and select "Disable Path Limit" on the next setup page.
 - Complete the installation.
 
-### 2. Install Git and C++ Build Tools (Required)
+### 2. Install Git (Required)
 
 - Download Git from [https://git-scm.com/](https://git-scm.com/).
 - Install it with default settings.
-- On Windows, install the Microsoft C++ Build Tools from [https://visualstudio.microsoft.com/visual-cpp-build-tools/](https://visualstudio.microsoft.com/visual-cpp-build-tools/) and select the "Desktop development with C++" workload. InsightFace has no prebuilt package, so pip compiles it during step 8.
-- If that compile fails with a message like `\NVIDIA was unexpected at this time`, an entry in your PATH environment variable contains quote marks (some CUDA and cuDNN installers add one). Remove the quotes, split the entry into one folder per line, and open a new terminal.
 
 ### 3. Install Tesseract OCR (Recommended)
 
@@ -149,7 +147,7 @@ Place the following model into the root directory of the project (`./SortaPix`):
   - If the download link doesn't work, the model is downloaded automatically on first run if you have an internet connection. See [https://docs.ultralytics.com/models/yoloe/](https://docs.ultralytics.com/models/yoloe/) for more info.
   - On the first start, and whenever `data/clip_vocabulary.json` changes, YOLOE also downloads its text encoder, MobileCLIP2 (`mobileclip2_b.ts`, about 250 MB), to encode the vocabulary. The result is cached in `data/`, so later starts do not load it. The app will not scan or analyze anything until that one-time download has succeeded.
 
-- Other required models will autodownload upon first start: InsightFace (buffalo_l), Places365, and the SigLIP 2 model for description search (from Hugging Face). Model weights are not covered by the SortaPix license; see [Third-party models and licenses](#third-party-models-and-licenses).
+- Other required models will autodownload upon first start: the YuNet and SFace face models (about 39 MB, from the OpenCV Zoo), Places365, and the SigLIP 2 model for description search (from Hugging Face). Model weights are not covered by the SortaPix license; see [Third-party models and licenses](#third-party-models-and-licenses).
 
 The `data/media`, `data/people`, and `data/uploads_temp` folders are created automatically on first start.
 
@@ -203,7 +201,8 @@ The model weights are not part of this repository. They are downloaded separatel
 | YOLOE-26 weights and the `ultralytics` package | Object detection | AGPL-3.0 (Ultralytics also sells an Enterprise license) |
 | `ultralytics/CLIP` | YOLOE's text encoder | AGPL-3.0 |
 | MobileCLIP2 weights (`mobileclip2_b.ts`, downloaded by Ultralytics) | Encoding the object vocabulary for YOLOE, once, then cached | Apple ML Research Model license: non-commercial research only (the MobileCLIP code is MIT) |
-| InsightFace `buffalo_l` model pack | Face detection and recognition | Non-commercial research use only (the `insightface` library itself is MIT) |
+| YuNet face detector (`face_detection_yunet_2023mar.onnx`, OpenCV Zoo) | Face detection | MIT. Trained on WIDER FACE, whose annotations are CC BY-NC-ND 4.0 |
+| SFace face recognizer (`face_recognition_sface_2021dec.onnx`, OpenCV Zoo) | Face recognition | Apache-2.0. The dataset this exact weight was trained on is not documented ([opencv/opencv_zoo#313](https://github.com/opencv/opencv_zoo/issues/313)) |
 | SigLIP 2 weights (`timm/ViT-*-SigLIP2*`) through `open_clip` | Description search and similar photos | Apache-2.0 (`open_clip` is MIT) |
 | Places365 ResNet18 weights | Scene tags | CC BY (the Places365 repository code is MIT) |
 | Tesseract OCR and `pytesseract` | Text in images | Apache-2.0 |
@@ -212,7 +211,13 @@ Places365: B. Zhou, A. Lapedriza, A. Khosla, A. Oliva, A. Torralba. "Places: A 1
 
 ### Face recognition models
 
-The InsightFace `buffalo_l` pack is licensed for non-commercial research only, so SortaPix as shipped is suitable for personal use. The same applies to the MobileCLIP2 text encoder that YOLOE downloads, which Apple licenses for non-commercial research only. Replacing it with permissively licensed models is planned. The candidates are AuraFace (Apache-2.0) and OpenCV Zoo's YuNet detector (MIT) with the SFace recognizer (Apache-2.0); they will be compared against `buffalo_l` before a switch. Face embeddings from different recognizers are not compatible, so switching will mean re-analyzing faces.
+SortaPix uses OpenCV Zoo's YuNet detector (MIT) and SFace recognizer (Apache-2.0). They replaced InsightFace's `buffalo_l` pack, which is licensed for non-commercial research only. In a comparison on a hand-labelled set of photos they found slightly fewer faces and told people apart slightly less accurately than `buffalo_l`, while running about four times faster in half the memory. The licenses on the weights are permissive, but the training data is less clear. YuNet's dataset has restrictive terms, and SFace's is not documented (see the table above).
+
+Face embeddings from different recognizers cannot be compared. On the first start after upgrading, SortaPix recomputes each saved person's embedding from their stored face crops; faces already tagged in analyzed photos keep their names.
+
+- The first start after upgrading needs an internet connection once, to download the face models.
+- A person cannot be recomputed if their saved crops are too small (under 50 px) or if no face is found in them again. The console log names each of these people.
+- New photos of such a person are not matched, and they can come back as a new "Person N". To fix this, merge the new person into the known one, or correct one photo of them.
 
 ### Bundled third-party files
 

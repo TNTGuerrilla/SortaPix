@@ -122,9 +122,10 @@ def test_files_saved_under_a_name_no_longer_allowed_still_move(people, renames, 
 def test_changing_only_the_letter_case_keeps_every_file(people, renames, client, send):
     """On Windows both names are one file, so nothing here is a duplicate."""
     import analyzer.identities as identities_module
+    from analyzer.faces import EMBEDDING_DIM
 
-    np.save(people / "Known Person.npy", np.ones(512, dtype=np.float32))
-    identities_module.registry.add("Known Person", np.ones(512))
+    np.save(people / "Known Person.npy", np.ones(EMBEDDING_DIM, dtype=np.float32))
+    identities_module.registry.add("Known Person", np.ones(EMBEDDING_DIM))
     contents = sorted(files_under(people).values())
 
     assert send(client, "Known Person", "KNOWN person").status_code in (200, 303)

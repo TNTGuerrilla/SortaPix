@@ -63,7 +63,7 @@ def library(tmp_path, monkeypatch, empty_database):
     monkeypatch.setattr(api, "PERMANENT_DIR", str(media))
     monkeypatch.setattr(api, "TEMP_UPLOAD_DIR", str(staging))
     monkeypatch.setattr(api, "THUMBNAIL_DIR", str(thumbs))
-    monkeypatch.setattr(model_registry.models, "failure", lambda name: None)
+    monkeypatch.setattr(model_registry.models, "analysis_failure", lambda: None)
     shutil.copy(empty_database, root / "metadata.db")
 
     # Analysis and learning need the models, and are recorded instead.
@@ -225,6 +225,7 @@ def test_a_person_name_must_be_text(library, client, send, name):
 def test_ordinary_names_still_work(library, client, name):
     assert add_face(client, name).status_code == 200
     assert correct_face(client, name).status_code == 200
+    assert (library.people / f"{name}.jpg").is_file()
     assert save_avatar(client, name).status_code == 200
     assert (library.people / f"{name}.jpg").read_bytes() == b"new"
     assert client.get(f"/api/person_avatar/{name}").content == b"new"

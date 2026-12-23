@@ -19,6 +19,30 @@ def load_image(image_path):
 def ensure_people_folder():
     os.makedirs(PEOPLE_DIR, exist_ok=True)
 
+def read_crop(path):
+    """The face crop at path as a BGR image, or None when it is missing, empty
+    or not an image. Unlike cv2.imread on Windows, this opens any file name."""
+    try:
+        return cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+    except (OSError, cv2.error):
+        return None
+
+
+def write_crop(path, image):
+    """Write a face crop in the format its extension names, and return whether
+    it worked. Unlike cv2.imwrite on Windows, this accepts any file name."""
+    try:
+        encoded, data = cv2.imencode(os.path.splitext(path)[1], image)
+        if not encoded:
+            return False
+        with open(path, "wb") as handle:
+            handle.write(data.tobytes())
+    except (OSError, cv2.error) as e:
+        print(f"[ERROR] Could not write face crop {path}: {e}")
+        return False
+    return True
+
+
 def embedding_path_for(image_path):
     """Embeddings live beside their crop, same stem, .npy extension."""
     return os.path.splitext(image_path)[0] + ".npy"
@@ -100,18 +124,31 @@ def write_embedding(path, embedding):
         raise
 
 
-def _read_embedding(path):
+def _read_embedding(path, dim):
+    """The array at path, or None when it is unreadable or not dim values long.
+
+    A wrong length is expected after the face model changes, so only an
+    unreadable file is reported.
+    """
     try:
         embedding = np.load(path)
     except Exception as e:
         print(f"[FACE WARN] Could not read embedding {path}: {e}")
         return None
 
-    if embedding.ndim != 1 or embedding.shape[0] != 512:
-        print(f"[FACE WARN] Rejecting malformed embedding {path}: shape {embedding.shape}")
+    if embedding.ndim != 1 or embedding.shape[0] != dim:
         return None
 
     return embedding
+
+
+def read_identity_embedding(crop_path, dim):
+    """The embedding stored beside a saved crop, or None when there is none or
+    it came from a face model with a different length."""
+    embedding_path = embedding_path_for(crop_path)
+    if not os.path.exists(embedding_path):
+        return None
+    return _read_embedding(embedding_path, dim)
 
 
 def save_identity(label, image_array, embedding=None):
@@ -126,12 +163,12 @@ def save_identity(label, image_array, embedding=None):
         image_array = (image_array * 255).astype(np.uint8)
 
     # If coming from PIL or RGB source, you might need conversion, but our main pipeline uses cv2 (BGR).
-    # Assuming input is BGR since categorize.py uses cv2.imread
+    # Assuming input is BGR, as categorize.py passes it
     # if image_array.shape[-1] == 3:
     #     image_array = cv2.cvtColor(image_array, cv2.COLOR_RGB2BGR)
 
     path = os.path.join(PEOPLE_DIR, f"{label}.jpg")
-    success = cv2.imwrite(path, image_array)
+    success = write_crop(path, image_array)
 
     if not success:
         print(f"[ERROR] Failed to save {label} to {path}")
@@ -172,13 +209,7 @@ def save_identity_reference(label, image_array, embedding=None):
         os.close(handle)
         break
 
-    try:
-        written = cv2.imwrite(path, image_array)
-    except Exception as e:
-        print(f"[ERROR] Failed to save reference for {label} to {path}: {e}")
-        written = False
-
-    if not written:
+    if not write_crop(path, image_array):
         # Remove the placeholder claimed by os.open, or it becomes a zero-byte
         # crop that warns on every startup and can never be recovered from.
         try:
@@ -208,22 +239,6 @@ def iter_identity_crops():
             for file in sorted(os.listdir(refs_dir)):
                 if file.lower().endswith((".jpg", ".jpeg", ".png")):
                     yield entry, os.path.join(refs_dir, file)
-
-
-def load_identity_embeddings():
-    """Stored face embeddings, keyed by label."""
-    ensure_people_folder()
-    found = {}
-
-    for label, crop_path in iter_identity_crops():
-        embedding_path = embedding_path_for(crop_path)
-        if not os.path.exists(embedding_path):
-            continue
-        embedding = _read_embedding(embedding_path)
-        if embedding is not None:
-            found.setdefault(label, []).append(embedding)
-
-    return found
 
 
 def load_identity_images():

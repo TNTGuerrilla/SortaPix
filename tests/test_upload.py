@@ -87,6 +87,42 @@ def test_upload_endpoint_refuses_when_the_detector_failed(tmp_path, monkeypatch)
 
 
 @pytest.mark.slow
+def test_upload_endpoint_refuses_when_only_the_face_models_failed(tmp_path, monkeypatch):
+    """Analysis needs the face models too, so a photo accepted without them
+    would never appear in the library."""
+    from fastapi.testclient import TestClient
+    from analyzer.registry import models
+
+    import backend.api as api
+
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    monkeypatch.setattr(api, "TEMP_UPLOAD_DIR", str(staging))
+    monkeypatch.setattr(models, "failure",
+                        lambda name: RuntimeError("no download") if name == "faces" else None)
+    # Recorded rather than run, so a regression cannot touch the live library.
+    queued = []
+
+    async def record(*args, **kwargs):
+        queued.append(args)
+
+    monkeypatch.setattr(api, "process_upload", record)
+
+    source = make_test_jpeg(tmp_path / "source.jpg")
+    with open(source, "rb") as handle:
+        response = TestClient(api.app).post(
+            "/upload", files={"file": ("uploaded.jpg", handle, "image/jpeg")})
+
+    assert response.status_code == 503
+    error = response.json()["error"]
+    assert "face models could not be loaded" in error and "no download" in error
+    assert "restart SortaPix once" in error
+    assert "text encoder" not in error
+    assert os.listdir(staging) == [], "the file was saved to staging"
+    assert queued == []
+
+
+@pytest.mark.slow
 def test_process_file_moves_and_indexes_a_staged_file(tmp_path, monkeypatch):
     """End to end for the staging path, against a scratch library."""
     import sqlite3

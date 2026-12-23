@@ -23,7 +23,7 @@ def test_keeps_the_highest_confidence_per_label():
 
 
 def test_person_is_left_out():
-    """Faces are handled by InsightFace, so "person" is never a tag."""
+    """Faces are handled by the face models, so "person" is never a tag."""
     assert collect_detections([result(box(0, 0.99))]) == {}
 
 

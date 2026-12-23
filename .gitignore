@@ -6,6 +6,7 @@ media/
 *.pt
 places365/categories_places365.txt
 places365/resnet18_places365.pth.tar
+face_models/
 .venv/
 .vscode/
 __pycache__/

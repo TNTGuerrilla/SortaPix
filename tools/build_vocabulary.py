@@ -19,7 +19,7 @@ DEFAULT_SOURCE = REPO / "tools" / "vocabulary" / "oidv7-class-descriptions-boxab
 DEFAULT_OUT = REPO / "data" / "clip_vocabulary.json"
 
 DROP = {
-    # People and body parts: faces are handled by InsightFace, "person" is appended by the app.
+    # People and body parts: faces are handled by the face models, "person" is appended by the app.
     "Person", "Man", "Woman", "Boy", "Girl", "Human body", "Human arm", "Human ear", "Human eye",
     "Human face", "Human foot", "Human hair", "Human hand", "Human head", "Human leg",
     "Human mouth", "Human nose", "Beard",

@@ -25,11 +25,11 @@ from database import db
 from utils import tag_policy
 from config import settings, save_settings, PEOPLE_DIR, PERMANENT_MEDIA_DIR, DB_PATH
 from utils.image import (UNSTORABLE_CHARACTERS, bare_label, ensure_people_folder, path_inside,
-                         safe_label)
+                         read_identity_embedding, safe_label, write_crop)
 from backend import gallery
 from backend.scanner import scan_unprocessed, periodic_scan
 from analyzer.media_frames import is_supported_media
-from analyzer.registry import models
+from analyzer.registry import models, faces_failure_message
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -40,7 +40,7 @@ async def lifespan(app: FastAPI):
 
     # Warming happens on a background thread. Importing analyzer.categorize
     # costs about four seconds of library imports (torch, torchvision,
-    # insightface) even though the model loading itself is already
+    # ultralytics) even though the model loading itself is already
     # backgrounded, and doing that here would block the server from binding.
     # Nothing depends on this finishing: anything that needs a model imports
     # analyzer.categorize itself, and the registry starts the loaders on
@@ -177,21 +177,17 @@ def _remove_if_empty(folder):
 def upload_file(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
     # A detector that could not encode its vocabulary detects nothing, so
     # accepting the upload anyway would mark it processed with no object tags
-    # and it would never be retried. KeyError means analyzer.categorize has
-    # not registered "yolo" yet, which is not the same as having failed.
-    try:
-        detector_failure = models.failure("yolo")
-    except KeyError:
-        detector_failure = None
-    if detector_failure is not None:
-        return JSONResponse(
-            {
-                "error": f"Analysis is unavailable: {detector_failure}. Connect to the "
-                         "internet and restart SortaPix once so the detector's text "
-                         "encoder can download."
-            },
-            status_code=503,
-        )
+    # and it would never be retried. Without the face models its analysis would
+    # fail and it would never appear at all.
+    failed = models.analysis_failure()
+    if failed is not None:
+        name, error = failed
+        if name == "faces":
+            message = f"Analysis is unavailable. {faces_failure_message(error)}"
+        else:
+            message = (f"Analysis is unavailable: {error}. Connect to the internet and "
+                       "restart SortaPix once so the detector's text encoder can download.")
+        return JSONResponse({"error": message}, status_code=503)
 
     filename = _upload_name(file.filename)
     if filename is None:
@@ -249,7 +245,7 @@ def _learn_on_worker(label, image_path, box, cast_int=False, check_image=False):
     if face_crop.size == 0:
         raise ValueError("Empty crop")
 
-    return learn_face(label, face_crop), face_crop
+    return learn_face(label, image, (x1, y1, x2, y2)), face_crop
 
 async def process_upload(filepath: str, move_to_permanent: bool = False, broadcast: bool = True):
     print(f"[UPLOAD] Processing uploaded file: {filepath}")
@@ -541,14 +537,19 @@ def _migrate_identity_artifacts(original, new_name):
 def _move_identity_files(original, new_name):
     """Move the stored embedding and reference crops. Both names must already
     be known to be safe in a path."""
-    # 1. Move the root embedding file.
+    # 1. Move the root embedding file, unless new_name already has a usable one.
+    # One of another length or that cannot be read never matches anything, so
+    # keeping it would leave the merged person unrecognized after a restart.
+    from analyzer.faces import EMBEDDING_DIM
     old_npy = os.path.join(PEOPLE_DIR, f"{original}.npy")
     new_npy = os.path.join(PEOPLE_DIR, f"{new_name}.npy")
     if os.path.exists(old_npy):
-        if os.path.exists(new_npy) and not _is_same_file(old_npy, new_npy):
+        new_crop = os.path.join(PEOPLE_DIR, f"{new_name}.jpg")
+        if (not _is_same_file(old_npy, new_npy)
+                and read_identity_embedding(new_crop, EMBEDDING_DIM) is not None):
             os.remove(old_npy)
         else:
-            os.rename(old_npy, new_npy)
+            os.replace(old_npy, new_npy)
 
     # 2. Merge the refs/ directories, keeping every crop under non-colliding
     # names rather than letting one label's history overwrite the other's.
@@ -959,7 +960,7 @@ async def manual_add_face(request: Request):
         # Ensure profile thumbnail exists
         thumb_path = os.path.join(PEOPLE_DIR, f"{name}.jpg")
         if not os.path.exists(thumb_path):
-             cv2.imwrite(thumb_path, face_crop)
+             write_crop(thumb_path, face_crop)
 
         if not learned:
             # The correction is already saved; only the training step was skipped,
