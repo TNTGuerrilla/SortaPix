@@ -8,9 +8,9 @@ click==8.2.1
 pydantic==2.11.7
 httpx==0.28.1
 opencv-contrib-python==4.13.0.92
-# Ultralytics and albumentations pull in the plain and headless OpenCV builds,
-# which install the same cv2 module. Pinned to the contrib version so all
-# three agree instead of pip choosing a newer major for two of them.
+# Other packages can pull in the plain and headless OpenCV builds, which
+# install the same cv2 module. Pinned to the contrib version so all three
+# agree instead of pip choosing a newer major for two of them.
 opencv-python==4.13.0.92
 opencv-python-headless==4.13.0.92
 # 2.3.5 or newer is needed for Ultralytics on macOS, and needs Python 3.11+.
@@ -27,9 +27,7 @@ ultralytics==8.4.161
 # needs git and network access. Listed explicitly so it installs with
 # everything else instead of surprising an offline first run.
 clip @ git+https://github.com/ultralytics/CLIP.git
-insightface==0.7.3
 matplotlib==3.10.8
-onnxruntime==1.23.2
 websockets==15.0.1
 # Description search: SigLIP 2 through open_clip. open_clip builds SigLIP 2's
 # tokenizer through transformers, which is only imported when a search runs.

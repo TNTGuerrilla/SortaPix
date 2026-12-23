@@ -319,7 +319,7 @@ def analyze_image(image_path):
                 print(f"[DEBUG GPS] Failed to extract coords from: {gps_raw}")
 
         pil_image = ImageOps.exif_transpose(pil_image)
-        # Convert to BGR for OpenCV/InsightFace
+        # Convert to BGR for OpenCV
         image = cv2.cvtColor(np.array(pil_image), cv2.COLOR_RGB2BGR)
     except Exception as e:
         print(f"[WARN] Failed to load/rotate image {image_path}: {e}")

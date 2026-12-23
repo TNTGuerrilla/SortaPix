@@ -91,8 +91,8 @@ def test_process_stays_within_its_cpu_budget(categorize, sample_images):
     print(f"\nwall={wall:.2f}s cpu={cpu:.2f}s effective_cores={effective:.2f} "
           f"cap={ANALYSIS_THREADS} cores={cpu_count}")
     # Two bounds, because one alone is meaningless on one machine or the other.
-    # The first tracks the cap and has headroom for the pool threads ONNX keeps
-    # outside intra_op.
+    # The first tracks the cap set on the OpenCV and torch thread pools, with
+    # headroom because CPU time is counted across every thread in the process.
     # The second is the citizenship requirement itself, and is the bound that
     # actually bites on a 4-core box where cap + slack would exceed the machine.
     assert effective <= ANALYSIS_THREADS * 2, (
