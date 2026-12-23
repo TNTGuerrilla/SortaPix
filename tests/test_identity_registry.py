@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 
 from analyzer.identities import registry as identity_registry
+from analyzer.faces import EMBEDDING_DIM as DIM
 
 
 @pytest.mark.slow
@@ -99,25 +100,23 @@ def test_embedding_recovered_from_a_crop_matches_the_original(categorize, sample
 @pytest.mark.slow
 def test_saved_identity_round_trips_its_embedding(tmp_path, monkeypatch):
     """A saved crop must carry its embedding so no re-detection is needed."""
-    import cv2
-
     import utils.image as image_utils
 
     monkeypatch.setattr(image_utils, "PEOPLE_DIR", str(tmp_path))
 
     crop = np.full((80, 70, 3), 120, dtype=np.uint8)
-    embedding = np.arange(512, dtype=np.float32)
+    embedding = np.arange(DIM, dtype=np.float32)
 
     image_utils.save_identity("Test Person", crop, embedding=embedding)
 
-    loaded = image_utils.load_identity_embeddings()
+    loaded = image_utils.load_identity_embeddings(DIM)
     assert "Test Person" in loaded, "the saved identity did not come back"
     assert np.allclose(loaded["Test Person"][0], embedding), "the embedding changed on disk"
 
 
 @pytest.mark.slow
 def test_a_crop_saved_without_an_embedding_is_still_listed(tmp_path, monkeypatch):
-    """Backfill needs to find crops that predate embedding storage."""
+    """Startup needs to find crops that have no embedding yet."""
     import utils.image as image_utils
 
     monkeypatch.setattr(image_utils, "PEOPLE_DIR", str(tmp_path))
@@ -127,10 +126,24 @@ def test_a_crop_saved_without_an_embedding_is_still_listed(tmp_path, monkeypatch
 
     labels = {label for label, _ in image_utils.iter_identity_crops()}
     assert "Legacy Person" in labels
-    assert image_utils.load_identity_embeddings().get("Legacy Person") is None
+    assert image_utils.load_identity_embeddings(DIM).get("Legacy Person") is None
 
     crop_path = os.path.join(str(tmp_path), "Legacy Person.jpg")
     assert not os.path.exists(image_utils.embedding_path_for(crop_path))
+
+
+@pytest.mark.slow
+def test_an_embedding_of_another_length_is_not_loaded(tmp_path, monkeypatch):
+    """Embeddings from another face model cannot be compared with this one's."""
+    import utils.image as image_utils
+
+    monkeypatch.setattr(image_utils, "PEOPLE_DIR", str(tmp_path))
+
+    crop = np.full((80, 70, 3), 120, dtype=np.uint8)
+    path = image_utils.save_identity("Old Model Person", crop, embedding=np.ones(512, dtype=np.float32))
+
+    assert image_utils.read_identity_embedding(path, DIM) is None
+    assert image_utils.load_identity_embeddings(DIM).get("Old Model Person") is None
 
 
 @pytest.mark.slow
@@ -162,7 +175,7 @@ def test_learning_a_face_persists_it_for_next_startup(tmp_path, monkeypatch, cat
 
     assert categorize.learn_face("Taught Person", crop) is True
 
-    reloaded = image_utils.load_identity_embeddings()
+    reloaded = image_utils.load_identity_embeddings(512)
     assert "Taught Person" in reloaded, (
         "the learned face was not written to disk, so it dies with the process"
     )

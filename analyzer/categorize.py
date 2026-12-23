@@ -147,7 +147,7 @@ def _load_faces():
     # Load existing people for matching. Embeddings are stored beside their crops;
     # anything saved before that are recovered once and written out, so the cost is
     # paid a single time rather than on every start.
-    for label, embeddings in load_identity_embeddings().items():
+    for label, embeddings in load_identity_embeddings(512).items():
         identity_registry.extend(label, embeddings)
 
     # This backfill must finish before _load_faces returns, even though it can

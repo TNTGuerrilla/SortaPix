@@ -62,18 +62,31 @@ def write_embedding(path, embedding):
         raise
 
 
-def _read_embedding(path):
+def _read_embedding(path, dim):
+    """The array at path, or None when it is unreadable or not dim values long.
+
+    A wrong length is expected after the face model changes, so only an
+    unreadable file is reported.
+    """
     try:
         embedding = np.load(path)
     except Exception as e:
         print(f"[FACE WARN] Could not read embedding {path}: {e}")
         return None
 
-    if embedding.ndim != 1 or embedding.shape[0] != 512:
-        print(f"[FACE WARN] Rejecting malformed embedding {path}: shape {embedding.shape}")
+    if embedding.ndim != 1 or embedding.shape[0] != dim:
         return None
 
     return embedding
+
+
+def read_identity_embedding(crop_path, dim):
+    """The embedding stored beside a saved crop, or None when there is none or
+    it came from a face model with a different length."""
+    embedding_path = embedding_path_for(crop_path)
+    if not os.path.exists(embedding_path):
+        return None
+    return _read_embedding(embedding_path, dim)
 
 
 def save_identity(label, image_array, embedding=None):
@@ -172,16 +185,13 @@ def iter_identity_crops():
                     yield entry, os.path.join(refs_dir, file)
 
 
-def load_identity_embeddings():
-    """Stored face embeddings, keyed by label."""
+def load_identity_embeddings(dim):
+    """Stored face embeddings of length dim, keyed by label."""
     ensure_people_folder()
     found = {}
 
     for label, crop_path in iter_identity_crops():
-        embedding_path = embedding_path_for(crop_path)
-        if not os.path.exists(embedding_path):
-            continue
-        embedding = _read_embedding(embedding_path)
+        embedding = read_identity_embedding(crop_path, dim)
         if embedding is not None:
             found.setdefault(label, []).append(embedding)
 
