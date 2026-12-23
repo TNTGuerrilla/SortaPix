@@ -1130,6 +1130,11 @@ async def rename_file(request: Request):
     if old_path is None or new_path is None:
         return JSONResponse({"error": "Invalid path"}, status_code=400)
 
+    # Otherwise a web page uploaded as a photo could be turned back into one.
+    same_kind = os.path.splitext(old_path)[1].lower() == os.path.splitext(new_path)[1].lower()
+    if not same_kind and not is_supported_media(new_path):
+        return JSONResponse({"error": "The new name must end like a photo or video, such as .jpg."}, status_code=400)
+
     if not os.path.exists(old_path):
         return JSONResponse({"error": "Original file not found"}, status_code=404)
 
@@ -1208,6 +1213,9 @@ async def similar_lazy(path: str = "", offset: int = 0, limit: int = 50):
 
 @app.websocket("/ws/updates")
 async def media_updates_socket(websocket: WebSocket):
+    if _from_another_site(websocket):
+        await websocket.close(code=1008)
+        return
     await websocket.accept()
     active_connections.append(websocket)
     print("[WS] New client connected")

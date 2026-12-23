@@ -340,6 +340,22 @@ def test_a_photo_and_its_thumbnail_are_still_renamed(library, client):
     assert snapshot(library)[3] == [("beach.jpg",)]
 
 
+@pytest.mark.parametrize("new", ["page.html", "drawing.svg", "script.py", "photo"])
+def test_a_photo_cannot_be_renamed_to_another_kind_of_file(library, client, new):
+    """The browser would run a page that had been uploaded as a photo."""
+    before = snapshot(library)
+
+    assert rename_file(client, "photo.jpg", new).status_code == 400
+    assert snapshot(library) == before
+
+
+def test_a_file_that_cannot_be_analyzed_can_be_renamed_if_it_stays_that_kind(library, client):
+    (library.media / "phone.HEIC").write_bytes(b"heic")
+
+    assert rename_file(client, "phone.HEIC", "beach.heic").status_code == 200
+    assert (library.media / "beach.heic").read_bytes() == b"heic"
+
+
 # Requests from other sites
 
 FOREIGN = [{"origin": "http://evil.example"}, {"origin": "null"}, {"origin": "http://testserver:9000"},
@@ -382,3 +398,20 @@ def test_the_apps_own_pages_and_other_programs_can_make_changes(library, client,
 def test_another_site_can_still_link_to_a_page(library, client):
     assert client.get("/people", headers={"origin": "http://evil.example",
                                           "sec-fetch-site": "cross-site"}).status_code == 200
+
+
+@pytest.mark.parametrize("headers", FOREIGN)
+def test_another_site_cannot_listen_for_new_photos(library, client, headers):
+    from starlette.websockets import WebSocketDisconnect
+
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws/updates", headers=headers):
+            pass
+
+
+@pytest.mark.parametrize("headers", OWN)
+def test_the_apps_own_pages_can_listen_for_new_photos(library, client, headers):
+    import backend.api as api
+
+    with client.websocket_connect("/ws/updates", headers=headers):
+        assert len(api.active_connections) == 1
