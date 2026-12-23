@@ -438,8 +438,10 @@ def analyze_video(video_path, frame_interval=5):
 
         loaded_embedder = embeddings.image_model_if_ready()
         embedded_frames = []
+        frame_count = 0
 
         for sec, frame in iter_video_frames(video_path, frame_interval):
+            frame_count += 1
             if loaded_embedder is not None:
                 try:
                     embedded_frames.append((float(sec), embeddings.embed_image(frame, loaded_embedder)))
@@ -463,7 +465,7 @@ def analyze_video(video_path, frame_interval=5):
             agg_text.update(ocr_extractor.classify(image=frame))
 
         metadata = {
-            "faces": identify_video_faces(seen_faces.groups()),
+            "faces": identify_video_faces(seen_faces.groups(), frame_count),
             "objects": agg_objects,
             "object_model": DETECTOR_NAME,
             "scenes": [],
@@ -505,12 +507,14 @@ def create_person(face_img, embedding):
     save_identity(label, face_img, embedding=embedding)
     return label
 
-def identify_video_faces(groups):
-    """Face records for the people in a video, one per person.
+def identify_video_faces(groups, frame_count):
+    """Face records for the people in a video of frame_count sampled frames,
+    one per person.
 
     Each group is matched by its clearest face. A group that matches nobody
-    becomes a new person only when it was seen in enough frames.
+    becomes a new person only when it was seen in enough of the frames.
     """
+    needed = min(video_faces.MIN_FRAMES, frame_count)
     records = {}
     present = {}  # second -> labels already seen in that frame
     for group in groups:
@@ -520,7 +524,7 @@ def identify_video_faces(groups):
         best = group.best
         label, _ = identity_registry.best_match(best.embedding, MATCH_THRESHOLD, exclude=taken)
         if label is None:
-            if len(group.seconds) < video_faces.MIN_FRAMES:
+            if len(group.seconds) < needed:
                 continue
             label = create_person(best.crop, best.embedding)
         for second in group.seconds:

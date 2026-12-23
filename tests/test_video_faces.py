@@ -153,6 +153,13 @@ def test_a_stranger_in_one_frame_is_not_a_person(people, analyze):
 
 
 @pytest.mark.slow
+def test_a_stranger_in_a_clip_sampled_once_becomes_a_person(people, analyze):
+    """A clip under 6 seconds has a single sampled frame to be seen in."""
+    assert [face["label"] for face in analyze([(ALICE, make_face())])] == ["Person 1"]
+    assert people.saved.keys() == {"Person 1"}
+
+
+@pytest.mark.slow
 def test_a_known_person_in_one_frame_is_recognised(people, analyze):
     people.registry.add("Alice", ALICE)
     assert [face["label"] for face in analyze([(ALICE, make_face())], [])] == ["Alice"]

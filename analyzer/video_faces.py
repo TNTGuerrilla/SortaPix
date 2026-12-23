@@ -14,7 +14,8 @@ from analyzer.faces import Face
 # same person, so frames show how often strangers match by mistake: 14% of
 # pairs under 50 px and 7% from 50 to 80 px, but 0.8% from 80 px up.
 MIN_FACE_PX = 80
-# A stranger must be seen in this many sampled frames to become a person.
+# A stranger must be seen in this many sampled frames to become a person, or
+# in the only one when a clip is too short to have more.
 MIN_FRAMES = 2
 # Average similarity at which two groups are joined. It can be lower than
 # MATCH_THRESHOLD because it is an average over every pair of faces, within
