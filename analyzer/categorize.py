@@ -20,6 +20,7 @@ from analyzer.media_frames import iter_video_frames
 from analyzer.identities import registry as identity_registry
 from analyzer.registry import models as model_registry
 from analyzer import faces
+from analyzer import video_faces
 from analyzer.faces import MATCH_THRESHOLD, MIN_RECOVERABLE_CROP_PX
 from torchvision import models, transforms
 from utils import ocr_extractor, global_features, tag_policy
@@ -367,14 +368,10 @@ def analyze_image(image_path):
 
     # Faces
     face_results = extract_faces(image)
-    for face_crop, embedding, bbox, det_score in face_results:
+    for face_crop, embedding, face in face_results:
         identity = identify_face(face_crop, seen_labels, embedding)
         if identity:
-            face_data.append({
-                "label": identity,
-                "box": bbox.tolist(),
-                "confidence": float(det_score)
-            })
+            face_data.append(face_record(identity, face))
 
     # Scene
     try:
@@ -437,8 +434,7 @@ def analyze_video(video_path, frame_interval=5):
         agg_colors = set()
         agg_text = set()
         agg_attributes = set()
-        agg_faces = {} # label -> {box, confidence} (keep most confident per label)
-        seen_labels = {}
+        seen_faces = video_faces.VideoFaces()
 
         loaded_embedder = embeddings.image_model_if_ready()
         embedded_frames = []
@@ -459,24 +455,15 @@ def analyze_video(video_path, frame_interval=5):
             # Pass 2: Objects
             collect_detections(yolo(frame, verbose=False, conf=0.1), agg_objects)
 
-            # Faces
-            face_results = extract_faces(frame)
-            for face_crop, embedding, bbox, det_score in face_results:
-                identity = identify_face(face_crop, seen_labels, embedding)
-                if identity:
-                    # For video, we take the best detection of a person
-                    if identity not in agg_faces or det_score > agg_faces[identity]["confidence"]:
-                        agg_faces[identity] = {
-                            "label": identity,
-                            "box": bbox.tolist(),
-                            "confidence": float(det_score)
-                        }
+            # Faces. Named after the last frame, once they are grouped.
+            for face_crop, embedding, face in extract_faces(frame, video_faces.MIN_FACE_PX):
+                seen_faces.add(sec, face, embedding, face_crop)
 
             # Pass 3: OCR
             agg_text.update(ocr_extractor.classify(image=frame))
 
         metadata = {
-            "faces": list(agg_faces.values()),
+            "faces": identify_video_faces(seen_faces.groups()),
             "objects": agg_objects,
             "object_model": DETECTOR_NAME,
             "scenes": [],
@@ -506,22 +493,57 @@ def identify_face(face_img, seen_labels=None, embedding=None):
             if similarity > MATCH_THRESHOLD - 0.05:
                 return None
 
-    label = next_unnamed_label()
-    identity_registry.replace(label, [embedding])
+    label = create_person(face_img, embedding)
     if seen_labels is not None:
         seen_labels[label] = embedding
+    return label
+
+def create_person(face_img, embedding):
+    """Start a new "Person N" known by this face, and return the label."""
+    label = next_unnamed_label()
+    identity_registry.replace(label, [embedding])
     save_identity(label, face_img, embedding=embedding)
     return label
 
-def extract_faces(image):
+def identify_video_faces(groups):
+    """Face records for the people in a video, one per person.
+
+    Each group is matched by its clearest face. A group that matches nobody
+    becomes a new person only when it was seen in enough frames.
+    """
+    records = {}
+    present = {}  # second -> labels already seen in that frame
+    for group in groups:
+        # Nobody is in a frame twice, so a name taken in one of this group's
+        # frames belongs to someone else.
+        taken = set().union(*(present.get(second, ()) for second in group.seconds))
+        best = group.best
+        label, _ = identity_registry.best_match(best.embedding, MATCH_THRESHOLD, exclude=taken)
+        if label is None:
+            if len(group.seconds) < video_faces.MIN_FRAMES:
+                continue
+            label = create_person(best.crop, best.embedding)
+        for second in group.seconds:
+            present.setdefault(second, set()).add(label)
+        if label not in records or best.face.score > records[label]["confidence"]:
+            records[label] = face_record(label, best.face)
+    return list(records.values())
+
+def face_record(label, face):
+    return {"label": label, "box": face.box.tolist(), "confidence": float(face.score)}
+
+def extract_faces(image, min_size=0):
+    """(crop, embedding, face) for each face at least min_size pixels across."""
     models = get_faces()
     results = []
     for face in models.detect(image):
+        if video_faces.face_size(face) < min_size:
+            continue
         x1, y1, x2, y2 = face.box
         face_crop = image[max(y1, 0):y2, max(x1, 0):x2]
         if face_crop.size == 0:
             continue
-        results.append((face_crop, models.embed(image, face), face.box, face.score))
+        results.append((face_crop, models.embed(image, face), face))
     return results
 
 def process_file(file_path, move_to_permanent=False):
