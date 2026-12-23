@@ -23,7 +23,7 @@ from starlette.background import BackgroundTasks
 from database import db
 from utils import tag_policy
 from config import settings, save_settings, PEOPLE_DIR, PERMANENT_MEDIA_DIR, DB_PATH
-from utils.image import ensure_people_folder, write_crop
+from utils.image import ensure_people_folder, read_identity_embedding, write_crop
 from backend import gallery
 from backend.scanner import scan_unprocessed, periodic_scan
 from analyzer.registry import models
@@ -420,14 +420,18 @@ def _migrate_identity_artifacts(original, new_name):
     if original == new_name:
         return
 
-    # 1. Move the root embedding file.
+    # 1. Move the root embedding file, unless new_name already has a usable one.
+    # One of another length or that cannot be read never matches anything, so
+    # keeping it would leave the merged person unrecognized after a restart.
+    from analyzer.faces import EMBEDDING_DIM
     old_npy = os.path.join(PEOPLE_DIR, f"{original}.npy")
     new_npy = os.path.join(PEOPLE_DIR, f"{new_name}.npy")
     if os.path.exists(old_npy):
-        if os.path.exists(new_npy):
+        new_crop = os.path.join(PEOPLE_DIR, f"{new_name}.jpg")
+        if read_identity_embedding(new_crop, EMBEDDING_DIM) is not None:
             os.remove(old_npy)
         else:
-            os.rename(old_npy, new_npy)
+            os.replace(old_npy, new_npy)
 
     # 2. Merge the refs/ directories, keeping every crop under non-colliding
     # names rather than letting one label's history overwrite the other's.

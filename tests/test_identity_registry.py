@@ -4,7 +4,9 @@ Each saved crop has its embedding stored beside it. A crop without one, or
 with one an earlier face model made, is recomputed at startup by detecting
 the face again in the padded crop.
 """
+import asyncio
 import os
+import types
 
 import numpy as np
 import pytest
@@ -62,6 +64,12 @@ def recoverable_crop(categorize, sample_images):
 # Not decodable as an image or as a saved array.
 JUNK = b"not a real file"
 SMALL_CROP = np.full((40, 40, 3), 120, dtype=np.uint8)   # too small to recompute from
+
+
+def unit_vector(index):
+    vector = np.zeros(DIM, dtype=np.float32)
+    vector[index] = 1.0
+    return vector
 
 
 @pytest.mark.slow
@@ -236,6 +244,76 @@ def test_an_unreadable_crop_is_logged_apart_from_one_without_a_face(tmp_path, mo
     damaged, = [line for line in lines if "Damaged Person" in line]
     assert "No face recoverable" in small
     assert "Could not read" in damaged
+
+
+def merge_people(monkeypatch, tmp_path, source, target):
+    """Merge two saved people through the endpoint, without the database."""
+    import analyzer.identities as identities_module
+    import backend.api as api
+
+    async def body():
+        return {"source": source, "target": target}
+
+    monkeypatch.setattr(api, "PEOPLE_DIR", str(tmp_path))
+    monkeypatch.setattr(api.db, "rename_tag", lambda old, new: False)
+    monkeypatch.setattr(identities_module, "registry", IdentityRegistry())
+    response = asyncio.run(api.merge_people(types.SimpleNamespace(json=body)))
+    assert response.status_code == 200
+
+
+@pytest.fixture
+def two_people(tmp_path, monkeypatch):
+    """Two saved people whose crops are too small to recompute from."""
+    import utils.image as image_utils
+
+    monkeypatch.setattr(image_utils, "PEOPLE_DIR", str(tmp_path))
+    image_utils.save_identity("Source Person", SMALL_CROP, embedding=unit_vector(0))
+    image_utils.save_identity("Target Person", SMALL_CROP, embedding=unit_vector(1))
+    return tmp_path
+
+
+def reload_identities():
+    import analyzer.categorize as categorize
+
+    registry = IdentityRegistry()
+    categorize.load_identities(None, registry)
+    return registry
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("damage", ["other model", "unreadable"])
+def test_a_merge_keeps_the_only_usable_embedding(two_people, monkeypatch, damage):
+    """The merged person must still match after a restart."""
+    target_npy = two_people / "Target Person.npy"
+    if damage == "other model":
+        np.save(target_npy, np.ones(512, dtype=np.float32))
+    else:
+        target_npy.write_bytes(JUNK)
+
+    merge_people(monkeypatch, two_people, "Source Person", "Target Person")
+
+    registry = reload_identities()
+    assert registry.best_match(unit_vector(0), faces.MATCH_THRESHOLD)[0] == "Target Person"
+    assert not (two_people / "Source Person.npy").exists()
+
+
+@pytest.mark.slow
+def test_a_merge_keeps_a_usable_target_embedding(two_people, monkeypatch):
+    merge_people(monkeypatch, two_people, "Source Person", "Target Person")
+
+    stored, = reload_identities().snapshot()["Target Person"]
+    assert np.array_equal(stored, unit_vector(1))
+    assert not (two_people / "Source Person.npy").exists()
+
+
+@pytest.mark.slow
+def test_a_merge_of_two_unusable_embeddings_does_not_fail(two_people, monkeypatch):
+    for name in ("Source Person", "Target Person"):
+        (two_people / f"{name}.npy").write_bytes(JUNK)
+
+    merge_people(monkeypatch, two_people, "Source Person", "Target Person")
+
+    assert reload_identities().count() == 0
 
 
 @pytest.mark.slow
