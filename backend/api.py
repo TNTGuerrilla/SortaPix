@@ -26,7 +26,7 @@ from config import settings, save_settings, PEOPLE_DIR, PERMANENT_MEDIA_DIR, DB_
 from utils.image import ensure_people_folder, read_identity_embedding, write_crop
 from backend import gallery
 from backend.scanner import scan_unprocessed, periodic_scan
-from analyzer.registry import models
+from analyzer.registry import models, faces_failure_message
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -121,21 +121,17 @@ def homepage(request: Request):
 def upload_file(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
     # A detector that could not encode its vocabulary detects nothing, so
     # accepting the upload anyway would mark it processed with no object tags
-    # and it would never be retried. KeyError means analyzer.categorize has
-    # not registered "yolo" yet, which is not the same as having failed.
-    try:
-        detector_failure = models.failure("yolo")
-    except KeyError:
-        detector_failure = None
-    if detector_failure is not None:
-        return JSONResponse(
-            {
-                "error": f"Analysis is unavailable: {detector_failure}. Connect to the "
-                         "internet and restart SortaPix once so the detector's text "
-                         "encoder can download."
-            },
-            status_code=503,
-        )
+    # and it would never be retried. Without the face models its analysis would
+    # fail and it would never appear at all.
+    failed = models.analysis_failure()
+    if failed is not None:
+        name, error = failed
+        if name == "faces":
+            message = f"Analysis is unavailable. {faces_failure_message(error)}"
+        else:
+            message = (f"Analysis is unavailable: {error}. Connect to the internet and "
+                       "restart SortaPix once so the detector's text encoder can download.")
+        return JSONResponse({"error": message}, status_code=503)
 
     temp_path = os.path.join(TEMP_UPLOAD_DIR, file.filename)
     with open(temp_path, "wb") as buffer:

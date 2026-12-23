@@ -1,6 +1,6 @@
 import typer
 from analyzer import categorize
-from analyzer.registry import models
+from analyzer.registry import ANALYSIS_MODELS, models, scan_refusal_message
 from database import db
 from utils.logger import log
 from utils.image import get_media_paths, load_image
@@ -18,15 +18,17 @@ def scan(directory: str):
     # Load the models before walking any files. A detector that could not
     # encode its vocabulary detects nothing, so scanning anyway would mark
     # real photos as processed with no object tags, and they would never be
-    # retried. models.get blocks until the loader is ready or has failed.
+    # retried. Without the face models every file would fail. models.get blocks
+    # until the loader is ready or has failed.
     models.start()
-    try:
-        models.get("yolo")
-    except Exception:
-        pass
-    detector_failure = models.failure("yolo")
-    if detector_failure is not None:
-        log(f"Detector unavailable, not scanning: {detector_failure}")
+    for name in ANALYSIS_MODELS:
+        try:
+            models.get(name)
+        except Exception:
+            pass
+    failed = models.analysis_failure()
+    if failed is not None:
+        log(scan_refusal_message(*failed))
         raise typer.Exit(code=1)
 
     for media_path in get_media_paths(directory):

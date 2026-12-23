@@ -23,16 +23,12 @@ async def scan_unprocessed():
     # Checked before backend.api is even imported, since that import pulls in
     # the rest of the app. A detector that could not encode its vocabulary
     # detects nothing, so scanning anyway would mark real photos as processed
-    # with no object tags, and they would never be retried.
-    from analyzer.registry import models
-    try:
-        detector_failure = models.failure("yolo")
-    except KeyError:
-        # analyzer.categorize has not been imported yet, so "yolo" is not
-        # registered. That is not the same as having failed.
-        detector_failure = None
-    if detector_failure is not None:
-        print(f"[SCAN] Detector unavailable, not scanning: {detector_failure}")
+    # with no object tags, and they would never be retried. Without the face
+    # models every file would fail.
+    from analyzer.registry import models, scan_refusal_message
+    failed = models.analysis_failure()
+    if failed is not None:
+        print(f"[SCAN] {scan_refusal_message(*failed)}")
         return
 
     # Imported here because backend.api imports this module at startup.
@@ -60,9 +56,9 @@ async def scan_unprocessed():
             # detector that fails partway through a long sweep must stop the
             # rest of the sweep too, or later files would be marked processed
             # with no object tags.
-            detector_failure = models.failure("yolo")
-            if detector_failure is not None:
-                print(f"[SCAN] Detector unavailable, not scanning: {detector_failure}")
+            failed = models.analysis_failure()
+            if failed is not None:
+                print(f"[SCAN] {scan_refusal_message(*failed)}")
                 return
             path = os.path.join(root, file)
             if os.path.isfile(path):

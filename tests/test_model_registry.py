@@ -162,3 +162,42 @@ def test_failure_raises_for_unknown_name():
     registry.start()
     with pytest.raises(KeyError):
         registry.failure("missing")
+
+
+def broken_registry(*names):
+    """A registry whose named models have all failed to load."""
+    registry = ModelRegistry()
+    for name in names:
+        registry.register(name, lambda name=name: (_ for _ in ()).throw(RuntimeError(f"no {name}")))
+    registry.start()
+    for name in names:
+        with pytest.raises(RuntimeError):
+            registry.get(name, timeout=10)
+    return registry
+
+
+def test_analysis_failure_names_the_model_that_failed():
+    """Only "faces" is registered: an unregistered "yolo" has not failed."""
+    name, error = broken_registry("faces").analysis_failure()
+    assert name == "faces"
+    assert "no faces" in str(error)
+
+
+def test_analysis_failure_reports_the_detector_first():
+    name, _ = broken_registry("faces", "yolo").analysis_failure()
+    assert name == "yolo"
+
+
+def test_analysis_can_run_without_the_scene_model():
+    assert broken_registry("scene").analysis_failure() is None
+
+
+def test_analysis_failure_does_not_wait_for_a_model_still_loading():
+    release = threading.Event()
+    registry = ModelRegistry()
+    registry.register("faces", lambda: release.wait(10))
+    registry.start()
+
+    assert registry.analysis_failure() is None
+    release.set()      # do not leak a thread sleeping into the rest of the suite
+    registry.get("faces", timeout=10)

@@ -9,6 +9,8 @@ import asyncio
 import sys
 import types
 
+import pytest
+
 from analyzer.registry import models
 import backend.scanner as scanner
 
@@ -80,3 +82,69 @@ def test_scan_stops_when_the_detector_fails_mid_sweep(tmp_path, monkeypatch, cap
 
     assert len(calls) == 1
     assert "[SCAN] Detector unavailable" in capsys.readouterr().out
+
+
+def _only_faces_failed(name):
+    return RuntimeError("no download") if name == "faces" else None
+
+
+def test_scan_is_skipped_when_only_the_face_models_failed(tmp_path, monkeypatch, capsys):
+    (tmp_path / "photo.jpg").write_bytes(b"fake")
+
+    monkeypatch.setattr(models, "failure", _only_faces_failed)
+    monkeypatch.setattr(scanner, "load_settings", lambda: _settings(tmp_path))
+    calls = []
+    _install_fake_backend_api(monkeypatch, calls)
+
+    asyncio.run(scanner.scan_unprocessed())
+
+    assert calls == []
+    out = capsys.readouterr().out
+    assert "[SCAN] The face models could not be loaded" in out
+    assert "no download" in out
+    assert "Detector" not in out
+
+
+def test_scan_stops_when_the_face_models_fail_mid_sweep(tmp_path, monkeypatch, capsys):
+    (tmp_path / "a.jpg").write_bytes(b"fake")
+    (tmp_path / "b.jpg").write_bytes(b"fake")
+    calls = []
+
+    monkeypatch.setattr(models, "failure", lambda name: _only_faces_failed(name) if calls else None)
+    monkeypatch.setattr(scanner, "load_settings", lambda: _settings(tmp_path))
+    _install_fake_backend_api(monkeypatch, calls)
+
+    asyncio.run(scanner.scan_unprocessed())
+
+    assert len(calls) == 1
+    assert "[SCAN] The face models could not be loaded" in capsys.readouterr().out
+
+
+@pytest.mark.slow
+def test_the_command_line_scan_waits_for_the_face_models_and_stops_if_they_failed(tmp_path, monkeypatch):
+    import typer
+
+    import main
+
+    waited, walked, logged = [], [], []
+
+    def get(name):
+        waited.append(name)
+        if name == "faces":
+            raise RuntimeError("failed to load")
+
+    monkeypatch.setattr(main.db, "init_db", lambda: None)
+    monkeypatch.setattr(main.models, "start", lambda: None)
+    monkeypatch.setattr(main.models, "get", get)
+    monkeypatch.setattr(main.models, "failure",
+                        lambda name: _only_faces_failed(name) if name in waited else None)
+    monkeypatch.setattr(main, "get_media_paths", lambda directory: walked.append(directory) or [])
+    monkeypatch.setattr(main, "log", logged.append)
+
+    with pytest.raises(typer.Exit) as stopped:
+        main.scan(str(tmp_path))
+
+    assert stopped.value.exit_code == 1
+    assert waited == ["yolo", "faces"]
+    assert walked == []
+    assert "face models could not be loaded" in logged[-1] and "no download" in logged[-1]

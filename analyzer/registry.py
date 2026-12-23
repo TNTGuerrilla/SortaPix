@@ -12,6 +12,10 @@ import threading
 # interpreter shutdown, so a worker parked here delays Ctrl-C by this long.
 DEFAULT_TIMEOUT = 60
 
+# No photo can be analyzed properly without these, so uploads and scans are
+# refused once one has failed. In the order a failure is reported.
+ANALYSIS_MODELS = ("yolo", "faces")
+
 
 class ModelRegistry:
     def __init__(self):
@@ -76,6 +80,19 @@ class ModelRegistry:
                 raise KeyError(name)
             return self._errors.get(name)
 
+    def analysis_failure(self):
+        """The first model analysis needs that failed to load, as (name,
+        exception), or None. Never blocks. A model nobody has registered yet
+        has not failed: analyzer.categorize registers them when imported."""
+        for name in ANALYSIS_MODELS:
+            try:
+                error = self.failure(name)
+            except KeyError:
+                continue
+            if error is not None:
+                return name, error
+        return None
+
     def get(self, name, timeout=DEFAULT_TIMEOUT):
         """Block until the model is loaded, then return it.
 
@@ -106,3 +123,16 @@ class ModelRegistry:
 
 
 models = ModelRegistry()
+
+
+def faces_failure_message(error):
+    """What to tell the user when the face models failed to load."""
+    return (f"The face models could not be loaded: {error}. Connect to the internet "
+            "and restart SortaPix once so they can download.")
+
+
+def scan_refusal_message(name, error):
+    """Why a scan is not running, for an analysis_failure() result."""
+    if name == "faces":
+        return faces_failure_message(error)
+    return f"Detector unavailable, not scanning: {error}"
