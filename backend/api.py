@@ -23,7 +23,7 @@ from starlette.background import BackgroundTasks
 from database import db
 from utils import tag_policy
 from config import settings, save_settings, PEOPLE_DIR, PERMANENT_MEDIA_DIR, DB_PATH
-from utils.image import ensure_people_folder
+from utils.image import ensure_people_folder, write_crop
 from backend import gallery
 from backend.scanner import scan_unprocessed, periodic_scan
 from analyzer.registry import models
@@ -842,7 +842,7 @@ async def manual_add_face(request: Request):
         # Ensure profile thumbnail exists
         thumb_path = os.path.join(PEOPLE_DIR, f"{name}.jpg")
         if not os.path.exists(thumb_path):
-             cv2.imwrite(thumb_path, face_crop)
+             write_crop(thumb_path, face_crop)
 
         if not learned:
             # The correction is already saved; only the training step was skipped,

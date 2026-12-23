@@ -46,6 +46,24 @@ def private_registry(monkeypatch, categorize):
     return private
 
 
+@pytest.fixture(scope="module")
+def recoverable_crop(categorize, sample_images):
+    """A tight crop the face models can embed again on its own. A few lose too
+    much context; which ones is covered in tests/test_faces.py."""
+    models = categorize.get_faces()
+    for image in sample_images.values():
+        for face in models.detect(image):
+            crop = tight_crop(image, face)
+            if faces.embed_crop(models, crop) is not None:
+                return crop
+    pytest.skip("no sample face could be recovered from its crop")
+
+
+# Not decodable as an image or as a saved array.
+JUNK = b"not a real file"
+SMALL_CROP = np.full((40, 40, 3), 120, dtype=np.uint8)   # too small to recompute from
+
+
 @pytest.mark.slow
 def test_registry_is_populated(categorize):
     """Stored identities must leave something to match against."""
@@ -61,30 +79,26 @@ def test_registry_is_populated(categorize):
 
 @pytest.mark.slow
 def test_every_stored_identity_is_matchable(categorize):
-    """Every identity whose crop is large enough to trust must have loaded.
+    """Every identity that can be loaded or recomputed must have loaded.
 
-    Crops below MIN_RECOVERABLE_CROP_PX are deliberately excluded from
-    recovery: at that size the embedding is mostly interpolation and does not
-    reliably identify the same person. Those labels are expected to be
-    missing here, not a regression.
+    A crop below MIN_RECOVERABLE_CROP_PX, or one in which no face is found
+    again, cannot be recomputed. A label with only such crops and no usable
+    stored embedding is expected to be missing.
     """
-    import cv2
-    from utils.image import iter_identity_crops
+    from utils.image import iter_identity_crops, read_crop, read_identity_embedding
 
-    recoverable_labels = set()
-    for label, crop_path in iter_identity_crops():
-        crop = cv2.imread(crop_path)
-        if crop is None:
-            continue
-        height, width = crop.shape[:2]
-        if min(height, width) >= categorize.MIN_RECOVERABLE_CROP_PX:
-            recoverable_labels.add(label)
-
+    models = categorize.get_faces()
+    recoverable_labels = {
+        label for label, crop_path in iter_identity_crops()
+        if read_identity_embedding(crop_path, DIM) is not None
+        or faces.embed_crop(models, read_crop(crop_path)) is not None
+    }
     if not recoverable_labels:
-        pytest.skip("no stored identities on disk large enough to recover")
+        pytest.skip("no stored identities on disk that can be loaded or recomputed")
 
-    missing = sorted(recoverable_labels - identity_registry.labels())
-    assert not missing, f"stored identities with no usable embedding: {missing}"
+    # Counted before asserting, so a failure does not print people's names.
+    missing = len(recoverable_labels - identity_registry.labels())
+    assert missing == 0, f"{missing} of {len(recoverable_labels)} usable identities did not load"
 
 
 @pytest.mark.slow
@@ -108,11 +122,12 @@ def test_saved_identity_round_trips_its_embedding(tmp_path, monkeypatch):
     crop = np.full((80, 70, 3), 120, dtype=np.uint8)
     embedding = np.arange(DIM, dtype=np.float32)
 
-    image_utils.save_identity("Test Person", crop, embedding=embedding)
+    path = image_utils.save_identity("Test Person", crop, embedding=embedding)
 
-    loaded = image_utils.load_identity_embeddings(DIM)
-    assert "Test Person" in loaded, "the saved identity did not come back"
-    assert np.allclose(loaded["Test Person"][0], embedding), "the embedding changed on disk"
+    assert ("Test Person", path) in list(image_utils.iter_identity_crops())
+    loaded = image_utils.read_identity_embedding(path, DIM)
+    assert loaded is not None, "the saved identity did not come back"
+    assert np.allclose(loaded, embedding), "the embedding changed on disk"
 
 
 @pytest.mark.slow
@@ -123,13 +138,11 @@ def test_a_crop_saved_without_an_embedding_is_still_listed(tmp_path, monkeypatch
     monkeypatch.setattr(image_utils, "PEOPLE_DIR", str(tmp_path))
 
     crop = np.full((80, 70, 3), 120, dtype=np.uint8)
-    image_utils.save_identity("Legacy Person", crop)
+    crop_path = image_utils.save_identity("Legacy Person", crop)
 
     labels = {label for label, _ in image_utils.iter_identity_crops()}
     assert "Legacy Person" in labels
-    assert image_utils.load_identity_embeddings(DIM).get("Legacy Person") is None
-
-    crop_path = os.path.join(str(tmp_path), "Legacy Person.jpg")
+    assert image_utils.read_identity_embedding(crop_path, DIM) is None
     assert not os.path.exists(image_utils.embedding_path_for(crop_path))
 
 
@@ -144,33 +157,85 @@ def test_an_embedding_of_another_length_is_not_loaded(tmp_path, monkeypatch):
     path = image_utils.save_identity("Old Model Person", crop, embedding=np.ones(512, dtype=np.float32))
 
     assert image_utils.read_identity_embedding(path, DIM) is None
-    assert image_utils.load_identity_embeddings(DIM).get("Old Model Person") is None
 
 
 @pytest.mark.slow
 def test_an_embedding_from_another_model_is_recomputed_at_startup(tmp_path, monkeypatch, categorize,
-                                                                  sample_images):
+                                                                  recoverable_crop):
     """After a face model change, every saved person must still match."""
     import utils.image as image_utils
 
     monkeypatch.setattr(image_utils, "PEOPLE_DIR", str(tmp_path))
-    models = categorize.get_faces()
-    # A few tight crops lose too much context to re-detect, so use one that
-    # recovers; which crops those are is covered in tests/test_faces.py.
-    crop = next((tight_crop(image, face) for image in sample_images.values()
-                 for face in models.detect(image)
-                 if faces.embed_crop(models, tight_crop(image, face)) is not None), None)
-    if crop is None:
-        pytest.skip("no sample face could be recovered from its crop")
-    path = image_utils.save_identity("Old Model Person", crop, embedding=np.ones(512, dtype=np.float32))
+    path = image_utils.save_identity("Old Model Person", recoverable_crop,
+                                     embedding=np.ones(512, dtype=np.float32))
 
     registry = IdentityRegistry()
-    assert categorize.load_identities(models, registry) == 1
+    assert categorize.load_identities(categorize.get_faces(), registry) == 1
 
     assert "Old Model Person" in registry.labels()
     assert np.load(image_utils.embedding_path_for(path)).shape == (DIM,), (
         "the recomputed embedding was not written back, so it is redone every start"
     )
+
+
+@pytest.mark.slow
+def test_an_unreadable_embedding_is_recomputed_at_startup(tmp_path, monkeypatch, categorize,
+                                                          recoverable_crop):
+    import utils.image as image_utils
+
+    monkeypatch.setattr(image_utils, "PEOPLE_DIR", str(tmp_path))
+    path = image_utils.save_identity("Damaged Person", recoverable_crop)
+    with open(image_utils.embedding_path_for(path), "wb") as handle:
+        handle.write(JUNK)
+    assert image_utils.read_identity_embedding(path, DIM) is None
+
+    registry = IdentityRegistry()
+    assert categorize.load_identities(categorize.get_faces(), registry) == 1
+
+    assert "Damaged Person" in registry.labels()
+    assert image_utils.read_identity_embedding(path, DIM) is not None
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("label", ["Zo\u00eb Example", "\u4f8b\u3048 \u592a\u90ce"],
+                         ids=["accented", "non-latin"])
+def test_a_person_with_a_non_ascii_name_is_recomputed_at_startup(tmp_path, monkeypatch, categorize,
+                                                                 recoverable_crop, ascii_only_opencv,
+                                                                 label):
+    import utils.image as image_utils
+
+    monkeypatch.setattr(image_utils, "PEOPLE_DIR", str(tmp_path))
+    # Saved under a plain name and then renamed, as renaming "Person 1" does.
+    path = image_utils.save_identity("Person 1", recoverable_crop,
+                                     embedding=np.ones(512, dtype=np.float32))
+    renamed = str(tmp_path / f"{label}.jpg")
+    os.rename(path, renamed)
+    os.rename(image_utils.embedding_path_for(path), image_utils.embedding_path_for(renamed))
+
+    registry = IdentityRegistry()
+    assert categorize.load_identities(categorize.get_faces(), registry) == 1
+
+    assert registry.labels() == {label}
+    assert image_utils.read_identity_embedding(renamed, DIM) is not None
+
+
+@pytest.mark.slow
+def test_an_unreadable_crop_is_logged_apart_from_one_without_a_face(tmp_path, monkeypatch, capsys):
+    import analyzer.categorize as categorize
+    import utils.image as image_utils
+
+    monkeypatch.setattr(image_utils, "PEOPLE_DIR", str(tmp_path))
+    image_utils.save_identity("Small Person", SMALL_CROP)
+    (tmp_path / "Damaged Person.jpg").write_bytes(JUNK)
+    capsys.readouterr()
+
+    assert categorize.load_identities(None, IdentityRegistry()) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    small, = [line for line in lines if "Small Person" in line]
+    damaged, = [line for line in lines if "Damaged Person" in line]
+    assert "No face recoverable" in small
+    assert "Could not read" in damaged
 
 
 @pytest.mark.slow
@@ -184,8 +249,9 @@ def test_learning_a_face_persists_it_for_next_startup(tmp_path, monkeypatch, cat
 
     assert categorize.learn_face("Taught Person", image, box) is True
 
-    reloaded = image_utils.load_identity_embeddings(DIM)
-    assert "Taught Person" in reloaded, (
+    reloaded = IdentityRegistry()
+    assert categorize.load_identities(categorize.get_faces(), reloaded) == 0
+    assert "Taught Person" in reloaded.labels(), (
         "the learned face was not written to disk, so it dies with the process"
     )
 

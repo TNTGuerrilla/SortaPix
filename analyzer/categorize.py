@@ -25,7 +25,7 @@ from torchvision import models, transforms
 from utils import ocr_extractor, global_features, tag_policy
 from utils.download import download_if_missing
 from utils.image import (save_identity, save_identity_reference, iter_identity_crops,
-                         read_identity_embedding, embedding_path_for, write_embedding,
+                         read_crop, read_identity_embedding, embedding_path_for, write_embedding,
                          PEOPLE_DIR, PERMANENT_MEDIA_DIR)
 from config import ANALYSIS_THREADS
 
@@ -98,8 +98,12 @@ def load_identities(models, registry):
 
     recovered_count = 0
     for label, crop_path in pending:
+        crop = read_crop(crop_path)
+        if crop is None:
+            print(f"[FACE WARN] Could not read {os.path.basename(crop_path)} for {label}")
+            continue
         try:
-            embedding = faces.embed_crop(models, cv2.imread(crop_path))
+            embedding = faces.embed_crop(models, crop)
         except Exception as e:
             print(f"[FACE WARN] Failed to recover identity for {label}: {e}")
             continue

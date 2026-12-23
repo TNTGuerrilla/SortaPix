@@ -61,6 +61,19 @@ def sample_photo():
     return find
 
 
+@pytest.fixture
+def ascii_only_opencv(monkeypatch):
+    """cv2.imread and cv2.imwrite as OpenCV ships them on Windows, where they
+    cannot open a non-ASCII path. Importing Ultralytics replaces both with
+    versions that can, so without this a test's result would depend on what
+    had been imported before it ran."""
+    read, write = cv2.imread, cv2.imwrite
+    monkeypatch.setattr(cv2, "imread", lambda path, *args: (
+        read(path, *args) if str(path).isascii() else None))
+    monkeypatch.setattr(cv2, "imwrite", lambda path, *args: (
+        write(path, *args) if str(path).isascii() else False))
+
+
 @pytest.fixture(scope="session")
 def categorize():
     """The real analyzer module, with all models loaded."""
