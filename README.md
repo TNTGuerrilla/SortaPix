@@ -211,9 +211,13 @@ Places365: B. Zhou, A. Lapedriza, A. Khosla, A. Oliva, A. Torralba. "Places: A 1
 
 ### Face recognition models
 
-SortaPix uses OpenCV Zoo's YuNet detector (MIT) and SFace recognizer (Apache-2.0). They replaced InsightFace's `buffalo_l` pack, which is licensed for non-commercial research only. In a comparison on a hand-labelled set of photos they found slightly fewer faces and told people apart slightly less accurately than `buffalo_l`, while running about four times faster in half the memory. The licenses on the weights are permissive, but both models were trained on public face datasets with restrictive or undocumented terms, as most face models are. The MobileCLIP2 text encoder that YOLOE downloads is still licensed for non-commercial research only.
+SortaPix uses OpenCV Zoo's YuNet detector (MIT) and SFace recognizer (Apache-2.0). They replaced InsightFace's `buffalo_l` pack, which is licensed for non-commercial research only. In a comparison on a hand-labelled set of photos they found slightly fewer faces and told people apart slightly less accurately than `buffalo_l`, while running about four times faster in half the memory. The licenses on the weights are permissive, but the training data is less clear. YuNet's dataset has restrictive terms, and SFace's is not documented (see the table above).
 
 Face embeddings from different recognizers cannot be compared. On the first start after upgrading, SortaPix recomputes each saved person's embedding from their stored face crops; faces already tagged in analyzed photos keep their names.
+
+- The first start after upgrading needs an internet connection once, to download the face models.
+- A person cannot be recomputed if their saved crops are too small (under 50 px) or if no face is found in them again. The console log names each of these people.
+- New photos of such a person are not matched, and they can come back as a new "Person N". To fix this, merge the new person into the known one, or correct one photo of them.
 
 ### Bundled third-party files
 
