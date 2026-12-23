@@ -1,4 +1,5 @@
 import os
+import re
 import threading
 import cv2
 import numpy as np
@@ -23,17 +24,54 @@ def embedding_path_for(image_path):
     return os.path.splitext(image_path)[0] + ".npy"
 
 
-def safe_label(label):
-    """Reject anything that would escape PEOPLE_DIR or confuse the filesystem."""
+# What Windows does not allow in a file name. Refused everywhere, so that a
+# library can be moved to another system.
+UNSTORABLE_CHARACTERS = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
+# Names Windows keeps for devices, with or without an extension.
+DEVICE_NAME = re.compile(r"(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?", re.IGNORECASE)
+# File systems allow 255 bytes, and saved files add a suffix to the label.
+MAX_LABEL_BYTES = 200
+
+
+def path_inside(folder, name):
+    """The absolute path of name within folder, or None when it is not text or
+    leads anywhere else, the folder itself included."""
+    if not isinstance(name, str) or "\0" in name:
+        return None
+    root = os.path.abspath(folder)
+    path = os.path.abspath(os.path.join(root, name))
+    try:
+        inside = path != root and os.path.commonpath([path, root]) == root
+    except ValueError:
+        inside = False  # another drive on Windows
+    return path if inside else None
+
+
+def bare_label(label):
+    """The label without surrounding spaces. Raises ValueError when it would
+    escape PEOPLE_DIR. It may still be one no new file should be given."""
     if not label or not isinstance(label, str):
         raise ValueError("identity label must be a non-empty string")
     cleaned = label.strip()
-    if not cleaned or cleaned in (".", ".."):
+    if not cleaned.strip(". "):  # Windows drops trailing dots and spaces
         raise ValueError(f"unusable identity label: {label!r}")
     if os.path.sep in cleaned or (os.path.altsep and os.path.altsep in cleaned):
         raise ValueError(f"identity label must not contain a path separator: {label!r}")
     if os.path.splitdrive(cleaned)[0] or cleaned.startswith(("/", "\\")):
         raise ValueError(f"identity label must be a bare name: {label!r}")
+    if os.name == "nt" and ":" in cleaned:
+        raise ValueError(f"identity label would name a stream of another file: {label!r}")
+    return cleaned
+
+
+def safe_label(label):
+    """The label as files are saved under it. Raises ValueError when it would
+    escape PEOPLE_DIR or cannot be part of a file name."""
+    cleaned = bare_label(label)
+    # Encoding raises a ValueError too, for text that is not valid Unicode.
+    if (UNSTORABLE_CHARACTERS.search(cleaned) or DEVICE_NAME.fullmatch(cleaned)
+            or len(cleaned.encode()) > MAX_LABEL_BYTES):
+        raise ValueError(f"identity label cannot be a file name: {label!r}")
     return cleaned
 
 

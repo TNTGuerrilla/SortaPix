@@ -115,6 +115,7 @@ function openDirectory(filename) {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ old_name: filename, new_name: newName })
         }).then(res => res.json()).then(async data => {
+            if (data.error) return customAlert(data.error, "Error");
             await customAlert(data.message || "File renamed");
             location.reload();
         });
@@ -219,24 +220,16 @@ function materialIcon(name, size) {
 async function renamePerson(name) {
     const newName = await customPrompt(`Rename ${name} to:`);
     if (!newName || newName === name) return;
-    const form = document.createElement("form");
-    form.method = "POST";
-    form.action = "/rename_person";
-    
-    const hidden1 = document.createElement("input");
-    hidden1.type = "hidden";
-    hidden1.name = "original";
-    hidden1.value = name;
-    
-    const hidden2 = document.createElement("input");
-    hidden2.type = "hidden";
-    hidden2.name = "new_name";
-    hidden2.value = newName;
-    
-    form.appendChild(hidden1);
-    form.appendChild(hidden2);
-    document.body.appendChild(form);
-    form.submit();
+    // Not a form submit, which would show a refusal as a page of raw JSON.
+    const res = await fetch("/rename_person", {
+        method: "POST",
+        body: new URLSearchParams({ original: name, new_name: newName })
+    });
+    if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        return customAlert(data.error || "The person could not be renamed.", "Error");
+    }
+    window.location.href = `/people/${encodeURIComponent(newName.trim())}`;
 }
 
 async function hidePerson(name) {
@@ -344,7 +337,8 @@ function createAlbum(name) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name })
-    }).then(res => res.json()).then(data => customAlert(data.message || "Album created."));
+    }).then(res => res.json()).then(data =>
+        data.error ? customAlert(data.error, "Error") : customAlert(data.message || "Album created."));
 }
 
 async function mergePerson(current) {
@@ -362,6 +356,7 @@ async function mergePerson(current) {
             rename: rename || current
         })
     }).then(res => res.json()).then(async data => {
+      if (data.error) return customAlert(data.error, "Error");
       await customAlert((data.message || "Merged successfully.") + (data.warning ? " " + data.warning : ""));
       location.reload();
     });

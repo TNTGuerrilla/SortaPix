@@ -19,6 +19,15 @@ def is_video_path(path):
     return os.path.splitext(path)[1].lower() in VIDEO_EXTENSIONS
 
 
+def is_supported_media(path):
+    """True when files with this extension can be analyzed."""
+    name = "media" + os.path.splitext(path)[1].lower()
+    mime, _ = mimetypes.guess_type(name)
+    if mime and mime.startswith("image"):
+        return os.path.splitext(name)[1] in Image.registered_extensions()
+    return is_video_path(name)
+
+
 def iter_video_frames(path, interval):
     """Yield (second, BGR frame) every `interval` seconds, the same sampling the
     analyzer has always used, so stored video embeddings line up with tags."""

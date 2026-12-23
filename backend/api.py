@@ -8,12 +8,13 @@ import time
 import shutil
 import asyncio
 import datetime
+import tempfile
 import threading
 import mimetypes
 from PIL import Image
 from PIL.ExifTags import TAGS
 from datetime import datetime
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 from contextlib import asynccontextmanager
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -23,9 +24,11 @@ from starlette.background import BackgroundTasks
 from database import db
 from utils import tag_policy
 from config import settings, save_settings, PEOPLE_DIR, PERMANENT_MEDIA_DIR, DB_PATH
-from utils.image import ensure_people_folder, safe_label
+from utils.image import (UNSTORABLE_CHARACTERS, bare_label, ensure_people_folder, path_inside,
+                         safe_label)
 from backend import gallery
 from backend.scanner import scan_unprocessed, periodic_scan
+from analyzer.media_frames import is_supported_media
 from analyzer.registry import models
 
 @asynccontextmanager
@@ -90,6 +93,29 @@ async def lifespan(app: FastAPI):
             print(f"[EMBED ERROR] Indexer ended with an error: {e}")
 
 app = FastAPI(lifespan=lifespan)
+
+
+def _from_another_site(request):
+    """Whether a browser sent this request for another site's page. Programs
+    other than browsers send neither header."""
+    site = request.headers.get("sec-fetch-site")
+    if site is not None:
+        return site not in ("same-origin", "none")
+    # Browsers leave Sec-Fetch-Site out on plain HTTP, except to localhost.
+    origin = request.headers.get("origin")
+    return origin is not None and urlsplit(origin).netloc.lower() != request.headers.get("host", "").lower()
+
+
+@app.middleware("http")
+async def refuse_changes_from_other_sites(request: Request, call_next):
+    """A page on any site can submit a form or an upload to this address from
+    the browser of someone on this network, so refuse those that change
+    something."""
+    if request.method not in ("GET", "HEAD", "OPTIONS") and _from_another_site(request):
+        return JSONResponse({"error": "Changes can only be made from SortaPix itself."}, status_code=403)
+    return await call_next(request)
+
+
 ensure_people_folder()
 app.mount("/faces", StaticFiles(directory="data/people"), name="faces")
 
@@ -117,6 +143,36 @@ def homepage(request: Request):
         "grouped_results": grouped_results
     })
 
+def _upload_name(filename):
+    """The file name to store an upload under, without any folders the client
+    sent, or None when it does not name a photo or video."""
+    name = re.split(r"[/\\]", filename or "")[-1]
+    name = UNSTORABLE_CHARACTERS.sub("_", name).strip()
+    return name if is_supported_media(name) else None
+
+
+def _stage_upload(name, source):
+    """Save an upload in the staging folder and return its path."""
+    path = os.path.join(TEMP_UPLOAD_DIR, name)
+    try:
+        buffer = open(path, "xb")
+    except FileExistsError:
+        # Another upload has this name. A folder of its own keeps both files,
+        # and keeps the name, which the photo will have in the library.
+        path = os.path.join(tempfile.mkdtemp(dir=TEMP_UPLOAD_DIR), name)
+        buffer = open(path, "xb")
+    with buffer:
+        shutil.copyfileobj(source, buffer)
+    return path
+
+
+def _remove_if_empty(folder):
+    try:
+        os.rmdir(folder)
+    except OSError:
+        pass  # the upload was not moved to the library, so it stays
+
+
 @app.post("/upload")
 def upload_file(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
     # A detector that could not encode its vocabulary detects nothing, so
@@ -137,14 +193,18 @@ def upload_file(background_tasks: BackgroundTasks, file: UploadFile = File(...))
             status_code=503,
         )
 
-    temp_path = os.path.join(TEMP_UPLOAD_DIR, file.filename)
-    with open(temp_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+    filename = _upload_name(file.filename)
+    if filename is None:
+        return JSONResponse({"error": "Only photos and videos can be uploaded."}, status_code=400)
+    temp_path = _stage_upload(filename, file.file)
     # Without move_to_permanent the file stays in staging and is never
     # indexed, because process_file refuses to touch anything outside the
     # media directory.
     background_tasks.add_task(process_upload, temp_path, move_to_permanent=True)
-    return {"status": "upload received", "filename": file.filename}
+    folder = os.path.dirname(temp_path)
+    if folder != TEMP_UPLOAD_DIR:
+        background_tasks.add_task(_remove_if_empty, folder)
+    return {"status": "upload received", "filename": filename}
 
 def _analyze_on_worker(filepath, move_to_permanent):
     """Import and run the analyzer, off the event loop.
@@ -208,16 +268,23 @@ async def process_upload(filepath: str, move_to_permanent: bool = False, broadca
         # actually landed rather than where it was staged.
         await broadcast_new_media(result.get("indexed_path", filepath))
 
+def _library_path(path):
+    """The absolute path of a file named relative to the library, or None when
+    it is outside. A leading slash and either kind of slash are accepted."""
+    if not isinstance(path, str):
+        return None
+    return path_inside(PERMANENT_MEDIA_DIR, path.replace("\\", "/").lstrip("/"))
+
 @app.get("/media_proxy")
 def serve_media_proxy(path: str):
     decoded_path = unquote(path)
     normalized_path = os.path.normpath(decoded_path).replace("\\", "/").lstrip("/")
 
-    full_path = os.path.abspath(os.path.join(PERMANENT_MEDIA_DIR, normalized_path))
+    full_path = path_inside(PERMANENT_MEDIA_DIR, normalized_path)
     print(f"[DEBUG] Requested path: '{path}', Decoded: '{decoded_path}', Normalized: '{normalized_path}', Full: '{full_path}'")
 
-    if not full_path.startswith(os.path.abspath(PERMANENT_MEDIA_DIR)):
-        print(f"[SECURITY ALERT] Forbidden access to: '{full_path}'")
+    if full_path is None:
+        print(f"[SECURITY ALERT] Forbidden access to: '{normalized_path}'")
         return Response(status_code=403, content="Forbidden")
 
     if not os.path.exists(full_path):
@@ -228,12 +295,16 @@ def serve_media_proxy(path: str):
 
 @app.get("/media/{filename}")
 def serve_media(filename: str):
-    path = os.path.join(PERMANENT_DIR, filename)
+    path = path_inside(PERMANENT_DIR, filename)
+    if path is None:
+        return Response(status_code=403, content="Forbidden")
     return FileResponse(path)
 
 @app.get("/download/{filename}")
 def download_media(filename: str):
-    path = os.path.join(PERMANENT_DIR, filename)
+    path = path_inside(PERMANENT_DIR, filename)
+    if path is None:
+        return Response(status_code=403, content="Forbidden")
     return FileResponse(path, filename=filename, media_type='application/octet-stream')
 
 @app.get("/search_lazy")
@@ -409,9 +480,10 @@ def search_media(request: Request, q: str = ""):
     })
 
 def _can_name_files(name):
-    """Whether a person's name can be part of a path under PEOPLE_DIR."""
+    """Whether a person's name can be part of a path under PEOPLE_DIR. True
+    also for a name too odd to give to new files, as old files may have it."""
     try:
-        safe_label(name)
+        bare_label(name)
     except ValueError:
         return False
     return True
@@ -419,6 +491,30 @@ def _can_name_files(name):
 
 def _unusable_name(name):
     return JSONResponse({"error": f"The name {name!r} cannot be used."}, status_code=400)
+
+
+def _is_same_file(path, other):
+    """Whether both are one existing file or folder, as on Windows for names
+    that differ only in letter case."""
+    return os.path.exists(path) and os.path.exists(other) and os.path.samefile(path, other)
+
+
+def _move_profile_crop(original, new_name):
+    """Move a person's profile crop, or remove it when new_name has its own."""
+    # The old name can be one no file can have, since names typed on a photo
+    # used to reach the database unchecked. Such a person has no files to move.
+    if not _can_name_files(original):
+        return
+    old_crop = os.path.join(PEOPLE_DIR, f"{original}.jpg")
+    new_crop = os.path.join(PEOPLE_DIR, f"{new_name}.jpg")
+    if not os.path.exists(old_crop):
+        return
+    if os.path.exists(new_crop) and not _is_same_file(old_crop, new_crop):
+        os.remove(old_crop)
+        print(f"[CLEANUP] Removed old thumbnail: {old_crop}")
+    else:
+        os.rename(old_crop, new_crop)
+        print(f"[RENAME] Renamed thumbnail: {old_crop} -> {new_crop}")
 
 
 def _migrate_identity_artifacts(original, new_name):
@@ -449,7 +545,7 @@ def _move_identity_files(original, new_name):
     old_npy = os.path.join(PEOPLE_DIR, f"{original}.npy")
     new_npy = os.path.join(PEOPLE_DIR, f"{new_name}.npy")
     if os.path.exists(old_npy):
-        if os.path.exists(new_npy):
+        if os.path.exists(new_npy) and not _is_same_file(old_npy, new_npy):
             os.remove(old_npy)
         else:
             os.rename(old_npy, new_npy)
@@ -457,9 +553,13 @@ def _move_identity_files(original, new_name):
     # 2. Merge the refs/ directories, keeping every crop under non-colliding
     # names rather than letting one label's history overwrite the other's.
     old_dir = os.path.join(PEOPLE_DIR, original)
+    new_dir = os.path.join(PEOPLE_DIR, new_name)
+    if _is_same_file(old_dir, new_dir):
+        os.rename(old_dir, new_dir)
+        return
     old_refs = os.path.join(old_dir, "refs")
     if os.path.isdir(old_refs):
-        new_refs = os.path.join(PEOPLE_DIR, new_name, "refs")
+        new_refs = os.path.join(new_dir, "refs")
         os.makedirs(new_refs, exist_ok=True)
         for filename in os.listdir(old_refs):
             src = os.path.join(old_refs, filename)
@@ -487,9 +587,6 @@ def _move_identity_files(original, new_name):
 
 @app.post("/rename_person")
 def rename_person(request: Request, original: str = Form(...), new_name: str = Form(...)):
-    from config import PEOPLE_DIR
-    import os
-
     try:
         new_name = safe_label(new_name)
     except ValueError:
@@ -500,22 +597,7 @@ def rename_person(request: Request, original: str = Form(...), new_name: str = F
 
     db.rename_tag(original, new_name)
 
-    # The old name can be one no file can have, since names typed on a photo
-    # reach the database unchecked. Such a person has no files to move.
-    if _can_name_files(original):
-        # If the new name already exists as a thumbnail, remove the original's thumbnail
-        old_thumb = os.path.join(PEOPLE_DIR, f"{original}.jpg")
-        if os.path.exists(os.path.join(PEOPLE_DIR, f"{new_name}.jpg")):
-            if os.path.exists(old_thumb):
-                os.remove(old_thumb)
-                print(f"[CLEANUP] Removed old thumbnail: {old_thumb}")
-        else:
-            # Otherwise, just rename the thumbnail
-            new_path = os.path.join(PEOPLE_DIR, f"{new_name}.jpg")
-            if os.path.exists(old_thumb):
-                os.rename(old_thumb, new_path)
-                print(f"[RENAME] Renamed thumbnail: {old_thumb} -> {new_path}")
-
+    _move_profile_crop(original, new_name)
     _migrate_identity_artifacts(original, new_name)
 
     return RedirectResponse(f"/people/{new_name}", status_code=303)
@@ -800,6 +882,13 @@ async def correct_face_instance(request: Request):
 
     if not media_path or not new_name or not box:
         return JSONResponse({"error": "Missing parameters"}, status_code=400)
+    try:
+        new_name = safe_label(new_name)
+    except ValueError:
+        return _unusable_name(new_name)
+    full_path = _library_path(media_path)
+    if full_path is None:
+        return JSONResponse({"error": "This photo is not in the library."}, status_code=400)
 
     # 1. Update Database
     try:
@@ -810,10 +899,6 @@ async def correct_face_instance(request: Request):
 
     # 2. Extract Crop for Training and Update In-Memory Model
     try:
-        # Resolve full path
-        rel_path = media_path.replace("\\", "/").lstrip("/")
-        full_path = os.path.join(PERMANENT_MEDIA_DIR, rel_path)
-
         # learn_face saves its own reference crop plus a matching .npy
         # embedding (data/people/<NewName>/refs/<zero-padded index>.jpg); writing one
         # here too would leave a duplicate crop with no embedding beside it.
@@ -845,12 +930,15 @@ async def manual_add_face(request: Request):
 
     if not media_path or not name or not box:
         return JSONResponse({"error": "Missing parameters"}, status_code=400)
+    try:
+        name = safe_label(name)
+    except ValueError:
+        return _unusable_name(name)
+    full_path = _library_path(media_path)
+    if full_path is None:
+        return JSONResponse({"error": "This photo is not in the library."}, status_code=400)
 
     try:
-        # Resolve full path
-        rel_path = media_path.replace("\\", "/").lstrip("/")
-        full_path = os.path.join(PERMANENT_MEDIA_DIR, rel_path)
-        
         if not os.path.exists(full_path):
             raise FileNotFoundError("Image not found on disk")
         
@@ -909,10 +997,10 @@ def get_full_metadata(filename: str):
     try:
         filename = unquote(filename)
         rel_path = os.path.normpath(filename).replace("\\", "/").lstrip("/")
-        abs_path = os.path.abspath(os.path.join(PERMANENT_MEDIA_DIR, rel_path))
+        abs_path = path_inside(PERMANENT_MEDIA_DIR, rel_path)
 
-        if not abs_path.startswith(os.path.abspath(PERMANENT_MEDIA_DIR)) or not os.path.exists(abs_path):
-            print(f"[METADATA ERROR] File not found or access denied: {abs_path}")
+        if abs_path is None or not os.path.exists(abs_path):
+            print(f"[METADATA ERROR] File not found or access denied: {rel_path}")
             return JSONResponse({"error": f"File not found or access denied: {filename}"}, status_code=404)
 
         result = {"filename": rel_path}
@@ -1037,8 +1125,10 @@ async def rename_file(request: Request):
     if not old_name or not new_name:
         return JSONResponse({"error": "Missing parameters"}, status_code=400)
 
-    old_path = os.path.join(PERMANENT_DIR, old_name)
-    new_path = os.path.join(PERMANENT_DIR, new_name)
+    old_path = path_inside(PERMANENT_DIR, old_name)
+    new_path = path_inside(PERMANENT_DIR, new_name)
+    if old_path is None or new_path is None:
+        return JSONResponse({"error": "Invalid path"}, status_code=400)
 
     if not os.path.exists(old_path):
         return JSONResponse({"error": "Original file not found"}, status_code=404)
@@ -1074,10 +1164,10 @@ def open_directory(path: str):
     # Decode and normalize path relative to media directory
     decoded_path = unquote(path)
     rel_path = os.path.normpath(decoded_path).replace("\\", "/").lstrip("/")
-    abs_path = os.path.abspath(os.path.join(PERMANENT_MEDIA_DIR, rel_path))
+    abs_path = path_inside(PERMANENT_MEDIA_DIR, rel_path)
 
     # Security check: ensure we are inside the media directory
-    if not abs_path.startswith(os.path.abspath(PERMANENT_MEDIA_DIR)):
+    if abs_path is None:
         return JSONResponse({"error": "Forbidden path"}, status_code=403)
 
     if not os.path.exists(abs_path):
@@ -1267,8 +1357,12 @@ async def create_album_from_person(request: Request):
     name = data.get("name")
     if not name:
         return JSONResponse({"error": "Missing name"}, status_code=400)
+    try:
+        folder = safe_label(name)
+    except ValueError:
+        return _unusable_name(name)
 
-    album_path = os.path.join(PERMANENT_MEDIA_DIR, "albums", name)
+    album_path = os.path.join(PERMANENT_MEDIA_DIR, "albums", folder)
     os.makedirs(album_path, exist_ok=True)
 
     for file in db.search_faces_only(name):
@@ -1301,16 +1395,7 @@ async def merge_people(request: Request):
 
     custom_skipped = db.rename_tag(source, new_name)
 
-    # As in rename_person, the old name can be one no file can have.
-    if _can_name_files(source):
-        thumb_src = os.path.join(PEOPLE_DIR, f"{source}.jpg")
-        thumb_dst = os.path.join(PEOPLE_DIR, f"{new_name}.jpg")
-        if os.path.exists(thumb_src):
-            if os.path.exists(thumb_dst):
-                os.remove(thumb_src)  # merged into one, remove duplicate
-            else:
-                os.rename(thumb_src, thumb_dst)
-
+    _move_profile_crop(source, new_name)
     _migrate_identity_artifacts(source, new_name)
 
     result = {"message": f"Merged {source} into {new_name}"}
@@ -1415,6 +1500,10 @@ async def save_avatar(
 ):
     # Save the cropped image
     if type == "person":
+        try:
+            safe_label(target)
+        except ValueError:
+            return _unusable_name(target)
         filename = f"{target}.jpg"
         save_path = os.path.join(PEOPLE_DIR, filename)
         with open(save_path, "wb") as buffer:
@@ -1447,7 +1536,7 @@ def get_person_avatar(name: str):
     from urllib.parse import unquote
     name = unquote(name)
     path = os.path.join(PEOPLE_DIR, f"{name}.jpg")
-    if os.path.exists(path):
+    if _can_name_files(name) and os.path.exists(path):
         return FileResponse(path)
     return FileResponse("static/video-placeholder.png")
 
@@ -1498,10 +1587,9 @@ def get_image_thumbnail(path: str):
     # Validate path
     decoded = unquote(path)
     rel_path = os.path.normpath(decoded).replace("\\", "/").lstrip("/")
-    if ".." in rel_path:
+    full_path = path_inside(PERMANENT_MEDIA_DIR, rel_path)
+    if full_path is None:
         return JSONResponse({"error": "Invalid path"}, status_code=403)
-
-    full_path = os.path.join(PERMANENT_MEDIA_DIR, rel_path)
     
     # Calculate cache path
     # Use a hash of the relative path to avoid issues with deep directories or special chars
@@ -1534,10 +1622,9 @@ def get_video_thumbnail(path: str):
     # Validate path
     decoded = unquote(path)
     rel_path = os.path.normpath(decoded).replace("\\", "/").lstrip("/")
-    if ".." in rel_path:
+    full_path = path_inside(PERMANENT_MEDIA_DIR, rel_path)
+    if full_path is None:
         return JSONResponse({"error": "Invalid path"}, status_code=403)
-
-    full_path = os.path.join(PERMANENT_MEDIA_DIR, rel_path)
 
     # Calculate cache path
     path_hash = hashlib.md5(rel_path.encode('utf-8')).hexdigest()

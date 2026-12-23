@@ -1,11 +1,15 @@
 """Renaming and merging people must not reach files outside the people folder,
-whatever the submitted names contain."""
+whatever the submitted names contain, and must not lose the files they move."""
+import os
+
 import numpy as np
 import pytest
 
 pytestmark = pytest.mark.slow
 
 UNSAFE = "../decoy"
+# Names Windows cannot store, and one too long for any system.
+UNSTORABLE = ["a?b", "ab:c", 'a"b', "a\tb", "NUL", "con.x", "x" * 300]
 
 
 @pytest.fixture
@@ -24,8 +28,6 @@ def people(tmp_path, monkeypatch):
                  tmp_path / "decoy.jpg", tmp_path / "decoy.npy", tmp_path / "decoy" / "refs" / "000.jpg"):
         path.write_bytes(path.name.encode())
     monkeypatch.setattr(api, "PEOPLE_DIR", str(folder))
-    # rename_person reads the folder from config rather than from the module.
-    monkeypatch.setattr("config.PEOPLE_DIR", str(folder))
     monkeypatch.setattr(identities_module, "registry", IdentityRegistry())
     return folder
 
@@ -66,7 +68,7 @@ def merge_and_rename(client, old, new):
     return client.post("/merge_people", json={"source": old, "target": "Someone", "rename": new})
 
 
-@pytest.mark.parametrize("name", [UNSAFE, "..", "   "])
+@pytest.mark.parametrize("name", [UNSAFE, "..", "...", "   ", *UNSTORABLE])
 @pytest.mark.parametrize("send", [rename, merge, merge_and_rename])
 def test_an_unsafe_new_name_is_refused_before_anything_changes(people, renames, client, send, name):
     before = files_under(people.parent)
@@ -79,17 +81,18 @@ def test_an_unsafe_new_name_is_refused_before_anything_changes(people, renames, 
     assert files_under(people.parent) == before
 
 
+@pytest.mark.parametrize("old", [UNSAFE, "..", *UNSTORABLE])
 @pytest.mark.parametrize("send", [rename, merge])
-def test_a_person_with_an_unsafe_name_can_still_be_renamed(people, renames, client, send):
+def test_a_person_with_an_unusable_name_can_still_be_renamed(people, renames, client, send, old):
     import analyzer.identities as identities_module
 
-    identities_module.registry.add(UNSAFE, np.ones(3))
+    identities_module.registry.add(old, np.ones(3))
     before = files_under(people.parent)
 
-    response = send(client, UNSAFE, "New Name")
+    response = send(client, old, "New Name")
 
     assert response.status_code in (200, 303)
-    assert renames == [(UNSAFE, "New Name")]
+    assert renames == [(old, "New Name")]
     assert files_under(people.parent) == before
     assert identities_module.registry.labels() == {"New Name"}
 
@@ -101,6 +104,47 @@ def test_a_new_name_is_stripped_before_it_is_used(people, renames, client, send)
     assert renames == [("Known Person", "New Name")]
     assert sorted(files_under(people).values()) == [b"000.jpg", b"Known Person.jpg", b"Known Person.npy"]
     assert {path.name for path in people.iterdir()} == {"New Name", "New Name.jpg", "New Name.npy"}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows cannot store such a file")
+@pytest.mark.parametrize("send", [rename, merge])
+def test_files_saved_under_a_name_no_longer_allowed_still_move(people, renames, client, send):
+    (people / "Known Person.jpg").rename(people / "a?b.jpg")
+    (people / "Known Person").rename(people / "a?b")
+
+    assert send(client, "a?b", "New Name").status_code in (200, 303)
+
+    assert (people / "New Name.jpg").read_bytes() == b"Known Person.jpg"
+    assert (people / "New Name" / "refs" / "000.jpg").read_bytes() == b"000.jpg"
+
+
+@pytest.mark.parametrize("send", [rename, merge])
+def test_changing_only_the_letter_case_keeps_every_file(people, renames, client, send):
+    """On Windows both names are one file, so nothing here is a duplicate."""
+    import analyzer.identities as identities_module
+
+    np.save(people / "Known Person.npy", np.ones(512, dtype=np.float32))
+    identities_module.registry.add("Known Person", np.ones(512))
+    contents = sorted(files_under(people).values())
+
+    assert send(client, "Known Person", "KNOWN person").status_code in (200, 303)
+
+    assert renames == [("Known Person", "KNOWN person")]
+    assert {path.name for path in people.iterdir()} == {"KNOWN person", "KNOWN person.jpg", "KNOWN person.npy"}
+    assert [path.name for path in (people / "KNOWN person" / "refs").iterdir()] == ["000.jpg"]
+    assert sorted(files_under(people).values()) == contents
+    assert identities_module.registry.labels() == {"KNOWN person"}
+
+
+@pytest.mark.parametrize("send", [rename, merge])
+def test_joining_an_existing_person_keeps_that_persons_crop(people, renames, client, send):
+    (people / "Other.jpg").write_bytes(b"other crop")
+
+    assert send(client, "Known Person", "Other").status_code in (200, 303)
+
+    assert (people / "Other.jpg").read_bytes() == b"other crop"
+    assert not (people / "Known Person.jpg").exists()
+    assert (people / "Other" / "refs" / "000.jpg").read_bytes() == b"000.jpg"
 
 
 @pytest.mark.parametrize("send, status", [(rename, 303), (merge, 400), (merge_and_rename, 400)])

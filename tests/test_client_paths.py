@@ -1,0 +1,384 @@
+"""Names and paths sent by a client must stay inside the folder they are meant
+for, and another site's pages must not be able to change anything."""
+import os
+import shutil
+import sqlite3
+import subprocess
+import types
+from urllib.parse import quote
+
+import cv2
+import numpy as np
+import pytest
+
+pytestmark = pytest.mark.slow
+
+SEPARATORS = ["/", "\\"] if os.name == "nt" else ["/"]
+UNSAFE_NAMES = [f"..{separator}decoy" for separator in SEPARATORS]
+UNSTORABLE_NAMES = ["a?b", "ab:c", 'a"b', "a|b", "a*b", "a<b", "a>b", "a\x07b", "x" * 300]
+
+
+@pytest.fixture(scope="module")
+def empty_database(tmp_path_factory):
+    """A database holding only photo.jpg, made once because creating one is slow."""
+    from database import db
+
+    path = tmp_path_factory.mktemp("database") / "metadata.db"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(db, "DB_PATH", str(path))
+        db.init_db()
+    conn = sqlite3.connect(path)
+    conn.execute("INSERT INTO Media (Path, Modified, Size) VALUES ('photo.jpg', 0, 1)")
+    conn.commit()
+    conn.close()
+    return path
+
+
+@pytest.fixture
+def library(tmp_path, monkeypatch, empty_database):
+    """A scratch library with one indexed photo. Every folder has a decoy file
+    just outside it, and the decoys share one name so "../decoy" reaches one."""
+    import analyzer.registry as model_registry
+    import backend.api as api
+    import utils.image as image_utils
+    from database import db
+
+    root = tmp_path / "app"
+    media, people, staging, thumbs = (root / name for name in ("media", "people", "staging", "thumbs"))
+    for folder in (media, people, staging, thumbs):
+        folder.mkdir(parents=True)
+    photo = np.full((120, 160, 3), 128, dtype=np.uint8)
+    for path in (media / "photo.jpg", root / "decoy.jpg", people / "Known.jpg"):
+        cv2.imwrite(str(path), photo)
+    (root / "decoy.txt").write_text("secret")
+
+    for module in (api, db):
+        monkeypatch.setattr(module, "PERMANENT_MEDIA_DIR", str(media))
+        monkeypatch.setattr(module, "DB_PATH", str(root / "metadata.db"))
+    monkeypatch.setattr("config.PERMANENT_MEDIA_DIR", str(media))
+    monkeypatch.setattr("config.THUMBNAIL_DIR", str(thumbs))
+    monkeypatch.setattr("config.PEOPLE_DIR", str(people))
+    monkeypatch.setattr(image_utils, "PEOPLE_DIR", str(people))
+    monkeypatch.setattr(api, "PEOPLE_DIR", str(people))
+    monkeypatch.setattr(api, "PERMANENT_DIR", str(media))
+    monkeypatch.setattr(api, "TEMP_UPLOAD_DIR", str(staging))
+    monkeypatch.setattr(api, "THUMBNAIL_DIR", str(thumbs))
+    monkeypatch.setattr(model_registry.models, "failure", lambda name: None)
+    shutil.copy(empty_database, root / "metadata.db")
+
+    # Analysis and learning need the models, and are recorded instead.
+    queued, learned = [], []
+
+    async def process_upload(path, **kwargs):
+        queued.append(path)
+
+    def learn(name, image_path, box, **kwargs):
+        learned.append((name, image_path))
+        return True, photo[:50, :50]
+
+    monkeypatch.setattr(api, "process_upload", process_upload)
+    monkeypatch.setattr(api, "_learn_on_worker", learn)
+    return types.SimpleNamespace(root=root, media=media, people=people, staging=staging,
+                                 thumbs=thumbs, queued=queued, learned=learned)
+
+
+@pytest.fixture
+def client(library):
+    from fastapi.testclient import TestClient
+
+    import backend.api as api
+
+    return TestClient(api.app, follow_redirects=False, raise_server_exceptions=False)
+
+
+def snapshot(library):
+    """Every file and folder, and every person in the database."""
+    outer = library.root.parent
+    files = {str(path.relative_to(outer)): path.read_bytes() if path.is_file() else None
+             for path in outer.rglob("*") if path.name != "metadata.db"}
+    conn = sqlite3.connect(library.root / "metadata.db")
+    people = conn.execute("SELECT Description FROM Person").fetchall()
+    faces = conn.execute("SELECT COUNT(*) FROM MediaXREFPerson").fetchone()
+    media = conn.execute("SELECT Path FROM Media").fetchall()
+    conn.close()
+    return files, people, faces, media
+
+
+def upload(client, name, content=b"new"):
+    return client.post("/upload", files={"file": (name, content, "image/jpeg")})
+
+
+# Uploads
+
+@pytest.mark.parametrize("prefix", ["../", "..\\", "../../app/", "C:\\no-such-folder\\", "/no-such-folder/", "a/b\\"])
+def test_an_upload_keeps_only_the_last_part_of_its_name(library, client, prefix):
+    decoy = (library.root / "decoy.jpg").read_bytes()
+
+    assert upload(client, f"{prefix}decoy.jpg").status_code == 200
+
+    assert [path.name for path in library.staging.iterdir()] == ["decoy.jpg"]
+    assert (library.staging / "decoy.jpg").read_bytes() == b"new"
+    assert (library.root / "decoy.jpg").read_bytes() == decoy
+    assert [os.path.abspath(path) for path in library.queued] == [str(library.staging / "decoy.jpg")]
+
+
+@pytest.mark.parametrize("name", ["../../probe.py", "..\\..\\probe.py", "probe.py", "page.html", "drawing.svg",
+                                  "photo", "photo.jpg/", "..", ".jpg", "../.jpg", "photo.jpg.exe"])
+def test_an_upload_that_is_not_a_named_photo_or_video_is_refused(library, client, name):
+    before = snapshot(library)
+
+    response = upload(client, name)
+
+    assert response.status_code == 400
+    assert response.json()["error"]
+    assert snapshot(library) == before
+    assert library.queued == []
+
+
+@pytest.mark.parametrize("name", ["photo one.JPG", "scan.jpeg", "a.png", "anim.gif", "old.bmp", "clip.mp4",
+                                  "clip.MOV", "clip.avi", "clip.mkv", "clip.webm", "José 東京.jpg", "..two.dots.jpg"])
+def test_photos_and_videos_are_still_accepted_under_their_own_names(library, client, name):
+    response = upload(client, name)
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "upload received", "filename": name}
+    assert [path.name for path in library.staging.iterdir()] == [name]
+
+
+def test_an_upload_name_no_file_can_have_is_made_usable(library, client):
+    response = upload(client, "10:30 party?.jpg")
+
+    assert response.status_code == 200
+    assert response.json()["filename"] == "10_30 party_.jpg"
+    assert (library.staging / "10_30 party_.jpg").read_bytes() == b"new"
+
+
+def test_an_upload_does_not_overwrite_a_staged_one_of_the_same_name(library, client):
+    for content in (b"first", b"second", b"third"):
+        assert upload(client, "same.jpg", content).status_code == 200
+
+    assert len(set(library.queued)) == 3
+    staged = [open(path, "rb").read() for path in library.queued]
+    assert staged == [b"first", b"second", b"third"]
+    # The name decides what the photo is called in the library.
+    assert {os.path.basename(path) for path in library.queued} == {"same.jpg"}
+
+
+def test_a_second_upload_leaves_no_folder_behind_once_it_is_in_the_library(library, client, monkeypatch):
+    import backend.api as api
+
+    async def move_to_library(path, **kwargs):
+        shutil.move(path, library.media / f"{len(library.queued)}.jpg")
+        library.queued.append(path)
+
+    (library.staging / "same.jpg").write_bytes(b"left from before")
+    monkeypatch.setattr(api, "process_upload", move_to_library)
+
+    assert upload(client, "same.jpg").status_code == 200
+
+    assert (library.media / "0.jpg").read_bytes() == b"new"
+    assert [path.name for path in library.staging.iterdir()] == ["same.jpg"]
+
+
+# People
+
+def add_face(client, name, media_path="photo.jpg"):
+    return client.post("/manual_add_face", json={"media_path": media_path, "name": name, "box": [1, 1, 50, 50]})
+
+
+def correct_face(client, name, media_path="photo.jpg"):
+    return client.post("/correct_face_instance", json={
+        "media_path": media_path, "old_name": "Known", "new_name": name, "box": [1, 1, 50, 50]})
+
+
+def save_avatar(client, name):
+    return client.post("/api/save_avatar", files={"file": ("avatar.jpg", b"new", "image/jpeg")},
+                       data={"type": "person", "target": name, "original_path": "photo.jpg"})
+
+
+def create_album(client, name):
+    return client.post("/create_album_from_person", json={"name": name})
+
+
+@pytest.mark.parametrize("name", [*UNSAFE_NAMES, "..", "...", ".. .", *UNSTORABLE_NAMES])
+@pytest.mark.parametrize("send", [add_face, correct_face, save_avatar, create_album])
+def test_an_unusable_person_name_is_refused_before_anything_changes(library, client, send, name):
+    before = snapshot(library)
+
+    response = send(client, name)
+
+    assert response.status_code == 400
+    assert "cannot be used" in response.json()["error"]
+    assert snapshot(library) == before
+    assert library.learned == []
+
+
+@pytest.mark.parametrize("name", [["Known"], {"a": 1}, 5])
+@pytest.mark.parametrize("send", [add_face, correct_face, create_album])
+def test_a_person_name_must_be_text(library, client, send, name):
+    before = snapshot(library)
+    assert send(client, name).status_code == 400
+    assert snapshot(library) == before
+
+
+@pytest.mark.parametrize("name", ["Zoë", "東京 花子", "Sam O'Neil Jr.", "Dr. A & B"])
+def test_ordinary_names_still_work(library, client, name):
+    assert add_face(client, name).status_code == 200
+    assert correct_face(client, name).status_code == 200
+    assert save_avatar(client, name).status_code == 200
+    assert (library.people / f"{name}.jpg").read_bytes() == b"new"
+    assert client.get(f"/api/person_avatar/{name}").content == b"new"
+    assert create_album(client, name).status_code == 200
+    assert (library.media / "albums" / name).is_dir()
+
+
+def test_a_new_face_name_is_stripped_like_its_files_are(library, client):
+    assert add_face(client, "  New ").status_code == 200
+
+    assert snapshot(library)[1] == [("New",)]
+    assert (library.people / "New.jpg").is_file()
+    assert library.learned[0][0] == "New"
+
+
+@pytest.mark.parametrize("path", [*(f"..{s}decoy.jpg" for s in SEPARATORS), "{root}/decoy.jpg", ".", "a\x00b", 5])
+@pytest.mark.parametrize("send", [add_face, correct_face])
+def test_a_face_needs_a_photo_inside_the_library(library, client, send, path):
+    if isinstance(path, str):
+        path = path.replace("{root}", str(library.root))
+    before = snapshot(library)
+
+    response = send(client, "New", path)
+
+    assert response.status_code == 400
+    assert snapshot(library) == before
+    assert library.learned == []
+
+
+@pytest.mark.parametrize("name", UNSAFE_NAMES)
+def test_an_avatar_outside_the_people_folder_is_not_served(library, client, name):
+    placeholder = open("static/video-placeholder.png", "rb").read() \
+        if os.path.exists("static/video-placeholder.png") else None
+    decoy = (library.root / "decoy.jpg").read_bytes()
+    for encoded in (quote(name, safe=""), quote(quote(name, safe=""), safe="")):
+        response = client.get(f"/api/person_avatar/{encoded}")
+        assert response.content != decoy
+        if placeholder is not None:
+            assert response.content == placeholder
+
+
+# Files in the library
+
+def encoded(text):
+    return quote(text, safe="")
+
+
+OUTSIDE_FILES = [*(f"..{s}decoy.jpg" for s in SEPARATORS), "{root}/decoy.jpg", "../media-private/decoy.jpg"]
+
+
+@pytest.mark.parametrize("url", ["/media/{}", "/download/{}", "/media_proxy?path={}", "/metadata/{}",
+                                 "/image_thumb?path={}", "/video_thumb?path={}", "/open_directory?path={}"])
+@pytest.mark.parametrize("path", OUTSIDE_FILES)
+def test_a_file_outside_the_library_is_not_reached(library, client, monkeypatch, url, path):
+    # A folder that only starts with the library's name is not the library.
+    (library.root / "media-private").mkdir()
+    shutil.copy(library.root / "decoy.jpg", library.root / "media-private")
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: pytest.fail("opened a folder"))
+    before = snapshot(library)
+
+    response = client.get(url.format(encoded(path.replace("{root}", str(library.root)))))
+
+    # Starlette itself answers 404 when a decoded "/" does not fit the route.
+    assert response.status_code in (403, 404)
+    assert snapshot(library) == before
+
+
+def test_library_files_are_still_served(library, client):
+    (library.media / "trip").mkdir()
+    shutil.copy(library.media / "photo.jpg", library.media / "trip" / "a..b.jpg")
+    content = (library.media / "photo.jpg").read_bytes()
+
+    assert client.get("/media/photo.jpg").content == content
+    assert client.get("/download/photo.jpg").content == content
+    for path in ("trip/a..b.jpg", "/trip/a..b.jpg", "trip\\a..b.jpg"):
+        assert client.get("/media_proxy", params={"path": path}).content == content
+        assert client.get("/image_thumb", params={"path": path}).status_code == 200
+        assert client.get(f"/metadata/{encoded(path)}").json()["filename"] == "trip/a..b.jpg"
+
+
+def rename_file(client, old, new):
+    return client.post("/rename_file", json={"old_name": old, "new_name": new})
+
+
+@pytest.mark.parametrize("outside", [*(f"..{s}moved.jpg" for s in SEPARATORS), "{root}/moved.jpg", ".", "", 5])
+def test_a_photo_cannot_be_renamed_out_of_the_library(library, client, outside):
+    if isinstance(outside, str):
+        outside = outside.replace("{root}", str(library.root))
+    before = snapshot(library)
+
+    assert rename_file(client, "photo.jpg", outside).status_code == 400
+    assert snapshot(library) == before
+
+
+@pytest.mark.parametrize("outside", [*(f"..{s}decoy.jpg" for s in SEPARATORS), "{root}/decoy.jpg", "."])
+def test_an_outside_file_cannot_be_renamed_into_the_library(library, client, outside):
+    before = snapshot(library)
+
+    response = rename_file(client, outside.replace("{root}", str(library.root)), "stolen.jpg")
+
+    assert response.status_code == 400
+    assert snapshot(library) == before
+
+
+def test_a_photo_and_its_thumbnail_are_still_renamed(library, client):
+    (library.thumbs / "photo.jpg").write_bytes(b"thumb")
+
+    assert rename_file(client, "photo.jpg", "beach.jpg").status_code == 200
+
+    assert not (library.media / "photo.jpg").exists()
+    assert (library.media / "beach.jpg").is_file()
+    assert (library.thumbs / "beach.jpg").read_bytes() == b"thumb"
+    assert snapshot(library)[3] == [("beach.jpg",)]
+
+
+# Requests from other sites
+
+FOREIGN = [{"origin": "http://evil.example"}, {"origin": "null"}, {"origin": "http://testserver:9000"},
+           {"origin": "http://evil.example", "sec-fetch-site": "cross-site"},
+           {"sec-fetch-site": "same-site", "origin": "http://other.testserver"}]
+OWN = [{}, {"origin": "http://testserver"}, {"sec-fetch-site": "same-origin", "origin": "http://testserver"},
+       {"sec-fetch-site": "none"}]
+
+
+def test_no_route_that_changes_something_accepts_another_sites_page(library, client):
+    """Covers routes added later too: every method but GET and HEAD, everywhere."""
+    from fastapi.routing import APIRoute
+
+    import backend.api as api
+
+    before = snapshot(library)
+    sent = 0
+    for route in api.app.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        for method in route.methods - {"GET", "HEAD"}:
+            url = "/".join("1" if part.startswith("{") else part for part in route.path.split("/"))
+            for headers in FOREIGN:
+                # text/plain is what a form can use to send JSON to a route
+                # that does not look at the content type.
+                response = client.request(method, url, content='{"name": "New"}',
+                                          headers={"content-type": "text/plain", **headers})
+                assert response.status_code == 403, (method, url, headers)
+                sent += 1
+    assert sent > 100
+    assert snapshot(library) == before
+
+
+@pytest.mark.parametrize("headers", OWN)
+def test_the_apps_own_pages_and_other_programs_can_make_changes(library, client, headers):
+    response = client.post("/upload", files={"file": ("new.jpg", b"new", "image/jpeg")}, headers=headers)
+    assert response.status_code == 200
+
+
+def test_another_site_can_still_link_to_a_page(library, client):
+    assert client.get("/people", headers={"origin": "http://evil.example",
+                                          "sec-fetch-site": "cross-site"}).status_code == 200

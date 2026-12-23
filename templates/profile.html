@@ -137,6 +137,7 @@
                     target: targetName
                 })
             }).then(res => res.json()).then(async data => {
+                if (data.error) return customAlert(data.error, "Error");
                 await customAlert((data.message || "Merged successfully.") + (data.warning ? " " + data.warning : ""));
                 window.location.href = `/people/${encodeURIComponent(targetName)}`;
             });
