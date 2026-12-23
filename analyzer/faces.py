@@ -30,6 +30,9 @@ RECOGNIZER_SHA256 = "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c
 
 EMBEDDING_DIM = 128
 DETECT_LONG_SIDE = 640
+# On an image about 32 px or less on its short side, YuNet returns garbage
+# boxes with a score of 1.0, so narrower images are padded to this.
+MIN_DETECT_SIDE = 64
 # YuNet's own default of 0.9 missed about a quarter of the faces in a
 # hand-labelled set of 159; 0.75 found 92% of them at 97% precision.
 FACE_CONFIDENCE = 0.75
@@ -77,13 +80,19 @@ class FaceModels:
         small = image if scale == 1.0 else cv2.resize(
             image, (max(1, round(width * scale)), max(1, round(height * scale))),
             interpolation=cv2.INTER_AREA)
+        # Padding only the bottom and right leaves every coordinate unchanged.
+        pad_bottom = max(0, MIN_DETECT_SIDE - small.shape[0])
+        pad_right = max(0, MIN_DETECT_SIDE - small.shape[1])
+        if pad_bottom or pad_right:
+            small = cv2.copyMakeBorder(small, 0, pad_bottom, 0, pad_right,
+                                       cv2.BORDER_CONSTANT, value=(0, 0, 0))
         with self._lock:
             self._detector.setInputSize((small.shape[1], small.shape[0]))
             _, rows = self._detector.detect(small)
 
         found = []
         for row in rows if rows is not None else []:
-            if row[14] < min_score:
+            if row[14] < min_score or not np.isfinite(row).all():
                 continue
             row = row.astype(np.float32)
             row[:14] /= scale
@@ -106,25 +115,36 @@ def load():
     return FaceModels(detector, recognizer)
 
 
+def _area(box):
+    return (box[2] - box[0]) * (box[3] - box[1])
+
+
+def _shared_area(a, b):
+    width = min(a[2], b[2]) - max(a[0], b[0])
+    height = min(a[3], b[3]) - max(a[1], b[1])
+    return width * height if width > 0 and height > 0 else 0
+
+
 def overlap(a, b):
     """How much two boxes cover the same face: the share of the smaller box
     inside the larger, or 0 when their areas differ by more than 4x."""
-    width = min(a[2], b[2]) - max(a[0], b[0])
-    height = min(a[3], b[3]) - max(a[1], b[1])
-    if width <= 0 or height <= 0:
+    shared = _shared_area(a, b)
+    smaller, larger = sorted((_area(a), _area(b)))
+    if not shared or larger > MAX_AREA_RATIO * smaller:
         return 0.0
-    area_a = (a[2] - a[0]) * (a[3] - a[1])
-    area_b = (b[2] - b[0]) * (b[3] - b[1])
-    smaller, larger = min(area_a, area_b), max(area_a, area_b)
-    if smaller <= 0 or larger > MAX_AREA_RATIO * smaller:
-        return 0.0
-    return float(width * height / smaller)
+    return float(shared / smaller)
+
+
+def _fit(a, b):
+    """Intersection over union: 1 only when the two boxes are identical."""
+    shared = _shared_area(a, b)
+    return float(shared / (_area(a) + _area(b) - shared)) if shared else 0.0
 
 
 def embed_boxed_face(models, image, box):
     """Embedding for the face the user boxed in a full photo, or None.
 
-    The whole photo is searched again and the detection that best covers the
+    The whole photo is searched again and the detection that best fits the
     box is embedded from the photo itself, which gives the same embedding
     analysis does. Searching a padded crop or a region around the box instead
     loses the landmarks' precision.
@@ -133,7 +153,9 @@ def embed_boxed_face(models, image, box):
                   if overlap(face.box, box) >= SAME_FACE_OVERLAP]
     if not candidates:
         return None
-    best = max(candidates, key=lambda face: (overlap(face.box, box), face.score))
+    # Ranked by fit rather than overlap, which is 1 for any smaller face that
+    # lies wholly inside the box.
+    best = max(candidates, key=lambda face: (_fit(face.box, box), face.score))
     return models.embed(image, best)
 
 
@@ -142,7 +164,8 @@ def embed_crop(models, crop):
 
     Saved crops are tight and YuNet needs margin around a face to find it, so
     the crop is padded with black on every side. There is no rescaling: the
-    detector resizes its input itself.
+    detector resizes its input itself. Most crops recover closely, but a
+    single face can come back much less similar to its original embedding.
     """
     if crop is None or getattr(crop, "size", 0) == 0:
         return None
