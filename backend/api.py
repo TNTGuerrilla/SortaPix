@@ -314,7 +314,7 @@ def search_lazy(q: str = "", person: str = "", offset: int = 0, limit: int = 50)
     from backend.search import combined_search
     return JSONResponse(content=combined_search(q, limit, offset))
 
-@app.get("/scan")
+@app.post("/scan")
 async def trigger_manual_scan():
     asyncio.create_task(scan_unprocessed())
     return {"status": "manual scan triggered"}
@@ -357,7 +357,7 @@ def update_settings(
     save_settings(new_settings)
     return RedirectResponse(url="/settings", status_code=303)
 
-@app.get("/api/browse")
+@app.post("/api/browse")
 def browse_system(mode: str = "folder"):
     import tkinter as tk
     from tkinter import filedialog
@@ -1160,7 +1160,7 @@ async def rename_file(request: Request):
 
     return JSONResponse({"message": f"{old_name} renamed to {new_name}"})
 
-@app.get("/open_directory")
+@app.post("/open_directory")
 def open_directory(path: str):
     import subprocess
     import os
@@ -1270,10 +1270,6 @@ async def broadcast_new_media(path):
 
 print("[DEBUG] WebSocket route active: /ws/updates")
 
-@app.get("/broadcast/{filename}")
-async def trigger_broadcast(filename: str):
-    await broadcast_new_media(os.path.join(PERMANENT_MEDIA_DIR, filename))
-    return {"status": "broadcasted"}
 
 @app.post("/blacklist_person")
 async def blacklist_person(request: Request):

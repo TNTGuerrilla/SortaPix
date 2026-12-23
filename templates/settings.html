@@ -101,7 +101,7 @@
         const mode = (inputId === 'tesseract_path') ? 'file' : 'folder';
         
         try {
-            const response = await fetch(`/api/browse?mode=${mode}`);
+            const response = await fetch(`/api/browse?mode=${mode}`, { method: "POST" });
             const data = await response.json();
             
             if (data.path) {

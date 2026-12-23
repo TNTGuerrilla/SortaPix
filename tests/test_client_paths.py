@@ -286,7 +286,8 @@ def test_a_file_outside_the_library_is_not_reached(library, client, monkeypatch,
     monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: pytest.fail("opened a folder"))
     before = snapshot(library)
 
-    response = client.get(url.format(encoded(path.replace("{root}", str(library.root)))))
+    method = "POST" if url.startswith("/open_directory") else "GET"
+    response = client.request(method, url.format(encoded(path.replace("{root}", str(library.root)))))
 
     # Starlette itself answers 404 when a decoded "/" does not fit the route.
     assert response.status_code in (403, 404)
@@ -394,6 +395,49 @@ def test_no_route_that_changes_something_accepts_another_sites_page(library, cli
 def test_the_apps_own_pages_and_other_programs_can_make_changes(library, client, headers):
     response = client.post("/upload", files={"file": ("new.jpg", b"new", "image/jpeg")}, headers=headers)
     assert response.status_code == 200
+
+
+@pytest.fixture
+def actions(monkeypatch):
+    """What the routes that act on this computer did, instead of doing it."""
+    import tkinter
+    from tkinter import filedialog
+
+    import backend.api as api
+
+    done = []
+
+    async def scan():
+        done.append("scan")
+
+    monkeypatch.setattr(api, "scan_unprocessed", scan)
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: done.append("open"))
+    monkeypatch.setattr(tkinter, "Tk", lambda: types.SimpleNamespace(
+        withdraw=lambda: None, attributes=lambda *args: None, destroy=lambda: None))
+    monkeypatch.setattr(filedialog, "askdirectory", lambda: done.append("browse") or "C:/photos")
+    return done
+
+
+ACTING_ROUTES = [("scan", "/scan"), ("open", "/open_directory?path=photo.jpg"), ("browse", "/api/browse?mode=folder")]
+
+
+@pytest.mark.parametrize("action, url", ACTING_ROUTES)
+def test_a_link_or_an_image_on_another_site_cannot_act_on_this_computer(library, client, actions, action, url):
+    """Browsers send those as GET, often without saying which site they are from."""
+    assert client.get(url).status_code == 405
+    for headers in FOREIGN:
+        assert client.post(url, headers=headers).status_code == 403
+    assert actions == []
+
+
+@pytest.mark.parametrize("headers", OWN)
+@pytest.mark.parametrize("action, url", ACTING_ROUTES)
+def test_the_apps_own_pages_can_scan_browse_and_open_a_folder(library, client, actions, action, url, headers):
+    response = client.post(url, headers=headers)
+
+    assert response.status_code == 200
+    assert "error" not in response.json()
+    assert actions == [action]
 
 
 def test_another_site_can_still_link_to_a_page(library, client):

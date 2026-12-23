@@ -77,7 +77,7 @@ async function setAsProfilePicture(filename) {
 // open file location
 function openDirectory(filename) {
     filename = decodeURIComponent(filename);
-    fetch(`/open_directory?path=${encodeURIComponent(filename)}`)
+    fetch(`/open_directory?path=${encodeURIComponent(filename)}`, { method: "POST" })
     .then(res => res.json())
     .then(data => {
         if (data.error) {

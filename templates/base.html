@@ -413,7 +413,7 @@
             scanBtn.onclick = async () => {
                 scanBtn.classList.add("spinning");
                 try {
-                    const res = await fetch("/scan");
+                    const res = await fetch("/scan", { method: "POST" });
                     const data = await res.json();
                     showToast(data.status || "Scan initiated");
                 } catch (err) {
