@@ -1,21 +1,49 @@
 """Saved identities must be usable for matching after a restart.
 
-Re-deriving identity embeddings at startup by re-detecting a face in the saved
-crop does not work: save_identity writes a tight crop with no margin, and SCRFD
-needs surrounding context, so detection returns nothing for typical crop sizes.
-The registry would load no embeddings, nothing would match, and every scan
-would mint fresh "Person N" labels.
-
-So the embedding is persisted at the moment of detection, when it is already
-computed, and crops stored without one are recovered by upscaling and padding.
+Each saved crop has its embedding stored beside it. A crop without one, or
+with one an earlier face model made, is recomputed at startup by detecting
+the face again in the padded crop.
 """
 import os
 
 import numpy as np
 import pytest
 
-from analyzer.identities import registry as identity_registry
+from analyzer import faces
+from analyzer.identities import IdentityRegistry, registry as identity_registry
 from analyzer.faces import EMBEDDING_DIM as DIM
+
+
+def first_face(categorize, sample_images):
+    """(image, clamped box) for the first sample face big enough to learn from."""
+    models = categorize.get_faces()
+    for image in sample_images.values():
+        for face in models.detect(image):
+            height, width = image.shape[:2]
+            x1, y1, x2, y2 = face.box
+            box = (max(int(x1), 0), max(int(y1), 0), min(int(x2), width), min(int(y2), height))
+            if min(box[2] - box[0], box[3] - box[1]) >= categorize.MIN_RECOVERABLE_CROP_PX:
+                return image, box, face
+    pytest.skip("no sample image produced a face large enough")
+
+
+def tight_crop(image, face):
+    """The face's box cut from the image, as analysis saves it."""
+    x1, y1, x2, y2 = (int(v) for v in face.box)
+    return image[max(y1, 0):y2, max(x1, 0):x2]
+
+
+@pytest.fixture
+def private_registry(monkeypatch, categorize):
+    """A registry copy, so learned faces do not leak into the shared one."""
+    import analyzer.identities as identities_module
+
+    private = IdentityRegistry()
+    for label, embeddings in identity_registry.snapshot().items():
+        private.extend(label, embeddings)
+    monkeypatch.setattr(identities_module, "registry", private)
+    monkeypatch.setattr(categorize, "identity_registry", private)
+    return private
 
 
 @pytest.mark.slow
@@ -35,10 +63,10 @@ def test_registry_is_populated(categorize):
 def test_every_stored_identity_is_matchable(categorize):
     """Every identity whose crop is large enough to trust must have loaded.
 
-    Crops below MIN_RECOVERABLE_CROP_PX (e.g. a 43x51 stored crop) are
-    deliberately excluded from recovery: at that size the embedding is mostly
-    interpolation and does not reliably identify the same person. Those
-    labels are expected to be missing here, not a regression.
+    Crops below MIN_RECOVERABLE_CROP_PX are deliberately excluded from
+    recovery: at that size the embedding is mostly interpolation and does not
+    reliably identify the same person. Those labels are expected to be
+    missing here, not a regression.
     """
     import cv2
     from utils.image import iter_identity_crops
@@ -67,34 +95,7 @@ def test_embeddings_have_the_expected_shape(categorize):
     for label, embeddings in identity_registry.snapshot().items():
         assert embeddings, f"{label} has an entry but no embeddings"
         for embedding in embeddings:
-            assert embedding.shape == (512,), f"{label}: got shape {embedding.shape}"
-
-
-@pytest.mark.slow
-def test_embedding_recovered_from_a_crop_matches_the_original(categorize, sample_images):
-    """Recovery has to be faithful, or backfilled identities would mismatch."""
-    for name, image in sample_images.items():
-        faces = categorize.get_face_app().get(image)
-        if not faces:
-            continue
-        face = faces[0]
-        x1, y1, x2, y2 = face.bbox.astype(int)
-        crop = image[max(y1, 0):y2, max(x1, 0):x2]
-
-        recovered = categorize.embed_face_crop(crop)
-        assert recovered is not None, f"{name}: could not recover an embedding from its own crop"
-
-        original = face.normed_embedding
-        similarity = float(
-            np.dot(original, recovered)
-            / (np.linalg.norm(original) * np.linalg.norm(recovered))
-        )
-        assert similarity > 0.9, (
-            f"{name}: recovered embedding only {similarity:.3f} similar to the original, "
-            f"well short of the ~0.95 fidelity padding-only recovery is expected to give"
-        )
-        return
-    pytest.skip("no sample image produced a face")
+            assert embedding.shape == (DIM,), f"{label}: got shape {embedding.shape}"
 
 
 @pytest.mark.slow
@@ -147,38 +148,62 @@ def test_an_embedding_of_another_length_is_not_loaded(tmp_path, monkeypatch):
 
 
 @pytest.mark.slow
-def test_learning_a_face_persists_it_for_next_startup(tmp_path, monkeypatch, categorize, sample_images):
+def test_an_embedding_from_another_model_is_recomputed_at_startup(tmp_path, monkeypatch, categorize,
+                                                                  sample_images):
+    """After a face model change, every saved person must still match."""
+    import utils.image as image_utils
+
+    monkeypatch.setattr(image_utils, "PEOPLE_DIR", str(tmp_path))
+    models = categorize.get_faces()
+    # A few tight crops lose too much context to re-detect, so use one that
+    # recovers; which crops those are is covered in tests/test_faces.py.
+    crop = next((tight_crop(image, face) for image in sample_images.values()
+                 for face in models.detect(image)
+                 if faces.embed_crop(models, tight_crop(image, face)) is not None), None)
+    if crop is None:
+        pytest.skip("no sample face could be recovered from its crop")
+    path = image_utils.save_identity("Old Model Person", crop, embedding=np.ones(512, dtype=np.float32))
+
+    registry = IdentityRegistry()
+    assert categorize.load_identities(models, registry) == 1
+
+    assert "Old Model Person" in registry.labels()
+    assert np.load(image_utils.embedding_path_for(path)).shape == (DIM,), (
+        "the recomputed embedding was not written back, so it is redone every start"
+    )
+
+
+@pytest.mark.slow
+def test_learning_a_face_persists_it_for_next_startup(tmp_path, monkeypatch, categorize, sample_images,
+                                                     private_registry):
     """Corrections made in the UI must be written to disk, not lost on restart."""
     import utils.image as image_utils
 
     monkeypatch.setattr(image_utils, "PEOPLE_DIR", str(tmp_path))
-    # Give the test its own registry copy, or "Taught Person" leaks into the
-    # session-scoped real face_registry that later tests and the app share.
-    from analyzer.identities import IdentityRegistry
-    import analyzer.identities as identities_module
+    image, box, _ = first_face(categorize, sample_images)
 
-    private = IdentityRegistry()
-    for label, embeddings in identity_registry.snapshot().items():
-        private.extend(label, embeddings)
-    monkeypatch.setattr(identities_module, "registry", private)
-    monkeypatch.setattr(categorize, "identity_registry", private)
+    assert categorize.learn_face("Taught Person", image, box) is True
 
-    crop = None
-    for image in sample_images.values():
-        faces = categorize.get_face_app().get(image)
-        if faces:
-            x1, y1, x2, y2 = faces[0].bbox.astype(int)
-            crop = image[max(y1, 0):y2, max(x1, 0):x2]
-            break
-    if crop is None:
-        pytest.skip("no sample image produced a face")
-
-    assert categorize.learn_face("Taught Person", crop) is True
-
-    reloaded = image_utils.load_identity_embeddings(512)
+    reloaded = image_utils.load_identity_embeddings(DIM)
     assert "Taught Person" in reloaded, (
         "the learned face was not written to disk, so it dies with the process"
     )
+
+
+@pytest.mark.slow
+def test_learning_a_face_uses_the_embedding_analysis_would(tmp_path, monkeypatch, categorize,
+                                                          sample_images, private_registry):
+    """A correction must teach the same embedding the face gets during analysis."""
+    import utils.image as image_utils
+
+    monkeypatch.setattr(image_utils, "PEOPLE_DIR", str(tmp_path))
+    image, box, face = first_face(categorize, sample_images)
+
+    assert categorize.learn_face("Taught Person", image, box) is True
+
+    learned = private_registry.snapshot()["Taught Person"][-1]
+    analysed = categorize.get_faces().embed(image, face)
+    assert float(np.dot(learned, analysed)) > 0.99
 
 
 @pytest.mark.slow
@@ -189,14 +214,12 @@ def test_identify_face_returns_the_best_match_not_the_first(categorize, monkeypa
     names: a face with a near-perfect match could be labelled as whichever
     weaker identity happened to be listed earlier.
     """
-    target = np.zeros(512, dtype=np.float32)
+    target = np.zeros(DIM, dtype=np.float32)
     target[0] = 1.0
 
-    decoy = np.zeros(512, dtype=np.float32)   # about 0.5 similar, clears the threshold
+    decoy = np.zeros(DIM, dtype=np.float32)   # about 0.5 similar, clears the threshold
     decoy[0] = 0.5
     decoy[1] = 0.866
-
-    from analyzer.identities import IdentityRegistry
 
     fake_registry = IdentityRegistry()
     fake_registry.add("Decoy Listed First", decoy)
@@ -209,12 +232,10 @@ def test_identify_face_returns_the_best_match_not_the_first(categorize, monkeypa
 @pytest.mark.slow
 def test_identify_face_still_rejects_a_stranger(categorize, monkeypatch):
     """Best match must not mean "closest of a bad bunch"."""
-    known = np.zeros(512, dtype=np.float32)
+    known = np.zeros(DIM, dtype=np.float32)
     known[0] = 1.0
-    stranger = np.zeros(512, dtype=np.float32)
+    stranger = np.zeros(DIM, dtype=np.float32)
     stranger[1] = 1.0
-
-    from analyzer.identities import IdentityRegistry
 
     fake_registry = IdentityRegistry()
     fake_registry.add("Known Person", known)

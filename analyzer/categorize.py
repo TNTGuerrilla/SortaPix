@@ -7,7 +7,6 @@ import json
 import datetime
 import mimetypes
 import numpy as np
-import onnxruntime as ort
 from PIL import Image
 from PIL.ExifTags import TAGS
 from database import db
@@ -20,12 +19,13 @@ from analyzer import activity
 from analyzer.media_frames import iter_video_frames
 from analyzer.identities import registry as identity_registry
 from analyzer.registry import models as model_registry
-from insightface.app import FaceAnalysis
+from analyzer import faces
+from analyzer.faces import MATCH_THRESHOLD, MIN_RECOVERABLE_CROP_PX
 from torchvision import models, transforms
 from utils import ocr_extractor, global_features, tag_policy
 from utils.download import download_if_missing
 from utils.image import (save_identity, save_identity_reference, iter_identity_crops,
-                         load_identity_embeddings, embedding_path_for, write_embedding,
+                         read_identity_embedding, embedding_path_for, write_embedding,
                          PEOPLE_DIR, PERMANENT_MEDIA_DIR)
 from config import ANALYSIS_THREADS
 
@@ -76,124 +76,63 @@ def _load_yolo():
     return model
 
 
-# Cosine similarity floor for calling two faces the same person. Higher is
-# stricter. Unrelated faces usually score far below this, but some pairs
-# score well above it, so the value is a compromise rather than a clean
-# separation between same and different people.
-MATCH_THRESHOLD = .35
-FACE_CONFIDENCE = 0.5
-# Faces smaller than this are mostly interpolation once the recogniser
-# resizes them to 112x112, and the embedding is not trustworthy.
-MIN_RECOVERABLE_CROP_PX = 50
+def load_identities(models, registry):
+    """Load every saved person into registry for matching.
 
-def embed_face_crop(crop, app=None):
-    """Embedding for an already-cropped face.
-
-    A saved crop is too tight to detect a face in on its own: the detector needs
-    margin around the face, and these crops have none. Padding restores enough
-    context.
+    Each crop's embedding is stored beside it. One that is missing, or that a
+    different face model made (it has the wrong length), is recomputed from
+    the crop once and written back, so the cost is paid a single time.
+    Returns how many were recomputed.
     """
-    if crop is None or getattr(crop, "size", 0) == 0:
-        return None
+    pending = []
+    for label, crop_path in iter_identity_crops():
+        embedding = read_identity_embedding(crop_path, faces.EMBEDDING_DIM)
+        if embedding is None:
+            pending.append((label, crop_path))
+        else:
+            registry.add(label, embedding)
 
-    height, width = crop.shape[:2]
-    if min(height, width) < MIN_RECOVERABLE_CROP_PX:
-        return None
-
-    # Flat black padding and no rescaling. The detector needs margin around the
-    # face, which a tight crop has none of, but it resizes the input itself, so
-    # upscaling first only costs memory and shifts the embedding.
-    padded = cv2.copyMakeBorder(crop, height // 2, height // 2, width // 2, width // 2,
-                                cv2.BORDER_CONSTANT, value=(0, 0, 0))
-    faces = (app or get_face_app()).get(padded)
-    if not faces:
-        return None
-    return max(faces, key=lambda f: f.det_score).normed_embedding
-
-
-def _load_faces():
-    # Load face analysis model
-    # Only detection and recognition are used. extract_faces reads bbox, det_score,
-    # and normed_embedding; the landmark and genderage models would add about 700ms
-    # per face for output that is never read.
-    face_app = FaceAnalysis(
-        name="buffalo_l",
-        providers=["CPUExecutionProvider"],
-        allowed_modules=["detection", "recognition"],
-    )
-    face_app.prepare(ctx_id=0)
-
-    # ONNX Runtime defaults intra_op to 0, meaning "use every core", which
-    # oversubscribes and is measurably slower than a cap. InsightFace 0.7.3 drops a
-    # sess_options kwarg silently, so the sessions are rebuilt here instead. Safe
-    # because the wrappers cache input and output names in __init__ and those names
-    # are identical for the same model file.
-    _session_options = ort.SessionOptions()
-    _session_options.intra_op_num_threads = ANALYSIS_THREADS
-    _session_options.inter_op_num_threads = 1
-    _session_options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-    # Idle workers busy-wait by default. With torch's and OpenBLAS's pools in
-    # the same process that can peg every core and freeze the desktop. Thread
-    # counts stay as set above; only the spinning is turned off.
-    _session_options.add_session_config_entry("session.intra_op.allow_spinning", "0")
-    _session_options.add_session_config_entry("session.inter_op.allow_spinning", "0")
-    for _face_model in face_app.models.values():
-        _face_model.session = ort.InferenceSession(
-            _face_model.model_file,
-            sess_options=_session_options,
-            providers=["CPUExecutionProvider"],
-        )
-
-    # Load existing people for matching. Embeddings are stored beside their crops;
-    # anything saved before that are recovered once and written out, so the cost is
-    # paid a single time rather than on every start.
-    for label, embeddings in load_identity_embeddings(512).items():
-        identity_registry.extend(label, embeddings)
-
-    # This backfill must finish before _load_faces returns, even though it can
-    # take a while on a library with many legacy crops (roughly half a second
-    # each). Marking the model ready any earlier would let startup analysis
-    # run before every known identity is loaded, and it would mint duplicate
-    # "Person N" labels for people who are already known.
-    pending = [(label, path) for label, path in iter_identity_crops()
-               if not os.path.exists(embedding_path_for(path))]
     if pending:
-        print(f"[FACE] Recovering {len(pending)} identity embedding(s) from existing crops. "
+        print(f"[FACE] Computing {len(pending)} identity embedding(s) from saved crops. "
               "Analysis waits for this to finish.")
 
     recovered_count = 0
     for label, crop_path in pending:
         try:
-            # app=face_app is load-bearing: without it, embed_face_crop would
-            # resolve the face model through the registry, and since this is
-            # the loader for that very model, it would deadlock against
-            # itself. At least one crop needs this backfill on every startup,
-            # so a missing app= here hangs at boot every time.
-            embedding = embed_face_crop(cv2.imread(crop_path), app=face_app)
-            if embedding is None:
-                print(f"[FACE WARN] No face recoverable from {os.path.basename(crop_path)} for {label}")
-                continue
+            embedding = faces.embed_crop(models, cv2.imread(crop_path))
         except Exception as e:
             print(f"[FACE WARN] Failed to recover identity for {label}: {e}")
             continue
+        if embedding is None:
+            print(f"[FACE WARN] No face recoverable from {os.path.basename(crop_path)} for {label}")
+            continue
 
-        # The registry gets the embedding regardless of whether the write below
-        # succeeds, so a full or read-only disk degrades to "recompute next
-        # start" rather than "no matching at all for this session".
-        identity_registry.add(label, embedding)
+        # The registry gets the embedding even if the write below fails, so a
+        # full or read-only disk means "recompute next start" rather than "no
+        # matching at all this session".
+        registry.add(label, embedding)
         recovered_count += 1
         if recovered_count % 25 == 0:
-            print(f"[FACE] Recovered {recovered_count}/{len(pending)} identity embedding(s) so far...")
+            print(f"[FACE] Computed {recovered_count}/{len(pending)} identity embedding(s) so far...")
         try:
             write_embedding(embedding_path_for(crop_path), embedding)
         except Exception as e:
-            print(f"[FACE WARN] Could not persist recovered embedding for {label}: {e}")
+            print(f"[FACE WARN] Could not persist the embedding for {label}: {e}")
 
     if recovered_count:
-        print(f"[FACE] Recovered {recovered_count} identity embedding(s) from existing crops.")
-    print(f"[FACE] {identity_registry.count()} identities available for matching.")
+        print(f"[FACE] Computed {recovered_count} identity embedding(s) from saved crops.")
+    return recovered_count
 
-    return face_app
+
+def _load_faces():
+    models = faces.load()
+    # Every saved person must be loaded before this returns. Marking the model
+    # ready any earlier would let startup analysis run before every known
+    # identity is in the registry, and it would mint duplicate "Person N"
+    # labels for people who are already known.
+    load_identities(models, identity_registry)
+    print(f"[FACE] {identity_registry.count()} identities available for matching.")
+    return models
 
 
 # Auto-generated identity labels look like "Person 4". Track which numbers are
@@ -233,24 +172,34 @@ PLACES_DIR.mkdir(exist_ok=True)
 PLACES_MODEL = PLACES_DIR / "resnet18_places365.pth.tar"
 PLACES_LABELS = PLACES_DIR / "categories_places365.txt"
 
-def learn_face(label, image_array):
-    """
-    Updates the in-memory face registry with a new reference image.
+def learn_face(label, image, box):
+    """Learn the face the user boxed in a photo as one more reference for label.
+
+    image is the full photo and box its (x1, y1, x2, y2), already clamped to
+    the photo. The embedding comes from the photo itself when the detector
+    finds the face there, and from the padded crop otherwise. The crop is
+    saved with its embedding, so the correction survives a restart.
     """
     try:
-        embedding = embed_face_crop(image_array)
+        x1, y1, x2, y2 = box
+        crop = image[y1:y2, x1:x2]
+        height, width = crop.shape[:2]
+        if min(height, width) < MIN_RECOVERABLE_CROP_PX:
+            print(f"[LEARN] Crop for {label} is {width}x{height}, below the "
+                  f"{MIN_RECOVERABLE_CROP_PX}px floor, so it was not learned")
+            return False
+
+        models = get_faces()
+        embedding = faces.embed_boxed_face(models, image, box)
         if embedding is None:
-            height, width = image_array.shape[:2]
-            if min(height, width) < MIN_RECOVERABLE_CROP_PX:
-                print(f"[LEARN] Crop for {label} is {width}x{height}, below the "
-                      f"{MIN_RECOVERABLE_CROP_PX}px floor, so it was not learned")
-            else:
-                print(f"[LEARN] No face detected in the training crop for {label}")
+            embedding = faces.embed_crop(models, crop)
+        if embedding is None:
+            print(f"[LEARN] No face detected for {label} in the boxed area")
             return False
 
         identity_registry.add(label, embedding)
         # Written to disk as well, or the correction is lost on restart.
-        saved_path = save_identity_reference(label, image_array, embedding=embedding)
+        saved_path = save_identity_reference(label, crop, embedding=embedding)
         if saved_path is None:
             # The in-memory learning still succeeded and the caller's correction
             # already persisted to the database; only the reference crop write
@@ -295,7 +244,7 @@ def get_yolo():
     return model_registry.get("yolo")
 
 
-def get_face_app():
+def get_faces():
     return model_registry.get("faces")
 
 
@@ -561,15 +510,14 @@ def identify_face(face_img, seen_labels=None, embedding=None):
     return label
 
 def extract_faces(image):
+    models = get_faces()
     results = []
-    detections = get_face_app().get(image)
-    for face in detections:
-        if face.det_score < FACE_CONFIDENCE: continue
-        bbox = face.bbox.astype(int)
-        x1, y1, x2, y2 = bbox
-        face_crop = image[max(y1,0):y2, max(x1,0):x2]
-        if face_crop.size == 0: continue
-        results.append((face_crop, face.normed_embedding, bbox, face.det_score))
+    for face in models.detect(image):
+        x1, y1, x2, y2 = face.box
+        face_crop = image[max(y1, 0):y2, max(x1, 0):x2]
+        if face_crop.size == 0:
+            continue
+        results.append((face_crop, models.embed(image, face), face.box, face.score))
     return results
 
 def process_file(file_path, move_to_permanent=False):

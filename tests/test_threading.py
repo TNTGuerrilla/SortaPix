@@ -28,31 +28,6 @@ def test_negative_value_falls_back_to_auto():
 
 
 @pytest.mark.slow
-def test_face_sessions_use_the_thread_cap(categorize):
-    """InsightFace 0.7.3 discards a sess_options kwarg, so the sessions have to
-    be rebuilt after prepare(). This asserts that actually happened."""
-    from config import ANALYSIS_THREADS
-
-    assert categorize.get_face_app().models, "no face models loaded"
-    for name, model in categorize.get_face_app().models.items():
-        options = model.session.get_session_options()
-        assert options.intra_op_num_threads == ANALYSIS_THREADS, (
-            f"{name}: intra_op is {options.intra_op_num_threads}, expected {ANALYSIS_THREADS}"
-        )
-
-
-@pytest.mark.slow
-def test_face_sessions_do_not_spin_idle_threads(categorize):
-    """Idle ONNX Runtime workers busy-wait by default. Alongside torch's and
-    OpenBLAS's pools that pegged every E-core and froze the desktop, so
-    spinning is off. Thread counts are unchanged."""
-    for name, model in categorize.get_face_app().models.items():
-        options = model.session.get_session_options()
-        for key in ("session.intra_op.allow_spinning", "session.inter_op.allow_spinning"):
-            assert options.get_session_config_entry(key) == "0", f"{name}: {key} is not off"
-
-
-@pytest.mark.slow
 def test_saving_settings_preserves_keys_the_form_does_not_post(tmp_path, monkeypatch):
     """The Settings form posts five fields. Rebuilding the dict from only those
     would drop ANALYSIS_THREADS every time a user pressed Save."""
@@ -100,13 +75,13 @@ def test_process_stays_within_its_cpu_budget(categorize, sample_images):
     from config import ANALYSIS_THREADS
 
     first = next(iter(sample_images.values()))
-    categorize.get_face_app().get(first)
+    categorize.extract_faces(first)
 
     proc = psutil.Process()
     before = proc.cpu_times()
     start = time.perf_counter()
     for image in sample_images.values():
-        categorize.get_face_app().get(image)
+        categorize.extract_faces(image)
     wall = time.perf_counter() - start
     after = proc.cpu_times()
 

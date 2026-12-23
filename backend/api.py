@@ -37,7 +37,7 @@ async def lifespan(app: FastAPI):
 
     # Warming happens on a background thread. Importing analyzer.categorize
     # costs about four seconds of library imports (torch, torchvision,
-    # insightface) even though the model loading itself is already
+    # ultralytics) even though the model loading itself is already
     # backgrounded, and doing that here would block the server from binding.
     # Nothing depends on this finishing: anything that needs a model imports
     # analyzer.categorize itself, and the registry starts the loaders on
@@ -189,7 +189,7 @@ def _learn_on_worker(label, image_path, box, cast_int=False, check_image=False):
     if face_crop.size == 0:
         raise ValueError("Empty crop")
 
-    return learn_face(label, face_crop), face_crop
+    return learn_face(label, image, (x1, y1, x2, y2)), face_crop
 
 async def process_upload(filepath: str, move_to_permanent: bool = False, broadcast: bool = True):
     print(f"[UPLOAD] Processing uploaded file: {filepath}")
