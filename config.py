@@ -38,6 +38,10 @@ def load_settings():
         # Description search model size: off, light, standard, or large. See
         # analyzer/embeddings.py. Takes effect on restart.
         "EMBEDDING_SEARCH": "standard",
+        # Domain names SortaPix may be opened under, besides localhost, IP
+        # addresses and home network names. "*" accepts any. See
+        # backend/hosts.py. Applies immediately.
+        "ALLOWED_HOSTS": [],
     }
     if os.path.exists(CONFIG_FILE):
         with open(CONFIG_FILE, "r") as f:

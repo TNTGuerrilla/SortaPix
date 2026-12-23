@@ -181,7 +181,7 @@ function materialIcon(name, size) {
     return icon;
 }
 
-    const socket = new WebSocket(`ws://${location.host}/ws/updates`);
+    const socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/updates`);
     socket.onmessage = (event) => {
         const data = JSON.parse(event.data);
         if (data.type === "new_media") {

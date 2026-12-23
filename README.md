@@ -45,7 +45,7 @@ The web interface allows users to upload, search, organize, and manage media fil
 
 - Album and profile pages for browsing and organizing people and collections
 
-- Configurable media directories and description search model size via settings page
+- Configurable media directories, description search model size, and your own web addresses via settings page
 
 - Toggleable light/dark theme persists between sessions/per device.
 
@@ -162,7 +162,7 @@ The `data/media`, `data/people`, and `data/uploads_temp` folders are created aut
 - Open your web browser.
 - Visit `http://localhost:8000`, or `http://<this computer's IP address>:8000` from another device on your network.
 
-You should see the SortaPix homepage.
+You should see the SortaPix homepage. To open it when you are away from home, see [Opening SortaPix from other places](#opening-sortapix-from-other-places).
 
 ### 12. Configure Your Folders
 
@@ -181,6 +181,20 @@ Save your settings. A change to the description search size takes effect after a
 - Click "Detect New Media" to analyze and categorize your files. New files are also picked up by an automatic scan every hour.
 - Use Search, Albums, People, Custom Tags, and Map to browse your media.
 - Use the options menu (three dots) on each photo or video to rename, view metadata, view similar, delete, etc.
+
+## Opening SortaPix from other places
+
+These addresses work without any setup:
+
+- `http://localhost:8000` on the computer that runs SortaPix
+- That computer's IP address, including one from a VPN app such as Tailscale, ZeroTier, or Hamachi
+- Its name on your home network, such as `http://my-pc:8000` or `http://my-pc.local:8000`, and its Tailscale name ending in `.ts.net`
+
+**Away from home,** a VPN app is the simplest and safest way: install it on both devices, then open the IP address it gives the computer that runs SortaPix.
+
+**With your own domain name,** for example through Cloudflare, open `http://localhost:8000/settings` on the computer that runs SortaPix, type the name (such as `photos.example.com`) under "Your Own Web Addresses", and save. It works right away. SortaPix refuses names it does not know, because a harmful website could otherwise pose as SortaPix and reach your photos. Entering `*` accepts every name and turns this protection off. The setting is stored as `ALLOWED_HOSTS` in `data/config.json`.
+
+**Warning:** SortaPix has no login. Anyone who can open its address can see, change, and delete your photos, so put a login in front of a public address, for example with Cloudflare Access.
 
 ## Notes:
 

@@ -27,6 +27,7 @@ from config import settings, save_settings, PEOPLE_DIR, PERMANENT_MEDIA_DIR, DB_
 from utils.image import (UNSTORABLE_CHARACTERS, bare_label, ensure_people_folder, path_inside,
                          read_identity_embedding, safe_label, write_crop)
 from backend import gallery
+from backend.hosts import KnownHostsOnly, parse_hosts
 from backend.scanner import scan_unprocessed, periodic_scan
 from analyzer.media_frames import is_supported_media
 from analyzer.registry import models, faces_failure_message
@@ -115,6 +116,9 @@ async def refuse_changes_from_other_sites(request: Request, call_next):
         return JSONResponse({"error": "Changes can only be made from SortaPix itself."}, status_code=403)
     return await call_next(request)
 
+
+# Added last, so it runs before everything else.
+app.add_middleware(KnownHostsOnly)
 
 ensure_people_folder()
 app.mount("/faces", StaticFiles(directory="data/people"), name="faces")
@@ -331,7 +335,8 @@ def get_settings(request: Request):
     # The normalized value, so a hand-edited "Standard" still selects Standard
     # rather than falling back to the first option, Off.
     return templates.TemplateResponse(request, "settings.html", {
-        "request": request, "settings": settings, "embedding_size": current_setting()})
+        "request": request, "settings": settings, "embedding_size": current_setting(),
+        "allowed_hosts": ", ".join(parse_hosts(settings.get("ALLOWED_HOSTS")))})
 
 @app.post("/settings")
 def update_settings(
@@ -342,6 +347,7 @@ def update_settings(
     scan_dir: str = Form(...),
     tesseract_path: str = Form(None),
     embedding_search: str = Form(None),
+    allowed_hosts: str = Form(None),
 ):
     new_settings = dict(settings)
     new_settings.update({
@@ -350,6 +356,7 @@ def update_settings(
         "THUMBNAIL_DIR": thumb_dir,
         "NETWORK_SCAN_DIR": scan_dir,
         "TESSERACT_PATH": tesseract_path.strip() if tesseract_path and tesseract_path.strip() else None,
+        "ALLOWED_HOSTS": parse_hosts(allowed_hosts),
     })
     from analyzer.embeddings import MODEL_SPECS
     if embedding_search in ({"off"} | set(MODEL_SPECS)):

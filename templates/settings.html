@@ -12,7 +12,7 @@
     </p>
     <p style="color: var(--text-muted); font-size: 13px; margin-top: 4px;">
         <span class="material-symbols-outlined" style="font-size: 16px; vertical-align: middle;">restart_alt</span>
-        The scan folder applies immediately. The other paths take effect after a restart.
+        The scan folder and your own web addresses apply immediately. The other paths take effect after a restart.
     </p>
 </div>
 
@@ -83,6 +83,14 @@
                 {% endfor %}
             </select>
             <p style="margin-top: 8px; font-size: 13px; color: var(--text-muted);">Search by describing a photo, in any language. Takes effect after restarting SortaPix. Changing the size rebuilds the search index in the background. Off removes the search index.</p>
+        </div>
+
+        <div class="form-group">
+            <label for="allowed_hosts" style="display: block; margin-bottom: 8px; font-weight: 500; color: var(--text-secondary);">Your Own Web Addresses</label>
+            <input type="text" id="allowed_hosts" name="allowed_hosts" value="{{ allowed_hosts }}"
+                placeholder="e.g. photos.example.com"
+                style="width: 100%; box-sizing: border-box; background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px; padding: 12px; color: var(--text-primary);">
+            <p style="margin-top: 8px; font-size: 13px; color: var(--text-muted);">Most people can leave this empty. Fill it in only if you open SortaPix through a domain name you own, for example with Cloudflare. Separate several with commas. SortaPix has no login: anyone who can open that address can see, change, and delete your photos, so put a login in front of it.</p>
         </div>
 
         <div style="margin-top: 12px; display: flex; justify-content: flex-end;">
