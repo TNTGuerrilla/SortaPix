@@ -257,7 +257,8 @@ def merge_people(monkeypatch, tmp_path, source, target):
     monkeypatch.setattr(api, "PEOPLE_DIR", str(tmp_path))
     monkeypatch.setattr(api.db, "rename_tag", lambda old, new: False)
     monkeypatch.setattr(identities_module, "registry", IdentityRegistry())
-    response = asyncio.run(api.merge_people(types.SimpleNamespace(json=body)))
+    request = types.SimpleNamespace(json=body, headers={"content-type": "application/json"})
+    response = asyncio.run(api.merge_people(request))
     assert response.status_code == 200
 
 

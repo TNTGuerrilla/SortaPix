@@ -23,7 +23,7 @@ from starlette.background import BackgroundTasks
 from database import db
 from utils import tag_policy
 from config import settings, save_settings, PEOPLE_DIR, PERMANENT_MEDIA_DIR, DB_PATH
-from utils.image import ensure_people_folder, read_identity_embedding, write_crop
+from utils.image import ensure_people_folder, read_identity_embedding, safe_label, write_crop
 from backend import gallery
 from backend.scanner import scan_unprocessed, periodic_scan
 from analyzer.registry import models, faces_failure_message
@@ -404,6 +404,19 @@ def search_media(request: Request, q: str = ""):
         "description_status": status_line() if q.strip() else None,
     })
 
+def _can_name_files(name):
+    """Whether a person's name can be part of a path under PEOPLE_DIR."""
+    try:
+        safe_label(name)
+    except ValueError:
+        return False
+    return True
+
+
+def _unusable_name(name):
+    return JSONResponse({"error": f"The name {name!r} cannot be used."}, status_code=400)
+
+
 def _migrate_identity_artifacts(original, new_name):
     """Move a person's stored embedding, reference crops, and in-memory
     registry entries from `original` to `new_name`.
@@ -416,6 +429,18 @@ def _migrate_identity_artifacts(original, new_name):
     if original == new_name:
         return
 
+    # A name that cannot be part of a path has no files of its own to move.
+    if _can_name_files(original) and _can_name_files(new_name):
+        _move_identity_files(original, new_name)
+
+    # Update the in-memory registry so matching stops using the old label.
+    from analyzer.identities import registry as identity_registry
+    identity_registry.rename(original, new_name)
+
+
+def _move_identity_files(original, new_name):
+    """Move the stored embedding and reference crops. Both names must already
+    be known to be safe in a path."""
     # 1. Move the root embedding file, unless new_name already has a usable one.
     # One of another length or that cannot be read never matches anything, so
     # keeping it would leave the merged person unrecognized after a restart.
@@ -459,33 +484,37 @@ def _migrate_identity_artifacts(original, new_name):
         except OSError:
             pass
 
-    # 4. Update the in-memory registry so matching stops using the old label.
-    from analyzer.identities import registry as identity_registry
-    identity_registry.rename(original, new_name)
-
 
 @app.post("/rename_person")
 def rename_person(request: Request, original: str = Form(...), new_name: str = Form(...)):
     from config import PEOPLE_DIR
     import os
 
+    try:
+        new_name = safe_label(new_name)
+    except ValueError:
+        return _unusable_name(new_name)
+
     if original == new_name:
         return RedirectResponse(f"/people/{original}", status_code=303)
 
     db.rename_tag(original, new_name)
 
-    # If the new name already exists as a thumbnail, remove the original's thumbnail
-    old_thumb = os.path.join(PEOPLE_DIR, f"{original}.jpg")
-    if os.path.exists(os.path.join(PEOPLE_DIR, f"{new_name}.jpg")):
-        if os.path.exists(old_thumb):
-            os.remove(old_thumb)
-            print(f"[CLEANUP] Removed old thumbnail: {old_thumb}")
-    else:
-        # Otherwise, just rename the thumbnail
-        new_path = os.path.join(PEOPLE_DIR, f"{new_name}.jpg")
-        if os.path.exists(old_thumb):
-            os.rename(old_thumb, new_path)
-            print(f"[RENAME] Renamed thumbnail: {old_thumb} -> {new_path}")
+    # The old name can be one no file can have, since names typed on a photo
+    # reach the database unchecked. Such a person has no files to move.
+    if _can_name_files(original):
+        # If the new name already exists as a thumbnail, remove the original's thumbnail
+        old_thumb = os.path.join(PEOPLE_DIR, f"{original}.jpg")
+        if os.path.exists(os.path.join(PEOPLE_DIR, f"{new_name}.jpg")):
+            if os.path.exists(old_thumb):
+                os.remove(old_thumb)
+                print(f"[CLEANUP] Removed old thumbnail: {old_thumb}")
+        else:
+            # Otherwise, just rename the thumbnail
+            new_path = os.path.join(PEOPLE_DIR, f"{new_name}.jpg")
+            if os.path.exists(old_thumb):
+                os.rename(old_thumb, new_path)
+                print(f"[RENAME] Renamed thumbnail: {old_thumb} -> {new_path}")
 
     _migrate_identity_artifacts(original, new_name)
 
@@ -1253,23 +1282,34 @@ async def create_album_from_person(request: Request):
 
 @app.post("/merge_people")
 async def merge_people(request: Request):
-    data = await request.json()
+    data, error = await _json_object(request)
+    if error:
+        return error
     source = data.get("source")
     target = data.get("target")
     new_name = data.get("rename") or target
 
-    if not source or not target:
+    if not isinstance(source, str) or not source or not target:
         return JSONResponse({"error": "Missing merge parameters"}, status_code=400)
+    try:
+        new_name = safe_label(new_name)
+    except ValueError:
+        return _unusable_name(new_name)
+    if source == new_name:
+        # Going on would delete the person and their crop, not merge them.
+        return JSONResponse({"error": "A person cannot be merged into themselves."}, status_code=400)
 
     custom_skipped = db.rename_tag(source, new_name)
 
-    thumb_src = os.path.join(PEOPLE_DIR, f"{source}.jpg")
-    thumb_dst = os.path.join(PEOPLE_DIR, f"{new_name}.jpg")
-    if os.path.exists(thumb_src):
-        if os.path.exists(thumb_dst):
-            os.remove(thumb_src)  # merged into one, remove duplicate
-        else:
-            os.rename(thumb_src, thumb_dst)
+    # As in rename_person, the old name can be one no file can have.
+    if _can_name_files(source):
+        thumb_src = os.path.join(PEOPLE_DIR, f"{source}.jpg")
+        thumb_dst = os.path.join(PEOPLE_DIR, f"{new_name}.jpg")
+        if os.path.exists(thumb_src):
+            if os.path.exists(thumb_dst):
+                os.remove(thumb_src)  # merged into one, remove duplicate
+            else:
+                os.rename(thumb_src, thumb_dst)
 
     _migrate_identity_artifacts(source, new_name)
 
