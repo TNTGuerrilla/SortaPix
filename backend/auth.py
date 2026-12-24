@@ -54,6 +54,16 @@ def _now():
     return time.time()
 
 
+def _open_private(path):
+    """A new file that only the account running SortaPix can read. On Windows
+    the permissions of the folder decide instead."""
+    try:
+        os.remove(path)  # an existing file would keep its own permissions
+    except FileNotFoundError:
+        pass
+    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8")
+
+
 # Password and sessions
 
 def _hash(password, salt, cost):
@@ -104,7 +114,7 @@ def _save(state):
     with _lock:
         os.makedirs(os.path.dirname(AUTH_FILE), exist_ok=True)
         temporary = f"{AUTH_FILE}.tmp"
-        with open(temporary, "w", encoding="utf-8") as handle:
+        with _open_private(temporary) as handle:
             json.dump(state, handle, indent=4)
         for attempt in range(10):
             try:
@@ -248,7 +258,7 @@ def create_code():
         until = datetime.fromtimestamp(_code["expires"]).strftime("%H:%M")
         try:
             os.makedirs(os.path.dirname(RESET_FILE), exist_ok=True)
-            with open(RESET_FILE, "w", encoding="utf-8") as handle:
+            with _open_private(RESET_FILE) as handle:
                 handle.write(f"Code for setting a new SortaPix password: {_code['text']}\n\n"
                              f"It works until {until}. If you did not ask for it, you can ignore it:\n"
                              "nothing changes unless someone types this code.\n")

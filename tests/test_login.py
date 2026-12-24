@@ -182,6 +182,30 @@ def test_neither_the_password_nor_a_usable_cookie_is_stored(visitor, locked, log
     assert PASSWORD not in stored and client.cookies.get("sortapix_session") not in stored
 
 
+def test_other_accounts_on_the_computer_cannot_read_the_files(login_files, monkeypatch):
+    """Windows ignores these modes and uses the permissions of the folder."""
+    from backend import auth
+
+    # Left behind by someone else, and readable by everyone.
+    for name in ("password-reset-code.txt", "auth.json.tmp"):
+        (login_files / name).write_text("old", encoding="utf-8")
+        os.chmod(login_files / name, 0o666)
+    created, real_open = {}, os.open
+
+    def watched_open(path, flags, mode=0o777, **kwargs):
+        created[os.path.basename(path)] = (mode, bool(flags & os.O_EXCL))
+        return real_open(path, flags, mode, **kwargs)
+
+    monkeypatch.setattr(auth.os, "open", watched_open)
+    auth.create_code()
+    auth.set_password(PASSWORD)
+
+    assert created == {"password-reset-code.txt": (0o600, True), "auth.json.tmp": (0o600, True)}
+    if os.name != "nt":
+        for name in ("password-reset-code.txt", "auth.json"):
+            assert os.stat(login_files / name).st_mode & 0o777 == 0o600
+
+
 def test_a_page_leads_to_the_login_and_back(visitor, locked):
     client = visitor()
     response = client.get("/people/Ann%20B?x=1&y=2", headers=PAGE)
