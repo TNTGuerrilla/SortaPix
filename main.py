@@ -15,15 +15,15 @@ def scan(directory: str):
     log(f"Scanning {directory}...")
     db.init_db()
 
-    # Load the models before walking any files. A detector that could not
-    # encode its vocabulary detects nothing, so scanning anyway would mark
-    # real photos as processed with no object tags, and they would never be
-    # retried. Without the face models every file would fail. models.get blocks
-    # until the loader is ready or has failed.
+    # Load the models before walking any files. Without the models that tag
+    # photos, scanning anyway would mark real photos as processed with few or
+    # no tags, and they would never be retried. Without the face models every
+    # file would fail. models.get blocks until the loader is ready or has failed.
     models.start()
     for name in ANALYSIS_MODELS:
         try:
-            models.get(name)
+            # The first start downloads more than a gigabyte.
+            models.get(name, timeout=None)
         except Exception:
             pass
     failed = models.analysis_failure()

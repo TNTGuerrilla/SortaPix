@@ -152,8 +152,10 @@ def _load_image_model():
     # Settings change during the load nor a switch away from "off" changes
     # which size search uses until a restart.
     _active_value = value
-    if value == "off":
-        return None
+    return None if value == "off" else load_image_tower(value)
+
+
+def load_image_tower(value):
     model, preprocess = _build(value, keep="image")
     return {"model": model, "preprocess": preprocess, "name": MODEL_SPECS[value][2]}
 
@@ -164,8 +166,8 @@ model_registry.register(REGISTRY_NAME, _load_image_model)
 def image_model_if_ready():
     """The loaded image tower, or None if off, still loading, or failed.
 
-    Never blocks. Analysis must not wait on this optional model; anything it
-    misses is embedded later by the background indexer.
+    Never blocks. This answers for description search; analysis gets its
+    tower from semantic_tags, which has one even while search is off.
     """
     try:
         if not model_registry.is_ready(REGISTRY_NAME):

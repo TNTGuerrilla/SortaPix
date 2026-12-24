@@ -6,7 +6,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from analyzer.tag_scores import collect_detections
+from analyzer.tag_scores import DETECTOR_LINE, collect_detections, merge_scores, to_confidence
+from utils import tag_policy
+
+LABELS = {"Cat": "cat", "Bed": "bed"}
+
+
+@pytest.fixture(autouse=True)
+def no_strict_tags(monkeypatch):
+    monkeypatch.setattr(tag_policy, "_overrides", {})
 
 
 def box(cls, conf):
@@ -14,25 +22,40 @@ def box(cls, conf):
 
 
 def result(*boxes):
-    return SimpleNamespace(names={0: "person", 1: "cat", 2: "bed"}, boxes=list(boxes))
+    return SimpleNamespace(names={0: "Person", 1: "Cat", 2: "Bed"}, boxes=list(boxes))
 
 
-def test_keeps_the_highest_confidence_per_label():
-    scores = collect_detections([result(box(1, 0.4), box(1, 0.7), box(2, 0.3))])
-    assert scores == {"cat": pytest.approx(0.7), "bed": pytest.approx(0.3)}
+def test_keeps_the_highest_confidence_per_tag():
+    scores = collect_detections([result(box(1, 0.4), box(1, 0.7), box(2, 0.3))], LABELS)
+    assert scores == {"cat": to_confidence("cat", 0.7), "bed": to_confidence("bed", 0.3)}
 
 
-def test_person_is_left_out():
+def test_a_class_without_a_tag_is_left_out():
     """Faces are handled by the face models, so "person" is never a tag."""
-    assert collect_detections([result(box(0, 0.99))]) == {}
+    assert collect_detections([result(box(0, 0.99))], LABELS) == {}
 
 
 def test_merges_into_existing_scores_across_calls():
     """Videos call this once per frame, keeping the best score seen."""
-    scores = {"blurry": 1.0, "cat": 0.8}
-    collect_detections([result(box(1, 0.5))], scores)
-    collect_detections([result(box(2, 0.6))], scores)
-    assert scores == {"blurry": 1.0, "cat": 0.8, "bed": pytest.approx(0.6)}
+    scores = {"blurry": 1.0, "cat": 0.9}
+    collect_detections([result(box(1, 0.5))], LABELS, scores)
+    collect_detections([result(box(2, 0.6))], LABELS, scores)
+    assert scores == {"blurry": 1.0, "cat": 0.9, "bed": to_confidence("bed", 0.6)}
+
+
+def test_merge_keeps_the_better_score():
+    scores = {"cat": 0.6, "bed": 0.9}
+    merge_scores(scores, {"cat": 0.8, "bed": 0.7, "moon": 0.5})
+    assert scores == {"cat": 0.8, "bed": 0.9, "moon": 0.5}
+
+
+@pytest.mark.parametrize("strict", [None, 0.7])
+def test_a_detection_is_shown_from_the_line_up(monkeypatch, strict):
+    monkeypatch.setattr(tag_policy, "_overrides", {"cat": strict} if strict else {})
+    at = [to_confidence("cat", detected) for detected in (0.1, DETECTOR_LINE - 0.001, DETECTOR_LINE, 0.5, 1.0)]
+    assert at == sorted(at) and at[-1] == pytest.approx(1.0)
+    assert [tag_policy.is_displayed("cat", score, "ai") for score in at] == [False, False, True, True, True]
+    assert at[0] >= tag_policy.STORE_FLOOR  # found by searching for it
 
 
 @pytest.mark.slow
@@ -69,21 +92,42 @@ def test_large_videos_are_analyzed_not_skipped(categorize, tmp_path, monkeypatch
 
 
 @pytest.mark.slow
-def test_detector_is_yoloe_26s(categorize):
-    from ultralytics import YOLOE
+def test_the_detector_and_the_tagger_both_name_things(categorize, sample_photo):
+    """The detector does not know what a tractor is."""
+    from analyzer.media_frames import load_oriented_bgr
 
-    assert categorize.DETECTOR_NAME == "yoloe-26s"
-    assert isinstance(categorize.get_yolo(), YOLOE)
+    path = sample_photo("tractor.jpg")
+    detected = categorize.detect_objects(load_oriented_bgr(path))
+    assert "wheel" in detected or "tire" in detected
+    assert "tractor" not in detected
+    assert categorize.analyze_image(path)["objects"]["tractor"] >= 0.5
 
 
 @pytest.mark.slow
-def test_load_yolo_refuses_when_the_vocabulary_is_missing(categorize, tmp_path, monkeypatch):
-    """No bare-model fallback: a bare YOLOE detects nothing under its placeholder
-    names, so a missing vocabulary must stop analysis rather than run silently."""
-    monkeypatch.setattr(categorize, "VOCAB_PATH", str(tmp_path / "missing.json"))
-    monkeypatch.setattr(categorize, "custom_vocab", [])
+def test_tags_do_not_depend_on_description_search(categorize, sample_photo, monkeypatch):
+    monkeypatch.setattr(categorize.embeddings, "image_model_if_ready", lambda: None)
+    metadata = categorize.analyze_image(sample_photo("tractor.jpg"))
+    assert "tractor" in metadata["objects"] and "embeddings" not in metadata
 
-    with pytest.raises(RuntimeError, match="build_vocabulary"):
+
+@pytest.mark.slow
+def test_a_blur_in_which_nothing_is_detected_gets_no_guesses(categorize, tmp_path):
+    import cv2
+    import numpy as np
+
+    path = tmp_path / "blur.png"
+    ramp = np.linspace(60, 160, 640).astype(np.uint8)
+    cv2.imwrite(str(path), np.dstack([np.tile(ramp, (480, 1))] * 3))
+    assert categorize.analyze_image(str(path))["objects"] == {"blurry": 1.0}
+
+
+@pytest.mark.slow
+def test_the_labels_must_fit_the_detector(categorize, tmp_path, monkeypatch):
+    """A class under another name would be dropped without a word."""
+    labels = tmp_path / "labels.json"
+    labels.write_text('{"Cat": "cat", "Earring": "earring"}', encoding="utf-8")
+    monkeypatch.setattr(categorize, "LABELS_PATH", str(labels))
+    with pytest.raises(RuntimeError, match="Earring"):
         categorize._load_yolo()
 
 
@@ -112,16 +156,23 @@ def test_analyze_video_propagates_a_detector_failure(categorize, tmp_path, monke
 
 
 @pytest.mark.slow
-def test_load_yolo_refuses_when_encoding_fails(categorize, monkeypatch):
-    """Typically YOLOE's one-time text-encoder download failing offline."""
-    monkeypatch.setattr(categorize, "custom_vocab", [])
-
-    def explode(weights_path, vocab):
+def test_load_yolo_refuses_when_the_download_fails(categorize, monkeypatch):
+    def explode(url, path, sha256):
         raise OSError("offline")
 
-    monkeypatch.setattr(categorize.vocab_cache, "load_model_with_vocab", explode)
+    monkeypatch.setattr(categorize, "download_if_missing", explode)
 
-    with pytest.raises(RuntimeError, match="text encoder") as excinfo:
+    with pytest.raises(RuntimeError, match="could not be downloaded: offline"):
         categorize._load_yolo()
-    assert isinstance(excinfo.value.__cause__, OSError)
-    assert "offline" in str(excinfo.value.__cause__)
+
+
+def test_tagging_does_not_need_clip():
+    """It installs from GitHub and needs Git, so nothing may depend on it."""
+    import subprocess
+    import sys
+
+    script = ("import sys; sys.modules['clip'] = None; from analyzer import categorize as c; import numpy as np; "
+              "model, labels = c._load_yolo(); model(np.zeros((64, 64, 3), dtype=np.uint8), verbose=False); "
+              "print('fine')")
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=120)
+    assert result.stdout.splitlines()[-1:] == ["fine"], result.stderr

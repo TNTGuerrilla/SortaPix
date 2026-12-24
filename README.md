@@ -9,7 +9,7 @@ The web interface allows users to upload, search, organize, and manage media fil
 
 - Local facial recognition and grouping with OpenCV's YuNet and SFace models, with tools to rename, merge, correct, and hide people, and to remove things mistaken for a face
 
-- Object detection using YOLOE-26s with a custom vocabulary of everyday objects
+- Tags for everyday objects, from an object detector trained on Open Images (YOLOv8s) together with SigLIP 2
 
 - Scene recognition (Places365) for classifying environments (e.g., beach, forest, office)
 
@@ -55,7 +55,7 @@ The web interface allows users to upload, search, organize, and manage media fil
 
 - Frontend: HTML, CSS, JavaScript (vanilla), Jinja2 templates (custom), Leaflet (map)
 
-- AI Models: YuNet and SFace (OpenCV Zoo), YOLOE-26s, SigLIP 2, ResNet18 (Places365), Tesseract OCR
+- AI Models: YuNet and SFace (OpenCV Zoo), YOLOv8s (Open Images), SigLIP 2, ResNet18 (Places365), Tesseract OCR
 
 ### Directory Structure Overview
 
@@ -69,12 +69,14 @@ SortaPix/ # contains main files (main_web.py, main.py, config.py, requirements.t
 │ ├── people/ # Cropped facial thumbnails
 │ ├── media/ # Contains metadata.db
 │ ├── config.json # User-configurable settings
-│ ├── clip_vocabulary.json # Object detector vocabulary
+│ ├── clip_vocabulary.json # The tags SortaPix can give
+│ ├── detector_labels.json # Which tag each class of the object detector becomes
+│ ├── tag_vectors/ # What SigLIP 2 compares photos with, precomputed
 │ └── tag_thresholds.json # Per-tag confidence thresholds
 ├── static/ # CSS, JavaScript, and map assets
 ├── templates/ # Jinja2 HTML templates
 ├── tests/ # pytest suite and evaluation tools
-├── tools/ # Vocabulary builder
+├── tools/ # Builders for the vocabulary and the tag vectors
 ├── utils/ # Image handling, OCR, color features, tag policy, logging
 ├── main_web.py # Entrypoint that starts the web server
 ├── main.py # Command line scanner
@@ -91,7 +93,7 @@ These steps are written for Windows. On macOS or Linux, activate the virtual env
 - During install, check the box that says "Add Python to PATH" and select "Disable Path Limit" on the next setup page.
 - Complete the installation.
 
-### 2. Install Git (Required)
+### 2. Install Git (Recommended)
 
 - Download Git from [https://git-scm.com/](https://git-scm.com/).
 - Install it with default settings.
@@ -137,17 +139,9 @@ After activating, the terminal prompt should show something like `(.venv)`.
 
 - With the virtual environment active, run: `pip install -r requirements.txt`
 
-Installing the requirements needs Git installed and on PATH (see step 2): `pip install -r requirements.txt` builds the CLIP package straight from its GitHub repository, since YOLOE's text encoder depends on it.
-
 ### 9. Download the AI Models
 
-Place the following model into the root directory of the project (`./SortaPix`):
-
-- `yoloe-26s-seg.pt` [Download Link](https://github.com/ultralytics/assets/releases/download/v8.4.0/yoloe-26s-seg.pt)
-  - If the download link doesn't work, the model is downloaded automatically on first run if you have an internet connection. See [https://docs.ultralytics.com/models/yoloe/](https://docs.ultralytics.com/models/yoloe/) for more info.
-  - On the first start, and whenever `data/clip_vocabulary.json` changes, YOLOE also downloads its text encoder, MobileCLIP2 (`mobileclip2_b.ts`, about 250 MB), to encode the vocabulary. The result is cached in `data/`, so later starts do not load it. The app will not scan or analyze anything until that one-time download has succeeded.
-
-- Other required models will autodownload upon first start: the YuNet and SFace face models (about 39 MB, from the OpenCV Zoo), Places365, and the SigLIP 2 model for description search (from Hugging Face). Model weights are not covered by the SortaPix license; see [Third-party models and licenses](#third-party-models-and-licenses).
+There is nothing to download by hand. SortaPix fetches its models on the first start, which needs an internet connection and takes a few minutes: the YOLOv8 object detector (23 MB), SigLIP 2 for tags and description search (about 1.5 GB, or 4.5 GB for the "Large" size), the YuNet and SFace face models (about 39 MB), and Places365. Scans wait until they are ready. Model weights are not covered by the SortaPix license; see [Third-party models and licenses](#third-party-models-and-licenses).
 
 The `data/media`, `data/people`, and `data/uploads_temp` folders are created automatically on first start.
 
@@ -171,7 +165,7 @@ You should see the SortaPix homepage. To open it when you are away from home, se
   - Upload Temp Folder (e.g., `./data/uploads_temp`)
   - Permanent Media Directory (e.g., `D:/photos`)
   - Network Scan Folder (same as Permanent Media Directory)
-  - Description Search model size (larger is more accurate but slower and uses more memory; it can also be turned off)
+  - Description Search model size (larger is more accurate but slower and uses more memory; it can also be turned off, and tagging then uses the smallest size)
 
 Save your settings. A change to the description search size takes effect after a restart.
 
@@ -239,12 +233,10 @@ The model weights are not part of this repository. They are downloaded separatel
 
 | Component | Used for | License |
 |---|---|---|
-| YOLOE-26 weights and the `ultralytics` package | Object detection | AGPL-3.0 (Ultralytics also sells an Enterprise license) |
-| `ultralytics/CLIP` | YOLOE's text encoder | AGPL-3.0 |
-| MobileCLIP2 weights (`mobileclip2_b.ts`, downloaded by Ultralytics) | Encoding the object vocabulary for YOLOE, once, then cached | Apple ML Research Model license: non-commercial research only (the MobileCLIP code is MIT) |
+| YOLOv8s weights trained on Open Images V7 (`yolov8s-oiv7.pt`) and the `ultralytics` package | Object detection | AGPL-3.0 (Ultralytics also sells an Enterprise license) |
 | YuNet face detector (`face_detection_yunet_2023mar.onnx`, OpenCV Zoo) | Face detection | MIT. Trained on WIDER FACE, whose annotations are CC BY-NC-ND 4.0 |
 | SFace face recognizer (`face_recognition_sface_2021dec.onnx`, OpenCV Zoo) | Face recognition | Apache-2.0. The dataset this exact weight was trained on is not documented ([opencv/opencv_zoo#313](https://github.com/opencv/opencv_zoo/issues/313)) |
-| SigLIP 2 weights (`timm/ViT-*-SigLIP2*`) through `open_clip` | Description search and similar photos | Apache-2.0 (`open_clip` is MIT) |
+| SigLIP 2 weights (`timm/ViT-*-SigLIP2*`) through `open_clip` | Tags, description search and similar photos | Apache-2.0 (`open_clip` is MIT) |
 | Places365 ResNet18 weights | Scene tags | CC BY (the Places365 repository code is MIT) |
 | Tesseract OCR and `pytesseract` | Text in images | Apache-2.0 |
 

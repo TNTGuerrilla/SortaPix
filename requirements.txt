@@ -22,14 +22,9 @@ rich==14.2.0
 typer==0.21.0
 psutil==7.2.1
 ultralytics==8.4.161
-# Ultralytics' text models (ultralytics/nn/text_model.py) import clip, and
-# auto-install it from this same URL on first use if it is missing, which
-# needs git and network access. Listed explicitly so it installs with
-# everything else instead of surprising an offline first run.
-clip @ git+https://github.com/ultralytics/CLIP.git
 matplotlib==3.10.8
 websockets==15.0.1
-# Description search: SigLIP 2 through open_clip. open_clip builds SigLIP 2's
+# Tags and description search: SigLIP 2, through open_clip. It builds SigLIP 2's
 # tokenizer through transformers, which is only imported when a search runs.
 open_clip_torch==3.3.0
 transformers==5.17.0

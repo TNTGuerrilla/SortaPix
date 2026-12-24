@@ -25,7 +25,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
-# categorize.py resolves yoloe-26s-seg.pt, data/, and places365/ relatively.
+# categorize.py resolves yolov8s-oiv7.pt, data/, and places365/ relatively.
 os.chdir(REPO_ROOT)
 
 # A local, untracked folder of sample photos. Tests that need real images skip

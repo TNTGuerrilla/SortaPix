@@ -28,7 +28,7 @@ from utils.image import (UNSTORABLE_CHARACTERS, bare_label, ensure_people_folder
                          read_identity_embedding, safe_label, write_crop)
 from backend import auth, gallery, login
 from backend.hosts import KnownHostsOnly, parse_hosts
-from backend.scanner import scan_unprocessed, periodic_scan
+from backend.scanner import scan_unprocessed, periodic_scan, wait_for_models
 from analyzer.media_frames import is_supported_media
 from analyzer.registry import models, faces_failure_message
 
@@ -184,10 +184,7 @@ def _remove_if_empty(folder):
 
 @app.post("/upload")
 def upload_file(background_tasks: BackgroundTasks, file: UploadFile = File(...)):
-    # A detector that could not encode its vocabulary detects nothing, so
-    # accepting the upload anyway would mark it processed with no object tags
-    # and it would never be retried. Without the face models its analysis would
-    # fail and it would never appear at all.
+    # Without the models its analysis would fail and it would never appear.
     failed = models.analysis_failure()
     if failed is not None:
         name, error = failed
@@ -195,7 +192,7 @@ def upload_file(background_tasks: BackgroundTasks, file: UploadFile = File(...))
             message = f"Analysis is unavailable. {faces_failure_message(error)}"
         else:
             message = (f"Analysis is unavailable: {error}. Connect to the internet and "
-                       "restart SortaPix once so the detector's text encoder can download.")
+                       "restart SortaPix once so its models can download.")
         return JSONResponse({"error": message}, status_code=503)
 
     filename = _upload_name(file.filename)
@@ -259,6 +256,7 @@ def _learn_on_worker(label, image_path, box, cast_int=False, check_image=False):
 async def process_upload(filepath: str, move_to_permanent: bool = False, broadcast: bool = True):
     print(f"[UPLOAD] Processing uploaded file: {filepath}")
 
+    await wait_for_models()
     try:
         result = await asyncio.to_thread(_analyze_on_worker, filepath, move_to_permanent)
     except Exception as e:

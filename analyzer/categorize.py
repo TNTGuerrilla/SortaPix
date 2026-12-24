@@ -11,9 +11,9 @@ from PIL.ExifTags import TAGS
 from database import db
 from database.db import insert_metadata
 from pathlib import Path
-from analyzer import vocab_cache
-from analyzer.tag_scores import collect_detections
+from analyzer.tag_scores import collect_detections, merge_scores
 from analyzer import embeddings
+from analyzer import semantic_tags
 from analyzer import activity
 from analyzer.media_frames import iter_video_frames
 from analyzer.identities import UNNAMED_LABEL_PATTERN, registry as identity_registry
@@ -33,47 +33,40 @@ torch.set_num_threads(ANALYSIS_THREADS)
 cv2.setNumThreads(ANALYSIS_THREADS)
 print(f"[PERF] Inference capped at {ANALYSIS_THREADS} threads.")
 
-# YOLOE-26s with the custom vocabulary. It makes about as few wrong tags as
-# the largest size at a sixth of the time, and its cost does not grow with the
-# vocabulary. The vocabulary's embeddings are cached, so the text model only
-# loads when the vocabulary changes.
-VOCAB_PATH = "data/clip_vocabulary.json"
-DETECTOR_WEIGHTS = "yoloe-26s-seg.pt"
-# Stored with every tag, so a later detector switch can find photos to redo.
-DETECTOR_NAME = "yoloe-26s"
+# YOLOv8s trained on Open Images. It finds general things in a photo reliably,
+# and SigLIP 2 adds what it misses (see semantic_tags.py).
+LABELS_PATH = "data/detector_labels.json"
+DETECTOR_WEIGHTS = "yolov8s-oiv7.pt"
+DETECTOR_URL = "https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8s-oiv7.pt"
+DETECTOR_SHA256 = "4663086e1b8edbc4202a9ec589b03195ed149ef8aa8beeb4b503e0e35ff1731a"
+# Lower ones are not worth a row. Must stay below tag_scores.DETECTOR_LINE.
+DETECTOR_CONFIDENCE = 0.1
+# Stored with every tag, so a later switch can find photos to redo.
+DETECTOR_NAME = "yolov8s-oiv7+siglip2"
 SCENE_MODEL_NAME = "places365"
-custom_vocab = []
 
 
 def _load_yolo():
-    global custom_vocab
-    # No bare-model fallback: a bare YOLOE(DETECTOR_WEIGHTS) has placeholder
-    # names "0".."79" and detects nothing, so a broken vocabulary must stop
-    # analysis rather than silently produce photos with no object tags.
-    if not os.path.exists(VOCAB_PATH):
-        raise RuntimeError(
-            f"Detector vocabulary not found at {VOCAB_PATH}. It ships with the "
-            "app; regenerate it with `python tools/build_vocabulary.py`."
-        )
+    """The detector, and the tag for each of its classes."""
+    from ultralytics import YOLO
 
-    with open(VOCAB_PATH, "r") as f:
-        custom_vocab = json.load(f)
-    # "person" is detected here but filtered out later, since faces are
-    # handled separately. Keeping it in the vocabulary is the safe default.
-    if "person" not in custom_vocab:
-        custom_vocab.append("person")
-
+    with open(LABELS_PATH, "r", encoding="utf-8") as f:
+        labels = json.load(f)
     try:
-        model = vocab_cache.load_model_with_vocab(DETECTOR_WEIGHTS, custom_vocab)
+        weights = download_if_missing(DETECTOR_URL, DETECTOR_WEIGHTS, DETECTOR_SHA256)
     except Exception as e:
         raise RuntimeError(
-            "Could not encode the detector vocabulary. This needs YOLOE's text "
-            "encoder, a one-time download of about 250 MB that is then cached. "
+            f"The object detector (23 MB) could not be downloaded: {e}. "
             "Connect to the internet and restart."
         ) from e
 
-    print(f"[YOLOE] Loaded {len(custom_vocab)} classes from vocabulary.")
-    return model
+    model = YOLO(str(weights))
+    # A class whose name does not match would be dropped without a word.
+    unknown = sorted(set(labels) - set(model.names.values()))
+    if unknown:
+        raise RuntimeError(f"{LABELS_PATH} does not fit {DETECTOR_WEIGHTS}: it has no {unknown[:5]}")
+    print(f"[YOLO] Loaded {len(labels)} classes.")
+    return model, labels
 
 
 def load_identities(models, registry):
@@ -245,6 +238,16 @@ def get_yolo():
     return model_registry.get("yolo")
 
 
+def detect_objects(image, into=None):
+    """{tag: confidence} for the things the detector finds in one image."""
+    model, labels = get_yolo()
+    return collect_detections(model(image, verbose=False, conf=DETECTOR_CONFIDENCE), labels, into)
+
+
+def get_tagger():
+    return model_registry.get(semantic_tags.REGISTRY_NAME)
+
+
 def get_faces():
     return model_registry.get("faces")
 
@@ -341,20 +344,25 @@ def analyze_image(image_path, rejected_faces=()):
     # Blur, dark and similar are measured, not guessed, so they count as certain.
     object_scores = {attribute: 1.0 for attribute in global_feats["attributes"]}
 
-    # Pass 2: YOLO Objects
-    yolo = get_yolo()
-    collect_detections(yolo(image, verbose=False, conf=0.1), object_scores)
+    # Pass 2: Objects, from the detector and from SigLIP 2
+    detected = detect_objects(image)
+    merge_scores(object_scores, detected)
 
-    # Description-search embedding. Optional: never waits for the model, and
-    # a failure here must not cost the photo its tags.
+    # The same embedding serves description search, when that is on. A failure
+    # here must not cost the photo its other tags.
     embedding_record = None
-    loaded_embedder = embeddings.image_model_if_ready()
-    if loaded_embedder is not None:
-        try:
-            vector = embeddings.embed_image(image, loaded_embedder)
-            embedding_record = {"model": loaded_embedder["name"], "frames": [(0.0, vector)]}
-        except Exception as e:
-            print(f"[EMBED WARN] Embedding failed for {os.path.basename(image_path)}: {e}")
+    tagger = get_tagger()
+    try:
+        vector = embeddings.embed_image(image, tagger["image_model"])
+        # SigLIP 2 always names something. On a blur in which the detector sees
+        # nothing either, that is a guess.
+        seen_something = any(tag_policy.is_displayed(tag, score, "ai") for tag, score in detected.items())
+        if seen_something or "blurry" not in global_feats["attributes"]:
+            merge_scores(object_scores, semantic_tags.suggest(tagger["table"], [vector]))
+        if embeddings.image_model_if_ready() is not None:
+            embedding_record = {"model": tagger["image_model"]["name"], "frames": [(0.0, vector)]}
+    except Exception as e:
+        print(f"[EMBED WARN] Embedding failed for {os.path.basename(image_path)}: {e}")
 
     # Perceptual hash for stacking copies. Optional, like the embedding.
     perceptual_hash = None
@@ -423,11 +431,11 @@ def analyze_video(video_path, frame_interval=5):
     if not os.path.exists(video_path):
         return {}
 
-    # Resolved once, before the try below, so a detector failure propagates
+    # Resolved before the try below, so a model that failed to load propagates
     # exactly as it does for images instead of being swallowed by the except
-    # that also catches genuine per-video decode problems. This also stops
-    # calling the registry once per frame.
-    yolo = get_yolo()
+    # that also catches genuine per-video decode problems.
+    get_yolo()
+    tagger = get_tagger()
 
     try:
         agg_objects = {}  # label -> best confidence across frames
@@ -436,17 +444,15 @@ def analyze_video(video_path, frame_interval=5):
         agg_attributes = set()
         seen_faces = video_faces.VideoFaces()
 
-        loaded_embedder = embeddings.image_model_if_ready()
         embedded_frames = []
         frame_count = 0
 
         for sec, frame in iter_video_frames(video_path, frame_interval):
             frame_count += 1
-            if loaded_embedder is not None:
-                try:
-                    embedded_frames.append((float(sec), embeddings.embed_image(frame, loaded_embedder)))
-                except Exception as e:
-                    print(f"[EMBED WARN] Embedding failed for a frame of {os.path.basename(video_path)}: {e}")
+            try:
+                embedded_frames.append((float(sec), embeddings.embed_image(frame, tagger["image_model"])))
+            except Exception as e:
+                print(f"[EMBED WARN] Embedding failed for a frame of {os.path.basename(video_path)}: {e}")
 
             # Pass 1: Global Features
             feats = global_features.analyze(frame)
@@ -455,7 +461,7 @@ def analyze_video(video_path, frame_interval=5):
                 agg_objects[attribute] = 1.0
 
             # Pass 2: Objects
-            collect_detections(yolo(frame, verbose=False, conf=0.1), agg_objects)
+            detect_objects(frame, agg_objects)
 
             # Faces. Named after the last frame, once they are grouped.
             for face_crop, embedding, face in extract_faces(frame, video_faces.MIN_FACE_PX):
@@ -463,6 +469,9 @@ def analyze_video(video_path, frame_interval=5):
 
             # Pass 3: OCR
             agg_text.update(ocr_extractor.classify(image=frame))
+
+        # Judged over the whole video, or every scene would add tags of its own.
+        merge_scores(agg_objects, semantic_tags.suggest(tagger["table"], [vector for _, vector in embedded_frames]))
 
         metadata = {
             "faces": identify_video_faces(seen_faces.groups(), frame_count),
@@ -472,8 +481,8 @@ def analyze_video(video_path, frame_interval=5):
             "colors": list(agg_colors),
             "text": list(agg_text),
         }
-        if embedded_frames:
-            metadata["embeddings"] = {"model": loaded_embedder["name"], "frames": embedded_frames}
+        if embedded_frames and embeddings.image_model_if_ready() is not None:
+            metadata["embeddings"] = {"model": tagger["image_model"]["name"], "frames": embedded_frames}
         return metadata
     except Exception as e:
         print(f"[ERROR] Video analysis failed: {e}")

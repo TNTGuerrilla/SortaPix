@@ -201,3 +201,22 @@ def test_analysis_failure_does_not_wait_for_a_model_still_loading():
     assert registry.analysis_failure() is None
     release.set()      # do not leak a thread sleeping into the rest of the suite
     registry.get("faces", timeout=10)
+
+
+def test_only_models_that_analysis_needs_count_as_loading():
+    import threading
+
+    from analyzer.registry import ModelRegistry
+
+    release = threading.Event()
+    registry = ModelRegistry()
+    registry.register("yolo", lambda: "ready")
+    registry.register("tagger", lambda: release.wait(10))
+    registry.register("scene", lambda: release.wait(10))
+    assert registry.analysis_loading() == [], "nothing loads before start()"
+    registry.start()
+    registry.get("yolo", timeout=10)
+    assert registry.analysis_loading() == ["tagger"]
+    release.set()
+    registry.get("tagger", timeout=10)
+    assert registry.analysis_loading() == []

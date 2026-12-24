@@ -13,6 +13,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[1]
 SHIPPED = REPO / "data" / "clip_vocabulary.json"
+LABELS = REPO / "data" / "detector_labels.json"
 OPEN_AREA_WORDS = {"sky", "clouds", "grass", "water", "snow", "sand", "rock"}
 
 
@@ -23,11 +24,19 @@ def shipped():
 
 
 def test_shipped_file_is_exactly_what_the_script_builds(tmp_path, shipped):
-    out = tmp_path / "vocab.json"
-    subprocess.run([sys.executable, str(REPO / "tools" / "build_vocabulary.py"), "--out", str(out)],
+    out, labels = tmp_path / "vocab.json", tmp_path / "labels.json"
+    subprocess.run([sys.executable, str(REPO / "tools" / "build_vocabulary.py"), "--out", str(out),
+                    "--labels", str(labels)],
                    check=True, cwd=REPO)
     with open(out, "r") as f:
         assert json.load(f) == shipped
+    assert labels.read_text(encoding="utf-8") == LABELS.read_text(encoding="utf-8")
+
+
+def test_every_detector_label_is_a_tag_and_none_is_a_person(shipped):
+    labels = json.loads(LABELS.read_text(encoding="utf-8"))
+    assert set(labels.values()) <= set(shipped)
+    assert not {"Person", "Man", "Woman", "Boy", "Girl", "Human face"} & set(labels)
 
 
 def test_open_area_words_are_gone(shipped):

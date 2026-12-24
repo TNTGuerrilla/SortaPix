@@ -51,17 +51,16 @@ def test_upload_endpoint_asks_for_the_file_to_be_moved(tmp_path, monkeypatch):
 
 @pytest.mark.slow
 def test_upload_endpoint_refuses_when_the_detector_failed(tmp_path, monkeypatch):
-    """A detector that could not encode its vocabulary detects nothing, so
-    accepting an upload anyway would queue a file that gets marked processed
-    with no object tags and never retried. The upload must be refused before
-    the file is even saved to staging."""
+    """Without its models SortaPix cannot tag a photo, so accepting an upload
+    anyway would leave the file in staging, where nothing retries it. It must
+    be refused before it is even saved there."""
     from fastapi.testclient import TestClient
     from analyzer.registry import models
 
     import backend.api as api
 
     monkeypatch.setattr(api, "TEMP_UPLOAD_DIR", str(tmp_path))
-    monkeypatch.setattr(models, "failure", lambda name: RuntimeError("no encoder"))
+    monkeypatch.setattr(models, "failure", lambda name: RuntimeError("no download for the detector"))
     # TestClient runs queued background tasks, so if the gate ever regressed the
     # real process_upload would move the file into the live library and write
     # the live database. Record instead of processing.
@@ -79,7 +78,7 @@ def test_upload_endpoint_refuses_when_the_detector_failed(tmp_path, monkeypatch)
         response = client.post("/upload", files={"file": ("uploaded.jpg", handle, "image/jpeg")})
 
     assert response.status_code == 503
-    assert "no encoder" in response.json()["error"]
+    assert "no download for the detector" in response.json()["error"]
     assert not os.path.exists(os.path.join(str(tmp_path), "uploaded.jpg")), (
         "the file was saved to staging even though the detector is unavailable"
     )
@@ -117,7 +116,7 @@ def test_upload_endpoint_refuses_when_only_the_face_models_failed(tmp_path, monk
     error = response.json()["error"]
     assert "face models could not be loaded" in error and "no download" in error
     assert "restart SortaPix once" in error
-    assert "text encoder" not in error
+    assert "so its models can download" not in error
     assert os.listdir(staging) == [], "the file was saved to staging"
     assert queued == []
 

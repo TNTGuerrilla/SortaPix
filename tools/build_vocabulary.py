@@ -1,12 +1,14 @@
-"""Build SortaPix's detector vocabulary from Open Images V7's boxable classes.
+"""Build SortaPix's tag vocabulary from Open Images V7's boxable classes.
 
-    python tools/build_vocabulary.py [--source CSV] [--out JSON]
+    python tools/build_vocabulary.py [--source CSV] [--out JSON] [--labels JSON]
 
 The source list is Open Images V7's class-descriptions-boxable file (class
 names are CC BY 4.0, Google), committed under tools/vocabulary/ so the build
 works offline and cannot drift. Classes are dropped, renamed, and added by the
-lists below; each list says why. The output is data/clip_vocabulary.json, which
-the detector loads. After changing a list, rebuild and commit both files.
+lists below; each list says why. The output is data/clip_vocabulary.json, the
+tags SortaPix can give, and data/detector_labels.json, which says what tag each
+class of the object detector becomes. After changing a list, rebuild both, run
+tools/build_tag_vectors.py, and commit the results.
 """
 import argparse
 import csv
@@ -17,6 +19,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE = REPO / "tools" / "vocabulary" / "oidv7-class-descriptions-boxable.csv"
 DEFAULT_OUT = REPO / "data" / "clip_vocabulary.json"
+DEFAULT_LABELS = REPO / "data" / "detector_labels.json"
 
 DROP = {
     # People and body parts: faces are handled by the face models, "person" is appended by the app.
@@ -96,9 +99,30 @@ ADD = [
 ]
 
 
-def build(source):
+# Classes the detector spells differently from the source list.
+DETECTOR_SPELLING = {
+    "Ball (Object)": "Ball", "Coffee (drink)": "Coffee", "Earring": "Earrings", "Egg": "Egg (Food)",
+    "Lemon (plant)": "Lemon", "Orange (fruit)": "Orange",
+}
+
+# Dropped classes that the detector should still report, as another tag.
+DETECTOR_MERGE = {"Airplane": "aircraft", "Coffee cup": "cup", "Mechanical fan": "fan"}
+
+
+def read_names(source):
     with open(source, encoding="utf-8") as f:
-        names = [row[1] for row in csv.reader(f) if row and row[0].startswith("/m")]
+        return [row[1] for row in csv.reader(f) if row and row[0].startswith("/m")]
+
+
+def build_labels(source):
+    """{detector class: tag}, without the classes that are dropped."""
+    labels = {DETECTOR_SPELLING.get(name, name): RENAME.get(name, name.lower())
+              for name in read_names(source) if name not in DROP}
+    return dict(sorted({**labels, **DETECTOR_MERGE}.items()))
+
+
+def build(source):
+    names = read_names(source)
 
     missing = sorted(name for name in DROP | set(RENAME) if name not in names)
     if missing:
@@ -113,13 +137,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--source", default=str(DEFAULT_SOURCE))
     parser.add_argument("--out", default=str(DEFAULT_OUT))
+    parser.add_argument("--labels", default=str(DEFAULT_LABELS))
     args = parser.parse_args()
 
     vocab = build(args.source)
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(vocab, f, indent=4)
         f.write("\n")
-    print(f"{len(vocab)} terms written to {args.out}")
+    with open(args.labels, "w", encoding="utf-8") as f:
+        json.dump(build_labels(args.source), f, indent=4)
+        f.write("\n")
+    print(f"{len(vocab)} terms written to {args.out}, and the detector's labels to {args.labels}")
 
 
 if __name__ == "__main__":

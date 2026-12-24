@@ -19,13 +19,27 @@ def format_elapsed(elapsed):
     return f"{hours:02d}:{minutes:02d}:{seconds:02d}:{milliseconds:03d}"
 
 
+async def wait_for_models():
+    """Wait until the models that analysis needs have loaded, or one failed.
+
+    The first start downloads more than a gigabyte. A file tried before that is
+    done would fail, and an upload would then stay in staging unindexed.
+    """
+    from analyzer.registry import models
+    waiting = models.analysis_loading()
+    if waiting:
+        print(f"[SCAN] Waiting for the models to load: {', '.join(waiting)}")
+    while models.analysis_loading() and models.analysis_failure() is None:
+        await asyncio.sleep(1)
+
+
 async def scan_unprocessed():
     # Checked before backend.api is even imported, since that import pulls in
-    # the rest of the app. A detector that could not encode its vocabulary
-    # detects nothing, so scanning anyway would mark real photos as processed
-    # with no object tags, and they would never be retried. Without the face
-    # models every file would fail.
+    # the rest of the app. Without the models that tag photos, scanning anyway
+    # would mark real photos as processed with few or no tags, and they would
+    # never be retried. Without the face models every file would fail.
     from analyzer.registry import models, scan_refusal_message
+    await wait_for_models()
     failed = models.analysis_failure()
     if failed is not None:
         print(f"[SCAN] {scan_refusal_message(*failed)}")

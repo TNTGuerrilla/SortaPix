@@ -14,7 +14,7 @@ DEFAULT_TIMEOUT = 60
 
 # No photo can be analyzed properly without these, so uploads and scans are
 # refused once one has failed. In the order a failure is reported.
-ANALYSIS_MODELS = ("yolo", "faces")
+ANALYSIS_MODELS = ("yolo", "tagger", "faces")
 
 
 class ModelRegistry:
@@ -93,6 +93,13 @@ class ModelRegistry:
                 return name, error
         return None
 
+    def analysis_loading(self):
+        """The models analysis needs that are still loading or downloading."""
+        with self._lock:
+            if not self._started:
+                return []
+            return [name for name in ANALYSIS_MODELS if name in self._events and not self._events[name].is_set()]
+
     def get(self, name, timeout=DEFAULT_TIMEOUT):
         """Block until the model is loaded, then return it.
 
@@ -135,4 +142,4 @@ def scan_refusal_message(name, error):
     """Why a scan is not running, for an analysis_failure() result."""
     if name == "faces":
         return faces_failure_message(error)
-    return f"Detector unavailable, not scanning: {error}"
+    return f"Tagging unavailable, not scanning: {error}"

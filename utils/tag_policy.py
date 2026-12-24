@@ -32,7 +32,9 @@ _DISALLOWED_CATEGORIES = {"Cc", "Cf", "Cs", "Co", "Cn"}
 
 # Per-tag display thresholds for classes that produce confident false positives.
 # The tags stay in the vocabulary and stay searchable; they just need stronger
-# evidence before the sidebar presents them as fact.
+# evidence before the sidebar presents them as fact. The shipped ones are for
+# photos tagged before the switch to yolov8s-oiv7; newer confidences are scaled
+# to each tag's threshold when they are stored (see analyzer/tag_scores.py).
 OVERRIDES_PATH = "data/tag_thresholds.json"
 
 _overrides = None
