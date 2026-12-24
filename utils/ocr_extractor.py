@@ -2,6 +2,7 @@
 import cv2
 import pytesseract
 from config import TESSERACT_PATH
+from utils.text_words import words
 
 # Configure Tesseract path if specified in config
 if TESSERACT_PATH:
@@ -13,6 +14,10 @@ MAX_SIDE_PX = 2000
 
 # For any image that is still slow, so that one photo cannot hold up a scan.
 TIMEOUT_SECONDS = 30
+
+# How sure Tesseract must be of a word, out of 100. It reads "words" into grass
+# and gravel too, and is unsure of nearly all of those.
+MIN_CONFIDENCE = 60
 
 
 def shrink(image, max_side=MAX_SIDE_PX):
@@ -26,6 +31,7 @@ def shrink(image, max_side=MAX_SIDE_PX):
 
 
 def classify(image_path=None, image=None):
+    """The distinct words in an image, in the form a search looks for."""
     try:
         if image is None:
             if image_path is None:
@@ -37,7 +43,7 @@ def classify(image_path=None, image=None):
 
         gray = shrink(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY))
         try:
-            text = pytesseract.image_to_string(gray, timeout=TIMEOUT_SECONDS)
+            found = pytesseract.image_to_data(gray, timeout=TIMEOUT_SECONDS, output_type=pytesseract.Output.DICT)
         except RuntimeError as e:
             # pytesseract stops Tesseract and raises a plain RuntimeError.
             if "timeout" not in str(e).lower():
@@ -45,9 +51,8 @@ def classify(image_path=None, image=None):
             print(f"[OCR WARN] OCR skipped: reading the text took too long (over {TIMEOUT_SECONDS} s).")
             return []
 
-        # Filter tokens
-        words = [word.strip().lower() for word in text.split() if len(word) >= 3]
-        return list(set(words))[:10]  # Limit to top 10 words
+        return words(" ".join(word for word, confidence in zip(found["text"], found["conf"])
+                              if float(confidence) >= MIN_CONFIDENCE))
     except Exception as e:
         # Tesseract is a system dependency that pip can't install. 
         # We catch the error so the main pipeline doesn't crash.

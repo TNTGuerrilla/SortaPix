@@ -3,7 +3,7 @@ import json
 import sqlite3
 import numpy as np
 from config import DB_PATH, PEOPLE_DIR, PERMANENT_MEDIA_DIR
-from utils import tag_policy
+from utils import tag_policy, text_words
 
 
 def _add_column_if_missing(cursor, table, column, declaration):
@@ -547,41 +547,53 @@ def _ranked_matches(tags):
 
     Each photo scores the sum, over the tags it matches, of its best row for
     that tag. People, text, and colors count 1.0; object and scene rows use the
-    tag policy (user edits outrank AI, rejected rows never match). Shared by
-    the ranked page, its count, and the ids-only list, so they always agree.
+    tag policy (user edits outrank AI, rejected rows never match). Capitals do
+    not matter. Text is stored word by word, so a phrase matches a photo that
+    has all of its words. Shared by the ranked page, its count, and the ids-only
+    list, so they always agree.
     """
     placeholders = ",".join("?" * len(tags))
+    phrases = [(tag, word, len(words)) for tag in tags for words in [text_words.words(tag)] for word in words]
+    # The first row matches nothing, and keeps the list valid without phrases.
+    phrase_rows = ",".join(["(NULL, NULL, 0)"] + ["(?, ?, ?)"] * len(phrases))
     scored = f"""
         CASE X.Source WHEN 'user' THEN ? WHEN 'rejected' THEN NULL
                       ELSE COALESCE(X.Confidence, ?) END
     """
     sql = f"""
-        WITH matches(Media_ID, Tag, Score) AS (
+        WITH phrases(Tag, Word, Words) AS (VALUES {phrase_rows}),
+        matches(Media_ID, Tag, Score) AS (
             SELECT X.Media_ID_FKey, T.Description, 1.0
             FROM MediaXREFPerson X JOIN Person T ON X.Person_ID_FKey = T.ID
-            WHERE T.Description IN ({placeholders})
+            WHERE T.Description COLLATE NOCASE IN ({placeholders})
           UNION ALL
             SELECT X.Media_ID_FKey, T.Description, {scored}
             FROM MediaXREFObject X JOIN Object T ON X.Object_ID_FKey = T.ID
-            WHERE T.Description IN ({placeholders})
+            WHERE T.Description COLLATE NOCASE IN ({placeholders})
           UNION ALL
             SELECT X.Media_ID_FKey, T.Description, {scored}
             FROM MediaXREFScene X JOIN Scene T ON X.Scene_ID_FKey = T.ID
-            WHERE T.Description IN ({placeholders})
+            WHERE T.Description COLLATE NOCASE IN ({placeholders})
           UNION ALL
             SELECT X.Media_ID_FKey, T.Description, 1.0
             FROM MediaXREFText X JOIN Text T ON X.Text_ID_FKey = T.ID
-            WHERE T.Description IN ({placeholders})
+            WHERE T.Description COLLATE NOCASE IN ({placeholders})
           UNION ALL
             SELECT X.Media_ID_FKey, T.Description, 1.0
             FROM MediaXREFColor X JOIN Color T ON X.Color_ID_FKey = T.ID
-            WHERE T.Description IN ({placeholders})
+            WHERE T.Description COLLATE NOCASE IN ({placeholders})
+          UNION ALL
+            SELECT X.Media_ID_FKey, P.Tag, 1.0
+            FROM phrases P JOIN Text T ON T.Description = P.Word
+            JOIN MediaXREFText X ON X.Text_ID_FKey = T.ID
+            GROUP BY X.Media_ID_FKey, P.Tag
+            HAVING COUNT(DISTINCT P.Word) = MAX(P.Words)
         ),
         best AS (
             SELECT Media_ID, Tag, MAX(Score) AS Score
             FROM matches
             WHERE Score IS NOT NULL
-            GROUP BY Media_ID, Tag
+            GROUP BY Media_ID, Tag COLLATE NOCASE
         ),
         ranked AS (
             SELECT Media.ID AS Media_ID, Media.Path AS Path,
@@ -591,7 +603,8 @@ def _ranked_matches(tags):
         )
     """
     user, legacy = tag_policy.USER_SCORE, tag_policy.LEGACY_SCORE
-    values = (list(tags)
+    values = ([value for phrase in phrases for value in phrase]
+              + list(tags)
               + [user, legacy] + list(tags)
               + [user, legacy] + list(tags)
               + list(tags) + list(tags))

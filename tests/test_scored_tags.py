@@ -262,6 +262,60 @@ def test_search_still_finds_people_scenes_text_and_colors(scratch_db):
     assert set(db.search_metadata_any(["STOP", "red"])) == {"t.jpg", "c.jpg"}
 
 
+@pytest.mark.parametrize("typed", ["Tractor", "TRACTOR", "tractor"])
+def test_search_ignores_capitals(scratch_db, typed):
+    """Phones start a search with a capital letter."""
+    tag_photo(scratch_db, "object.jpg", {"tractor": 0.9})
+    tag_photo(scratch_db, "person.jpg", {}, faces=[{"label": "Tractor", "box": [0, 0, 5, 5], "confidence": 0.9}])
+    tag_photo(scratch_db, "scene.jpg", {}, scenes={"tractor": 0.9})
+    tag_photo(scratch_db, "text.jpg", {}, text=["tractor"])
+    tag_photo(scratch_db, "color.jpg", {}, colors=["tractor"])
+    assert len(db.search_metadata(typed)) == 5
+    assert db.count_tag_matches([typed]) == len(db.tag_match_ids([typed])) == 5
+
+
+def test_one_tag_under_two_spellings_counts_once(scratch_db):
+    tag_photo(scratch_db, "twice.jpg", {"tractor": 0.6}, text=["Tractor"])
+    tag_photo(scratch_db, "both.jpg", {"tractor": 0.6, "cat": 0.6})
+    assert db.search_metadata_any(["Tractor", "tractor", "cat"]) == ["both.jpg", "twice.jpg"]
+
+
+def test_a_phrase_finds_photos_whose_text_has_all_of_its_words(scratch_db):
+    tag_photo(scratch_db, "sign.jpg", {}, text=["for", "owner", "sale"])
+    tag_photo(scratch_db, "store.jpg", {}, text=["sale", "today"])
+    assert db.search_metadata("For Sale") == ["sign.jpg"]
+    assert db.search_metadata('"sale!"') and len(db.search_metadata('"sale!"')) == 2
+    assert db.search_metadata("sale sale") and len(db.search_metadata("sale sale")) == 2
+
+
+def test_words_too_short_to_be_stored_do_not_spoil_a_phrase(scratch_db):
+    tag_photo(scratch_db, "sign.jpg", {}, text=["open", "sunday"])
+    assert db.search_metadata("open on sunday") == ["sign.jpg"]
+    assert db.search_metadata("on a") == []
+    assert db.search_metadata("!!") == []
+
+
+def test_phrases_of_one_search_are_matched_apart(scratch_db):
+    tag_photo(scratch_db, "mixed.jpg", {}, text=["for", "today"])
+    tag_photo(scratch_db, "sign.jpg", {}, text=["for", "sale", "open", "today"])
+    assert db.search_metadata_any("for sale, open today") == ["sign.jpg"]
+    assert db.search_metadata_any("for sale, for sale") == ["sign.jpg"]
+
+
+def test_text_stored_with_punctuation_is_still_found_as_typed(scratch_db):
+    """Photos analyzed by an earlier version."""
+    tag_photo(scratch_db, "old.jpg", {}, text=["sale,"])
+    assert db.search_metadata("sale,x") == []
+    assert db.search_metadata('"sale') == []
+    tag_photo(scratch_db, "dash.jpg", {}, text=["#1-rated"])
+    assert db.search_metadata("#1-Rated") == ["dash.jpg"]
+
+
+def test_a_search_may_hold_very_many_tags(scratch_db):
+    tag_photo(scratch_db, "sign.jpg", {}, text=["for", "sale"])
+    assert db.search_metadata_any([f"tag {i}" for i in range(1500)] + ["for sale"]) == ["sign.jpg"]
+
+
 def test_search_paginates(scratch_db):
     for i in range(5):
         tag_photo(scratch_db, f"{i}.jpg", {"cat": 0.5 + i / 10})

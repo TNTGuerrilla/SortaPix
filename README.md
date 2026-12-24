@@ -21,7 +21,7 @@ The web interface allows users to upload, search, organize, and manage media fil
 
 - View Similar finds photos and videos that look like the one you picked
 
-- Optical Character Recognition (OCR) to extract and search text within images
+- Optical Character Recognition (OCR) to find photos and videos by the words in them, such as "for sale"
 
 - Dominant color analysis
 
