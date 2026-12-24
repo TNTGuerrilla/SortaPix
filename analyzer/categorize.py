@@ -1,5 +1,4 @@
 import os
-import re
 import shutil
 import cv2
 import torch
@@ -17,7 +16,7 @@ from analyzer.tag_scores import collect_detections
 from analyzer import embeddings
 from analyzer import activity
 from analyzer.media_frames import iter_video_frames
-from analyzer.identities import registry as identity_registry
+from analyzer.identities import UNNAMED_LABEL_PATTERN, registry as identity_registry
 from analyzer.registry import models as model_registry
 from analyzer import faces
 from analyzer import video_faces
@@ -140,11 +139,8 @@ def _load_faces():
     return models
 
 
-# Auto-generated identity labels look like "Person 4". Track which numbers are
-# already spoken for so a rescan never reuses one and clobbers a known face.
-UNNAMED_LABEL_PATTERN = re.compile(r"^Person (\d+)$")
-
-
+# Track which "Person N" numbers are already spoken for so a rescan never
+# reuses one and clobbers a known face.
 def _scan_taken_person_indices():
     # Runs at import time, before the faces loader has populated the identity
     # registry in the background, so identity_registry.labels() is empty here.
@@ -277,7 +273,7 @@ def analyze_file(file_path, frame_interval=5):
 
     metadata = {}
     if mime_type.startswith("image"):
-        metadata = analyze_image(file_path)
+        metadata = analyze_image(file_path, db.rejected_face_boxes(file_path))
     elif mime_type.startswith("video"):
         metadata = analyze_video(file_path, frame_interval)
     else:
@@ -291,7 +287,9 @@ def analyze_file(file_path, frame_interval=5):
 from PIL import Image, ImageOps
 from database.db import insert_metadata, extract_gps
 
-def analyze_image(image_path):
+def analyze_image(image_path, rejected_faces=()):
+    """Tags for one photo. rejected_faces are the boxes the user marked as not
+    a face in it; a detection there is ignored rather than named again."""
     # Load with PIL to handle EXIF orientation
     try:
         pil_image = Image.open(image_path)
@@ -369,6 +367,8 @@ def analyze_image(image_path):
     # Faces
     face_results = extract_faces(image)
     for face_crop, embedding, face in face_results:
+        if any(db.boxes_overlap(face.box.tolist(), box) for box in rejected_faces):
+            continue
         identity = identify_face(face_crop, seen_labels, embedding)
         if identity:
             face_data.append(face_record(identity, face))

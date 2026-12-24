@@ -268,6 +268,22 @@ async def process_upload(filepath: str, move_to_permanent: bool = False, broadca
         # actually landed rather than where it was staged.
         await broadcast_new_media(result.get("indexed_path", filepath))
 
+BLACKLIST_PATH = "./data/blacklist.json"
+
+
+def _read_blacklist():
+    """Names of the people hidden from the People page."""
+    if not os.path.exists(BLACKLIST_PATH):
+        return []
+    with open(BLACKLIST_PATH, "r") as f:
+        return json.load(f)
+
+
+def _write_blacklist(names):
+    with open(BLACKLIST_PATH, "w") as f:
+        json.dump(names, f)
+
+
 def _library_path(path):
     """The absolute path of a file named relative to the library, or None when
     it is outside. A leading slash and either kind of slash are accepted."""
@@ -414,11 +430,7 @@ def map_data():
 
 @app.get("/people", response_class=HTMLResponse, name="people_page")
 def people_page(request: Request):
-    blacklist_path = "./data/blacklist.json"
-    blacklist = []
-    if os.path.exists(blacklist_path):
-        with open(blacklist_path, "r") as f:
-            blacklist = json.load(f)
+    blacklist = _read_blacklist()
 
     people = []
     for filename in os.listdir(PEOPLE_DIR):
@@ -439,11 +451,7 @@ def people_page(request: Request):
 
 @app.get("/api/people")
 def get_people_list():
-    blacklist_path = "./data/blacklist.json"
-    blacklist = []
-    if os.path.exists(blacklist_path):
-        with open(blacklist_path, "r") as f:
-            blacklist = json.load(f)
+    blacklist = _read_blacklist()
 
     people = []
     for filename in os.listdir(PEOPLE_DIR):
@@ -983,6 +991,52 @@ async def manual_add_face(request: Request):
         print(f"[MANUAL ADD ERROR] {e}")
         return JSONResponse({"error": str(e)}, status_code=500)
 
+def _is_box(box):
+    return isinstance(box, list) and len(box) == 4 and all(type(edge) is int for edge in box)
+
+
+def _forget_unnamed_person(name):
+    """Remove everything kept about a "Person N" who has no face left."""
+    from analyzer.identities import registry as identity_registry
+
+    if not db.delete_unseen_person(name):
+        return
+    identity_registry.remove(name)
+    for path in (os.path.join(PEOPLE_DIR, f"{name}.jpg"), os.path.join(PEOPLE_DIR, f"{name}.npy")):
+        if os.path.exists(path):
+            os.remove(path)
+    shutil.rmtree(os.path.join(PEOPLE_DIR, name), ignore_errors=True)
+    # The number is used again for someone new, who must not start out hidden.
+    blacklist = _read_blacklist()
+    if name in blacklist:
+        _write_blacklist([hidden for hidden in blacklist if hidden != name])
+
+
+@app.post("/not_a_face")
+async def not_a_face(request: Request):
+    """Remove one wrongly detected face from a photo, and only that one."""
+    from analyzer.identities import UNNAMED_LABEL_PATTERN
+
+    data = await request.json()
+    media_path = data.get("media_path")
+    box = data.get("box") # [x1, y1, x2, y2]
+
+    if not media_path or not _is_box(box):
+        return JSONResponse({"error": "Missing parameters"}, status_code=400)
+    if _library_path(media_path) is None:
+        return JSONResponse({"error": "This photo is not in the library."}, status_code=400)
+
+    unseen = db.reject_face(media_path.replace("\\", "/").lstrip("/"), box)
+    if unseen is None:
+        return JSONResponse({"error": "This face is no longer on the photo."}, status_code=404)
+
+    # Someone the user named is kept, even with no photos left.
+    for name in unseen:
+        if UNNAMED_LABEL_PATTERN.match(name):
+            _forget_unnamed_person(name)
+
+    return JSONResponse({"message": "Removed. This area will not be treated as a face again."})
+
 def safe_exif_value(value):
     try:
         # Attempt conversion to float
@@ -1286,17 +1340,11 @@ async def blacklist_person(request: Request):
         return JSONResponse({"error": "No name provided"}, status_code=400)
 
     os.makedirs("./data", exist_ok=True)
-    blacklist_path = "./data/blacklist.json"
-    if os.path.exists(blacklist_path):
-        with open(blacklist_path, "r") as f:
-            blacklist = json.load(f)
-    else:
-        blacklist = []
+    blacklist = _read_blacklist()
 
     if name not in blacklist:
         blacklist.append(name)
-        with open(blacklist_path, "w") as f:
-            json.dump(blacklist, f)
+        _write_blacklist(blacklist)
 
     return JSONResponse({"message": f"{name} hidden from view"})
 

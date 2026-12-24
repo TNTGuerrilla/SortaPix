@@ -73,6 +73,21 @@ def init_db():
     )
     ''')
 
+    # Boxes the user marked as not a face, so analyzing the photo again does
+    # not bring them back.
+    cursor.execute('''
+    CREATE TABLE IF NOT EXISTS RejectedFace (
+        ID INTEGER PRIMARY KEY AUTOINCREMENT,
+        Media_ID_FKey INTEGER NOT NULL,
+        Box_X1 INTEGER NOT NULL,
+        Box_Y1 INTEGER NOT NULL,
+        Box_X2 INTEGER NOT NULL,
+        Box_Y2 INTEGER NOT NULL,
+        FOREIGN KEY (Media_ID_FKey) REFERENCES Media(ID) ON DELETE CASCADE
+    )
+    ''')
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_rejectedface_media ON RejectedFace(Media_ID_FKey)")
+
     # 5. Object
     cursor.execute('''
     CREATE TABLE IF NOT EXISTS Object (
@@ -1332,8 +1347,77 @@ def add_manual_face(media_path, name, box):
         VALUES (?, ?, ?, ?, ?, ?, 1.0, 1)
     """, (media_id, person_id, x1, y1, x2, y2))
 
+    # The user says there is a face here after all.
+    rejected = cursor.execute("""
+        SELECT ID, Box_X1, Box_Y1, Box_X2, Box_Y2 FROM RejectedFace WHERE Media_ID_FKey = ?
+    """, (media_id,)).fetchall()
+    cursor.executemany("DELETE FROM RejectedFace WHERE ID = ?",
+                       [(row[0],) for row in rejected if boxes_overlap(row[1:], (x1, y1, x2, y2))])
+
     conn.commit()
     conn.close()
+
+
+def rejected_face_boxes(media_path):
+    """The (x1, y1, x2, y2) boxes the user marked as not a face in one photo."""
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        return conn.execute("""
+            SELECT R.Box_X1, R.Box_Y1, R.Box_X2, R.Box_Y2
+            FROM RejectedFace R JOIN Media M ON M.ID = R.Media_ID_FKey
+            WHERE M.Path = ? ORDER BY R.ID
+        """, (to_media_relative(media_path),)).fetchall()
+    finally:
+        conn.close()
+
+
+def reject_face(media_path, box):
+    """Remove the face saved at exactly this box in one photo, and remember
+    the box so that analyzing the photo again does not bring it back.
+
+    Returns the names of the people it was saved as who have no face left in
+    any photo, or None when the photo has no face at this box.
+    """
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("PRAGMA foreign_keys = ON;")
+    try:
+        faces = cursor.execute("""
+            SELECT X.ID, X.Media_ID_FKey, P.ID, P.Description
+            FROM MediaXREFPerson X
+            JOIN Media M ON M.ID = X.Media_ID_FKey
+            JOIN Person P ON P.ID = X.Person_ID_FKey
+            WHERE M.Path = ? AND X.Box_X1 = ? AND X.Box_Y1 = ? AND X.Box_X2 = ? AND X.Box_Y2 = ?
+        """, (to_media_relative(media_path), *box)).fetchall()
+        if not faces:
+            return None
+
+        cursor.executemany("DELETE FROM MediaXREFPerson WHERE ID = ?", [(face[0],) for face in faces])
+        cursor.execute("""
+            INSERT INTO RejectedFace (Media_ID_FKey, Box_X1, Box_Y1, Box_X2, Box_Y2)
+            VALUES (?, ?, ?, ?, ?)
+        """, (faces[0][1], *box))
+        unseen = [name for person_id, name in {face[2:] for face in faces} if not cursor.execute(
+            "SELECT 1 FROM MediaXREFPerson WHERE Person_ID_FKey = ? LIMIT 1", (person_id,)).fetchone()]
+        conn.commit()
+        return unseen
+    finally:
+        conn.close()
+
+
+def delete_unseen_person(name):
+    """Delete a person, unless a face in some photo is still saved as them.
+    Returns whether they are gone."""
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        deleted = conn.execute("""
+            DELETE FROM Person WHERE Description = ?
+            AND NOT EXISTS (SELECT 1 FROM MediaXREFPerson WHERE Person_ID_FKey = Person.ID)
+        """, (name,)).rowcount
+        conn.commit()
+        return deleted > 0
+    finally:
+        conn.close()
 
 
 TAG_ACTIONS = ("add", "remove", "confirm")

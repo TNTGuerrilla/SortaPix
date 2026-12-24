@@ -7,6 +7,11 @@ const dialogInputContainer = document.getElementById("dialog-input-container");
 const dialogInput = document.getElementById("dialog-input");
 const dialogCancel = document.getElementById("dialog-cancel");
 const dialogConfirm = document.getElementById("dialog-confirm");
+const dialogExtra = document.getElementById("dialog-extra");
+
+// What a prompt resolves to when its extra button is clicked. Not a string, so
+// nothing the user types can be mistaken for it.
+const DIALOG_EXTRA = Symbol("extra");
 
 let activeResolver = null;
 
@@ -30,6 +35,8 @@ function showDialog(title, message, options = {}) {
         }
 
         dialogConfirm.textContent = options.confirmText || "OK";
+        dialogExtra.textContent = options.extraText || "";
+        dialogExtra.classList.toggle("hidden", !options.extraText);
         
         dialogModal.style.display = "flex";
         
@@ -37,11 +44,14 @@ function showDialog(title, message, options = {}) {
             dialogModal.style.display = "none";
             dialogConfirm.onclick = null;
             dialogCancel.onclick = null;
+            dialogExtra.onclick = null;
             window.removeEventListener("keydown", handleKey);
         };
 
         const handleKey = (e) => {
-            if (e.key === "Enter") {
+            if (e.key === "Enter" && e.target.tagName === "BUTTON") {
+                return; // Enter already clicks the focused button.
+            } else if (e.key === "Enter") {
                 dialogConfirm.click();
             } else if (e.key === "Escape" && !options.hideCancel) {
                 dialogCancel.click();
@@ -59,6 +69,11 @@ function showDialog(title, message, options = {}) {
             resolve(null);
         };
 
+        dialogExtra.onclick = () => {
+            cleanup();
+            resolve(DIALOG_EXTRA);
+        };
+
         window.addEventListener("keydown", handleKey);
     });
 }
@@ -71,6 +86,6 @@ window.customConfirm = (message, title = "Confirm") => {
     return showDialog(title, message);
 };
 
-window.customPrompt = (message, defaultValue = "", title = "Input") => {
-    return showDialog(title, message, { showInput: true, defaultValue });
+window.customPrompt = (message, defaultValue = "", title = "Input", options = {}) => {
+    return showDialog(title, message, { ...options, showInput: true, defaultValue });
 };

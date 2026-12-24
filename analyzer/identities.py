@@ -4,9 +4,13 @@ Request handlers mutate this while analysis threads read it, so the state is
 private to the class and every operation takes the lock. Exposing a bare dict is
 what allowed a mutation during iteration.
 """
+import re
 import threading
 
 import numpy as np
+
+# Labels given to people nobody has named yet, such as "Person 4".
+UNNAMED_LABEL_PATTERN = re.compile(r"^Person (\d+)$")
 
 
 class IdentityRegistry:
@@ -32,6 +36,11 @@ class IdentityRegistry:
         """Set a label's embeddings, discarding anything already stored."""
         with self._lock:
             self._entries[label] = list(embeddings)
+
+    def remove(self, label):
+        """Forget a label, so that no new face is matched to it."""
+        with self._lock:
+            self._entries.pop(label, None)
 
     def rename(self, old_label, new_label):
         """Move every embedding from one label to another.

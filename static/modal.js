@@ -786,11 +786,14 @@ function drawFaceBoxes(img, faces) {
 // Named apart from options.js renamePerson (the profile page's rename),
 // which loads later and would otherwise replace this function.
 async function correctFaceName(oldName, box) {
-    const newName = await customPrompt(`Rename "${oldName}" to:`, oldName, "Correct Identity");
-    if (!newName || newName === oldName) return;
-
     const currentPath = currentGallery.shownPath || currentGallery.paths[currentGallery.currentIndex];
-    if (!currentPath) return;
+    const newName = await customPrompt(`Rename "${oldName}" to:`, oldName, "Correct Identity",
+                                       { extraText: "Not a face" });
+    if (!newName || newName === oldName || !currentPath) return;
+    if (newName === DIALOG_EXTRA) {
+        await removeFace(currentPath, box);
+        return;
+    }
 
     try {
         const res = await fetch('/correct_face_instance', {
@@ -821,6 +824,23 @@ async function correctFaceName(oldName, box) {
     } catch (e) {
         console.error(e);
         customAlert("Failed to update identity.");
+    }
+}
+
+// Removes only the clicked box. Other faces on the photo are not touched.
+async function removeFace(path, box) {
+    try {
+        const res = await fetch('/not_a_face', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ media_path: path, box: box })
+        });
+        const data = await res.json();
+        customAlert(data.error ? "Error: " + data.error : data.message);
+        fetchMetadata(path, document.getElementById("sidebar-content"), currentGallery.options);
+    } catch (e) {
+        console.error(e);
+        customAlert("Failed to remove the face.");
     }
 }
 

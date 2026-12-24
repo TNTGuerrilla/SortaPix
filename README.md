@@ -7,7 +7,7 @@ The web interface allows users to upload, search, organize, and manage media fil
 
 - Automated face, object, scene, and text analysis of photos and videos, run entirely on your own machine
 
-- Local facial recognition and grouping with OpenCV's YuNet and SFace models, with tools to rename, merge, correct, and hide people
+- Local facial recognition and grouping with OpenCV's YuNet and SFace models, with tools to rename, merge, correct, and hide people, and to remove things mistaken for a face
 
 - Object detection using YOLOE-26s with a custom vocabulary of everyday objects
 
