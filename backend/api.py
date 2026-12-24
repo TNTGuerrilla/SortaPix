@@ -995,18 +995,20 @@ def _is_box(box):
     return isinstance(box, list) and len(box) == 4 and all(type(edge) is int for edge in box)
 
 
-def _forget_unnamed_person(name):
-    """Remove everything kept about a "Person N" who has no face left."""
+def _forget_person(name):
+    """Remove everything kept about a person who has no face left."""
     from analyzer.identities import registry as identity_registry
 
     if not db.delete_unseen_person(name):
         return
     identity_registry.remove(name)
-    for path in (os.path.join(PEOPLE_DIR, f"{name}.jpg"), os.path.join(PEOPLE_DIR, f"{name}.npy")):
-        if os.path.exists(path):
-            os.remove(path)
-    shutil.rmtree(os.path.join(PEOPLE_DIR, name), ignore_errors=True)
-    # The number is used again for someone new, who must not start out hidden.
+    # A name that cannot be part of a path has no files of its own.
+    if _can_name_files(name):
+        for path in (os.path.join(PEOPLE_DIR, f"{name}.jpg"), os.path.join(PEOPLE_DIR, f"{name}.npy")):
+            if os.path.exists(path):
+                os.remove(path)
+        shutil.rmtree(os.path.join(PEOPLE_DIR, name), ignore_errors=True)
+    # The name may be used again for someone new, who must not start out hidden.
     blacklist = _read_blacklist()
     if name in blacklist:
         _write_blacklist([hidden for hidden in blacklist if hidden != name])
@@ -1033,9 +1035,25 @@ async def not_a_face(request: Request):
     # Someone the user named is kept, even with no photos left.
     for name in unseen:
         if UNNAMED_LABEL_PATTERN.match(name):
-            _forget_unnamed_person(name)
+            _forget_person(name)
 
     return JSONResponse({"message": "Removed. This area will not be treated as a face again."})
+
+
+@app.post("/not_a_person")
+async def not_a_person(request: Request):
+    """Remove a whole People group that is not a person, such as a tire found
+    in several photos. Other faces in those photos are not touched."""
+    data = await request.json()
+    name = data.get("name")
+    if not name or not isinstance(name, str):
+        return JSONResponse({"error": "Missing parameters"}, status_code=400)
+
+    removed = db.reject_person(name)
+    if removed is None:
+        return JSONResponse({"error": "This person no longer exists."}, status_code=404)
+    _forget_person(name)
+    return JSONResponse({"message": f"{name} was removed, with {removed} {'box' if removed == 1 else 'boxes'}."})
 
 def safe_exif_value(value):
     try:

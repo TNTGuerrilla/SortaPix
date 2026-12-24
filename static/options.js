@@ -244,6 +244,29 @@ async function hidePerson(name) {
     });
 }
 
+async function removePerson(name) {
+    const sure = await customConfirm(
+        `Use this when "${name}" is not a person, such as a tire mistaken for a face. The group and all of its `
+        + "boxes are removed. Your photos, and other people in them, stay. If the group also "
+        + "holds a real face, that face is removed too, so remove the wrong ones from their photos one at a time "
+        + "instead. This cannot be undone.", "Not a Face");
+    if (!sure) return;
+    try {
+        const res = await fetch("/not_a_person", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name })
+        });
+        const data = await res.json();
+        if (data.error) return customAlert(data.error, "Error");
+        await customAlert(data.message);
+        window.location.href = "/people";
+    } catch (e) {
+        console.error(e);
+        customAlert("Failed to remove this group.", "Error");
+    }
+}
+
 function showPersonDetails(name) {
     fetch(`/person_details/${encodeURIComponent(name)}`)
       .then(res => res.json())

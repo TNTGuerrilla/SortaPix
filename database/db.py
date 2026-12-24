@@ -1405,6 +1405,31 @@ def reject_face(media_path, box):
         conn.close()
 
 
+def reject_person(name):
+    """Remove every face saved as this person, and remember each box as not a
+    face. Other faces in the same photos are not touched. The person stays,
+    with no face left, for the caller to delete.
+
+    Returns how many faces were removed, or None when there is no such person.
+    """
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        person = conn.execute("SELECT ID FROM Person WHERE Description = ?", (name,)).fetchone()
+        if person is None:
+            return None
+        conn.execute("""
+            INSERT INTO RejectedFace (Media_ID_FKey, Box_X1, Box_Y1, Box_X2, Box_Y2)
+            SELECT Media_ID_FKey, Box_X1, Box_Y1, Box_X2, Box_Y2 FROM MediaXREFPerson
+            WHERE Person_ID_FKey = ? AND Box_X1 IS NOT NULL AND Box_Y1 IS NOT NULL
+            AND Box_X2 IS NOT NULL AND Box_Y2 IS NOT NULL
+        """, person)
+        removed = conn.execute("DELETE FROM MediaXREFPerson WHERE Person_ID_FKey = ?", person).rowcount
+        conn.commit()
+        return removed
+    finally:
+        conn.close()
+
+
 def delete_unseen_person(name):
     """Delete a person, unless a face in some photo is still saved as them.
     Returns whether they are gone."""

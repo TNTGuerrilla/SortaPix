@@ -181,3 +181,52 @@ def test_analyzing_again_does_not_bring_the_tire_back(library, client, categoriz
 
     assert named == ["face"]
     assert faces_in("photo.jpg") == [("Known Person", 100)]
+
+
+def remove_group(client, name):
+    return client.post("/not_a_person", json={"name": name})
+
+
+def test_a_whole_group_is_removed_without_touching_other_faces(library, client):
+    from analyzer import identities
+    from database import db
+
+    refs = library / "people" / "Person 7" / "refs"
+    refs.mkdir(parents=True)
+    (refs / "000.jpg").write_bytes(b"crop")
+    save(db, library / "media" / "other.jpg", ("Person 7", FACE), ("Known Person", TIRE))
+
+    assert remove_group(client, "Person 7").status_code == 200
+
+    assert faces_in("photo.jpg") == [("Known Person", 100)]
+    assert faces_in("other.jpg") == [("Known Person", 400)]
+    assert db.rejected_face_boxes("photo.jpg") == [tuple(TIRE)]
+    assert db.rejected_face_boxes("other.jpg") == [tuple(FACE)]
+    assert sorted(p.name for p in (library / "people").iterdir()) == ["Known Person.jpg", "Known Person.npy"]
+    assert identities.registry.labels() == {"Known Person"}
+    assert (library / "media" / "photo.jpg").exists() and (library / "media" / "other.jpg").exists()
+
+
+def test_a_group_the_user_named_can_be_removed(library, client):
+    from analyzer import identities
+
+    assert remove_group(client, "Known Person").status_code == 200
+    assert faces_in("photo.jpg") == [("Person 7", 400)]
+    assert identities.registry.labels() == {"Person 7"}
+
+
+@pytest.mark.parametrize("name, status", [("Nobody", 404), ("", 400), (None, 400), (7, 400)])
+def test_an_unknown_group_changes_nothing(library, client, name, status):
+    assert remove_group(client, name).status_code == status
+    assert len(faces_in("photo.jpg")) == 2
+
+
+@pytest.mark.parametrize("name", ["..", ".", "../media", " "])
+def test_a_group_whose_name_is_a_path_deletes_no_files(library, client, name):
+    from database import db
+
+    save(db, library / "media" / "other.jpg", (name, FACE))
+    assert remove_group(client, name).status_code == 200
+    assert faces_in("other.jpg") == []
+    assert (library / "media" / "photo.jpg").exists()
+    assert len(list((library / "people").iterdir())) == 4

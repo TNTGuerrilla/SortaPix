@@ -5,7 +5,7 @@
 
 {% block content %}
 <div class="gallery-container">
-    <div class="profile-header" style="margin-bottom: 32px; display: flex; align-items: center; justify-content: space-between;">
+    <div class="profile-header" style="margin-bottom: 32px; display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between;">
         <div style="display: flex; align-items: center; gap: 24px;">
             <a href="/people" class="icon-btn" style="background: var(--bg-secondary); border: 1px solid var(--wireframe);">
                 <span class="material-symbols-outlined">arrow_back</span>
@@ -21,7 +21,7 @@
             </div>
         </div>
         
-        <div style="display: flex; gap: 12px;">
+        <div style="display: flex; flex-wrap: wrap; gap: 12px; white-space: nowrap;">
             <button class="icon-btn" onclick="renamePerson({{ person_name | tojson | forceescape }})" title="Rename or Merge this person" style="width: auto; padding: 0 16px; border-radius: 8px; background: var(--bg-secondary); border: 1px solid var(--wireframe); gap: 8px;">
                 <span class="material-symbols-outlined" style="font-size: 20px;">edit</span>
                 <span style="font-size: 14px; font-weight: 500;">Rename</span>
@@ -29,6 +29,10 @@
             <button class="icon-btn" onclick="openMergeModal({{ person_name | tojson | forceescape }})" title="Merge another person into this one" style="width: auto; padding: 0 16px; border-radius: 8px; background: var(--bg-secondary); border: 1px solid var(--wireframe); gap: 8px;">
                 <span class="material-symbols-outlined" style="font-size: 20px;">merge</span>
                 <span style="font-size: 14px; font-weight: 500;">Merge</span>
+            </button>
+            <button class="icon-btn" onclick="removePerson({{ person_name | tojson | forceescape }})" title="Remove this group because it is not a person" style="width: auto; padding: 0 16px; border-radius: 8px; background: var(--bg-secondary); border: 1px solid #ef4444; color: #ef4444; gap: 8px;">
+                <span class="material-symbols-outlined" style="font-size: 20px;">no_accounts</span>
+                <span style="font-size: 14px; font-weight: 500;">Not a Face</span>
             </button>
             <a href="/export_person/{{ person_name | urlencode }}" class="icon-btn" title="Download all media for this person" style="width: auto; padding: 0 16px; border-radius: 8px; background: var(--bg-secondary); border: 1px solid var(--wireframe); gap: 8px; text-decoration: none;">
                 <span class="material-symbols-outlined" style="font-size: 20px;">download</span>
