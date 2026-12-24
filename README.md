@@ -112,7 +112,7 @@ These steps are written for Windows. On macOS or Linux, activate the virtual env
 If you have Git installed:
 
 - Open a terminal or command prompt.
-- Run `git clone https://github.com/TNTGuerrilla/SortaPix-Public.git SortaPix`
+- Run `git clone https://github.com/TNTGuerrilla/SortaPix.git`
 - Then move into the folder with `cd SortaPix`
 
 If you don't have Git:
@@ -195,6 +195,18 @@ These addresses work without any setup:
 **With your own domain name,** for example through Cloudflare, open `http://localhost:8000/settings` on the computer that runs SortaPix, type the name (such as `photos.example.com`) under "Your Own Web Addresses", and save. It works right away. SortaPix refuses names it does not know, because a harmful website could otherwise pose as SortaPix and reach your photos. Entering `*` accepts every name and turns this protection off. The setting is stored as `ALLOWED_HOSTS` in `data/config.json`.
 
 **Warning:** SortaPix has no login. Anyone who can open its address can see, change, and delete your photos, so put a login in front of a public address, for example with Cloudflare Access.
+
+## Updating
+
+SortaPix does not update itself or tell you about new versions. They are listed on the [releases page](https://github.com/TNTGuerrilla/SortaPix/releases). To get an email for each one, choose `Watch`, `Custom`, then `Releases` on the GitHub page.
+
+1. Stop SortaPix by pressing `Ctrl+C` in its terminal.
+2. Copy the `data` folder somewhere safe. It holds your settings, people, albums, and tags.
+3. Get the new version. In the project folder, run `git pull`. If you downloaded a ZIP file instead, extract the new one over the old folder, then put your own `data/config.json` and `data/blacklist.json` back from the copy.
+4. Activate the virtual environment (step 7 above) and run `pip install -r requirements.txt`.
+5. Start SortaPix with `python main_web.py`. Stay online for the first start, since a new version may need to download new models.
+
+Photos and videos that are already in your library keep their tags and people. Improvements to the analysis only apply to files added after the update.
 
 ## Notes:
 
