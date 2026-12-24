@@ -26,7 +26,7 @@ from utils import tag_policy
 from config import settings, save_settings, PEOPLE_DIR, PERMANENT_MEDIA_DIR, DB_PATH
 from utils.image import (UNSTORABLE_CHARACTERS, bare_label, ensure_people_folder, path_inside,
                          read_identity_embedding, safe_label, write_crop)
-from backend import gallery
+from backend import auth, gallery, login
 from backend.hosts import KnownHostsOnly, parse_hosts
 from backend.scanner import scan_unprocessed, periodic_scan
 from analyzer.media_frames import is_supported_media
@@ -38,6 +38,7 @@ async def lifespan(app: FastAPI):
     if not os.path.exists(DB_PATH):
         print("[DB INIT] metadata.db not found. Creating...")
     db.init_db()  # Always safe to call
+    auth.discard_code()  # one from before a restart no longer works
 
     # Warming happens on a background thread. Importing analyzer.categorize
     # costs about four seconds of library imports (torch, torchvision,
@@ -94,6 +95,10 @@ async def lifespan(app: FastAPI):
             print(f"[EMBED ERROR] Indexer ended with an error: {e}")
 
 app = FastAPI(lifespan=lifespan)
+
+# Middleware added later runs earlier, so this is the last check of all.
+app.add_middleware(auth.LoginRequired)
+app.include_router(login.router)
 
 
 def _from_another_site(request):
@@ -352,7 +357,7 @@ def get_settings(request: Request):
     # rather than falling back to the first option, Off.
     return templates.TemplateResponse(request, "settings.html", {
         "request": request, "settings": settings, "embedding_size": current_setting(),
-        "allowed_hosts": ", ".join(parse_hosts(settings.get("ALLOWED_HOSTS")))})
+        "allowed_hosts": ", ".join(parse_hosts(settings.get("ALLOWED_HOSTS"))), "login_on": auth.is_on()})
 
 @app.post("/settings")
 def update_settings(
@@ -1341,6 +1346,10 @@ async def broadcast_new_media(path):
 
     for ws in list(active_connections):
         try:
+            if not auth.allows(ws):  # signed out since it connected
+                active_connections.remove(ws)
+                await ws.close(code=1008)
+                continue
             await ws.send_text(payload)
         except Exception as e:
             print(f"[WS ERROR] Failed to send to client, removing: {e}")

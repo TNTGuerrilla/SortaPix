@@ -27,6 +27,17 @@
             document.documentElement.classList.add("dark");
         }
     </script>
+    <script>
+        // Once this device is signed out, every request is refused: go sign in.
+        const plainFetch = window.fetch;
+        window.fetch = async (...request) => {
+            const response = await plainFetch(...request);
+            if (response.status === 401) {
+                location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+            }
+            return response;
+        };
+    </script>
     <script src="/static/theme.js" defer></script>
     {% block scripts %}{% endblock %}
 </head>

@@ -1,7 +1,15 @@
 # main_web.py
+import sys
+
 import uvicorn
 
 if __name__ == "__main__":
+    if "--reset-password" in sys.argv[1:]:
+        from backend.auth import reset_from_terminal
+
+        reset_from_terminal()
+        sys.exit()
+
     print("[DEBUG] Starting from main_web.py")
     # Served by import string, with no module-scope import here, so the model
     # stack is loaded once by the server process rather than once by this

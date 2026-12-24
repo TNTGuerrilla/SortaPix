@@ -1,6 +1,6 @@
 """The web UI must not wait for the AI models."""
 import importlib
-import io
+import subprocess
 import sys
 from pathlib import Path
 
@@ -33,15 +33,38 @@ def test_api_does_not_import_categorize_at_module_scope():
         sys.modules.update(saved)
 
 
-def test_main_web_does_not_import_the_app_at_module_scope():
+START_MAIN_WEB = """
+import getpass, runpy, sys, uvicorn
+from unittest import mock
+sys.argv = ["main_web.py", *sys.argv[1:]]
+nobody_types = mock.patch.object(getpass, "getpass", side_effect=EOFError)
+with nobody_types, mock.patch.object(uvicorn, "run") as run:
+    try:
+        runpy.run_path("main_web.py", run_name="__main__")
+    except SystemExit:
+        pass
+loaded = sorted({name.split(".")[0] for name in sys.modules} & {"backend", "analyzer", "database", "torch"})
+print("started" if run.called else "not started", *loaded)
+"""
+
+
+def start_main_web(*arguments):
+    """The last line says whether the server started, and which parts of the
+    app this process had loaded by then."""
+    result = subprocess.run([sys.executable, "-c", START_MAIN_WEB, *arguments], capture_output=True, text=True,
+                            cwd=Path(__file__).resolve().parents[1], timeout=60)
+    assert result.returncode == 0, result.stderr
+    return result.stdout.splitlines()[-1]
+
+
+def test_main_web_does_not_load_the_app_itself():
     """The reloader parent must not import the whole stack, or its child
     imports it again and startup pays twice."""
-    source = io.open(Path(__file__).resolve().parents[1] / "main_web.py", encoding="utf-8").read()
-    offenders = [
-        line for line in source.splitlines()
-        if line.strip().startswith(("from backend", "import backend"))
-    ]
-    assert not offenders, f"main_web.py imports the app at module scope: {offenders}"
+    assert start_main_web() == "started"
+
+
+def test_resetting_the_password_starts_no_server_and_loads_no_models():
+    assert start_main_web("--reset-password") == "not started backend"
 
 
 @pytest.mark.slow

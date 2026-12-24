@@ -16,3 +16,5 @@ __pycache__/
 data/yoloe-vocab-*.npz
 tests/samples/
 mobileclip*.ts
+data/auth.json*
+data/password-reset-code.txt

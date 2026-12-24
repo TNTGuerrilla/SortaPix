@@ -61,6 +61,21 @@ def sample_photo():
     return find
 
 
+@pytest.fixture(autouse=True)
+def login_files(monkeypatch, tmp_path_factory):
+    """Keep the tests away from this library's own password, and let them hash
+    quickly. The login starts out off."""
+    from backend import auth
+
+    folder = tmp_path_factory.mktemp("login")
+    monkeypatch.setattr(auth, "AUTH_FILE", str(folder / "auth.json"))
+    monkeypatch.setattr(auth, "RESET_FILE", str(folder / "password-reset-code.txt"))
+    monkeypatch.setattr(auth, "SCRYPT_COST", {"n": 16, "r": 8, "p": 1})
+    auth.forget_everything()
+    yield folder
+    auth.forget_everything()
+
+
 @pytest.fixture
 def ascii_only_opencv(monkeypatch):
     """cv2.imread and cv2.imwrite as OpenCV ships them on Windows, where they

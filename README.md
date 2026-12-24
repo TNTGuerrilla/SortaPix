@@ -194,7 +194,21 @@ These addresses work without any setup:
 
 **With your own domain name,** for example through Cloudflare, open `http://localhost:8000/settings` on the computer that runs SortaPix, type the name (such as `photos.example.com`) under "Your Own Web Addresses", and save. It works right away. SortaPix refuses names it does not know, because a harmful website could otherwise pose as SortaPix and reach your photos. Entering `*` accepts every name and turns this protection off. The setting is stored as `ALLOWED_HOSTS` in `data/config.json`.
 
-**Warning:** SortaPix has no login. Anyone who can open its address can see, change, and delete your photos, so put a login in front of a public address, for example with Cloudflare Access.
+**Warning:** The login is off until you turn it on. Without it, anyone who can open SortaPix's address can see, change, and delete your photos, so turn it on before you use a public address.
+
+## Login
+
+SortaPix can ask every device for one shared password. To turn this on:
+
+1. Open "Settings" and choose "Turn on the login".
+2. On the computer that runs SortaPix, open `data/password-reset-code.txt` in the SortaPix folder. The code in it is also shown in the terminal. It proves that the library is yours, and works for 15 minutes.
+3. Type the code and choose a password of at least 8 characters.
+
+Each device then stays signed in for 30 days. "Settings" also has buttons to sign out, set a new password, and turn the login off.
+
+**Forgot the password?** Choose "Forgot password?" on the sign-in page and follow the same steps, or run `python main_web.py --reset-password` in the project folder. Both sign out every device.
+
+After five wrong passwords, SortaPix makes that visitor wait, longer each time. On a plain `http://` address, someone who can record the traffic on your network could read the password, so use `https://` or a VPN app outside your home.
 
 ## Updating
 
