@@ -48,6 +48,15 @@ def test_best_match_rejects_everything_below_the_threshold(registry):
     assert score <= 0.35
 
 
+def test_best_match_passes_over_excluded_labels(registry):
+    close = unit(0) + 0.5 * unit(1)
+    registry.add("Alice", unit(0))
+    registry.add("Bob", close)
+
+    assert registry.best_match(unit(0), 0.35, exclude={"Alice"})[0] == "Bob"
+    assert registry.best_match(unit(0), 0.35, exclude={"Alice", "Bob"}) == (None, -1.0)
+
+
 def test_best_match_on_an_empty_registry(registry):
     label, score = registry.best_match(unit(0), 0.35)
     assert label is None

@@ -44,8 +44,9 @@ class IdentityRegistry:
             if embeddings:
                 self._entries.setdefault(new_label, []).extend(embeddings)
 
-    def best_match(self, embedding, threshold):
-        """Highest-scoring label above threshold, as (label, score).
+    def best_match(self, embedding, threshold, exclude=()):
+        """Highest-scoring label above threshold, as (label, score), passing
+        over any label in exclude.
 
         Returns (None, -1.0) when there is nothing to compare against, and
         (None, best_score) when the nearest identity was below threshold, so a
@@ -60,6 +61,8 @@ class IdentityRegistry:
 
         with self._lock:
             for label, embeddings in self._entries.items():
+                if label in exclude:
+                    continue
                 for known in embeddings:
                     known_norm = np.linalg.norm(known)
                     if known_norm == 0:

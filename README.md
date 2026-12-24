@@ -199,6 +199,7 @@ These addresses work without any setup:
 ## Notes:
 
 - Every video is analyzed, whatever its size or length, sampling one frame every 5 seconds. Long videos take longer to index, but memory use does not grow with file size, since frames are read one at a time.
+- In videos, only faces at least 80 pixels across are recognized, and someone new is added to People only when they are seen in two or more sampled frames. Clips under 6 seconds have a single sampled frame, so one is enough there.
 
 - Metadata is stored in SQLite (data/media/metadata.db)
 
