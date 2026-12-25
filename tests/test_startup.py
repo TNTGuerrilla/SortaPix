@@ -34,16 +34,17 @@ def test_api_does_not_import_categorize_at_module_scope():
 
 
 START_MAIN_WEB = """
-import getpass, runpy, sys, uvicorn
+import getpass, runpy, subprocess, sys
 from unittest import mock
 sys.argv = ["main_web.py", *sys.argv[1:]]
 nobody_types = mock.patch.object(getpass, "getpass", side_effect=EOFError)
-with nobody_types, mock.patch.object(uvicorn, "run") as run:
+with nobody_types, mock.patch.object(subprocess, "Popen") as run:
+    run.return_value.wait.return_value = 0
     try:
         runpy.run_path("main_web.py", run_name="__main__")
     except SystemExit:
         pass
-loaded = sorted({name.split(".")[0] for name in sys.modules} & {"backend", "analyzer", "database", "torch"})
+loaded = sorted({name.split(".")[0] for name in sys.modules} & {"backend", "analyzer", "database", "torch", "uvicorn"})
 print("started" if run.called else "not started", *loaded)
 """
 
@@ -58,8 +59,8 @@ def start_main_web(*arguments):
 
 
 def test_main_web_does_not_load_the_app_itself():
-    """The reloader parent must not import the whole stack, or its child
-    imports it again and startup pays twice."""
+    """The launcher starts the server in a process of its own. It stays small,
+    and an update can exchange packages that it has not loaded."""
     assert start_main_web() == "started"
 
 

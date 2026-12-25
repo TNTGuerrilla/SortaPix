@@ -27,7 +27,8 @@ from utils import tag_policy
 from config import settings, save_settings, PEOPLE_DIR, PERMANENT_MEDIA_DIR, DB_PATH
 from utils.image import (UNSTORABLE_CHARACTERS, bare_label, ensure_people_folder, path_inside,
                          read_identity_embedding, safe_label, write_crop)
-from backend import auth, gallery, login
+import launcher
+from backend import auth, gallery, login, updates
 from backend.hosts import KnownHostsOnly, parse_hosts
 from backend.scanner import scan_unprocessed, periodic_scan, wait_for_models
 from analyzer.media_frames import is_supported_media
@@ -39,7 +40,11 @@ async def lifespan(app: FastAPI):
     if not os.path.exists(DB_PATH):
         print("[DB INIT] metadata.db not found. Creating...")
     db.init_db()  # Always safe to call
+    if launcher.trying:
+        yield
+        return
     auth.discard_code()  # one from before a restart no longer works
+    threading.Thread(target=updates.clean_up, name="update-leftovers", daemon=True).start()
 
     # Warming happens on a background thread. Importing analyzer.categorize
     # costs about four seconds of library imports (torch, torchvision,
@@ -74,11 +79,13 @@ async def lifespan(app: FastAPI):
     from backend.embedding_indexer import run_indexer
     indexer_task = asyncio.create_task(run_indexer())
     print("[EMBED] Background embedding indexer scheduled.")
+    update_task = asyncio.create_task(updates.check_weekly())
 
     try:
         yield
     finally:
         preload_stop.set()
+        update_task.cancel()
         scan_task.cancel()
         try:
             await scan_task
@@ -100,6 +107,7 @@ app = FastAPI(lifespan=lifespan)
 # Middleware added later runs earlier, so this is the last check of all.
 app.add_middleware(auth.LoginRequired)
 app.include_router(login.router)
+app.include_router(updates.router)
 
 
 def _from_another_site(request):

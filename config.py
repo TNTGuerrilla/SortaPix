@@ -3,6 +3,9 @@ import os
 
 import psutil
 
+# Raised for each release. See tools/build_release.py.
+VERSION = "1.1.0"
+
 # Centralized config values
 CONFIG_FILE = "./data/config.json"
 RAM_BUFFER = 3000 * 1024 * 1024  # 3000 MB
@@ -71,6 +74,9 @@ def load_settings():
         # addresses and home network names. "*" accepts any. See
         # backend/hosts.py. Applies immediately.
         "ALLOWED_HOSTS": [],
+        # Ask GitHub once a week whether there is a new version. See
+        # backend/updates.py. Applies immediately.
+        "CHECK_FOR_UPDATES": True,
     }
     if os.path.exists(CONFIG_FILE):
         with open(CONFIG_FILE, "r") as f:

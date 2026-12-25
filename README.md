@@ -79,6 +79,7 @@ SortaPix/ # contains main files (main_web.py, main.py, config.py, requirements.t
 ├── tools/ # Builders for the vocabulary and the tag vectors
 ├── utils/ # Image handling, OCR, color features, tag policy, logging
 ├── main_web.py # Entrypoint that starts the web server
+├── launcher.py # Runs the server and puts updates in place
 ├── main.py # Command line scanner
 ├── config.py # Configuration loader and defaults
 ```
@@ -119,7 +120,7 @@ If you have Git installed:
 
 If you don't have Git:
 
-- Manually download the project as a ZIP file and extract it somewhere easy to find.
+- Download `sortapix-<version>.zip` from the [releases page](https://github.com/TNTGuerrilla/SortaPix/releases) and extract it somewhere easy to find.
 
 ### 6. Create a Virtual Environment
 
@@ -208,13 +209,21 @@ After five wrong passwords, SortaPix makes that visitor wait, longer each time. 
 
 ## Updating
 
-SortaPix does not update itself or tell you about new versions. They are listed on the [releases page](https://github.com/TNTGuerrilla/SortaPix/releases). To get an email for each one, choose `Watch`, `Custom`, then `Releases` on the GitHub page.
+"Settings" shows which version you have, and whether there is a newer one. SortaPix asks GitHub once a week, which sends nothing about you or your photos, and you can turn that off there. All versions are listed on the [releases page](https://github.com/TNTGuerrilla/SortaPix/releases).
 
-1. Stop SortaPix by pressing `Ctrl+C` in its terminal.
-2. Copy the `data` folder somewhere safe. It holds your settings, people, albums, and tags.
-3. Get the new version. In the project folder, run `git pull`. If you downloaded a ZIP file instead, extract the new one over the old folder, then put your own `data/config.json` and `data/blacklist.json` back from the copy.
-4. Activate the virtual environment (step 7 above) and run `pip install -r requirements.txt`.
-5. Start SortaPix with `python main_web.py`. Stay online for the first start, since a new version may need to download new models.
+**To install a new version,** open "Settings" and press "Install". This needs the [login](#login) to be on, since anyone on your network could press the button otherwise. SortaPix then:
+
+1. Downloads the new version and compares it with the checksum that GitHub publishes for it.
+2. Installs changed Python packages beside the current ones. This needs free space, about 3 GB, or 10 GB with graphics card support, and keeps whichever of the two you have.
+3. Restarts, backs up the program and the database to `data/updates/backup`, and tries the new version. If it does not start, or the power fails, the previous version and database are put back.
+
+Your photos, settings, and people are not touched. SortaPix is not available for a few minutes while it restarts.
+
+**With git,** SortaPix only tells you about new versions. Stop it with `Ctrl+C`, run `git pull`, activate the virtual environment (step 7 above), run the command from step 8 again, and start SortaPix.
+
+**By hand,** for example without a virtual environment: stop SortaPix, copy the `data` folder somewhere safe, and extract `sortapix-<version>.zip` from the releases page over the old folder. Then run the command from step 8 again and start SortaPix. Do not use GitHub's "Source code" files for this, because their `data/config.json` and `data/blacklist.json` would replace yours.
+
+Stay online for the first start, since a new version may need to download new models.
 
 Photos and videos that are already in your library keep their tags and people. Improvements to the analysis only apply to files added after the update.
 

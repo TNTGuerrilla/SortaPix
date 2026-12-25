@@ -1,0 +1,373 @@
+"""Starts SortaPix, starts it again after an update, and puts updates in place.
+
+python main_web.py runs supervise(), which keeps a small process around the
+server. backend/updates.py downloads and prepares an update while the server
+runs, writes data/updates/ready.json, and lets the server stop with UPDATE_EXIT.
+install() then backs up, exchanges the files, and tries the new version before
+it goes live. If anything fails, everything is put back.
+
+This file uses only Python's own library, because the packages are exchanged
+while it runs. It is one file, so that it can never be half old and half new.
+The journal must stay readable by later versions, since a new launcher may have
+to undo what an old one began.
+"""
+import json
+import os
+import shutil
+import signal
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import traceback
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+UPDATES = "data/updates"
+UPDATE_EXIT = 75
+HOST, PORT = "0.0.0.0", 8000
+
+PARTIAL = ".sortapix-part"
+TRIAL_SECONDS = 600
+RETRIES, RETRY_SECONDS = 60, 0.5
+STOP_SECONDS = 15
+
+# True in the process that only tries out a new version. The library must then
+# stay as it is, because the update may still be undone.
+trying = False
+
+
+# Files
+
+def _again_while_in_use(change, *args):
+    """Windows refuses to change a file that another program, often a virus
+    scanner, has open for a moment."""
+    for attempt in range(RETRIES):
+        try:
+            return change(*args)
+        except PermissionError:
+            if attempt == RETRIES - 1:
+                raise
+            time.sleep(RETRY_SECONDS)
+
+
+def _put(source, target):
+    """Copy a file so that target is always either the old or the new one."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(target.name + PARTIAL)
+    shutil.copyfile(source, partial)
+    with open(partial, "rb+") as handle:
+        os.fsync(handle.fileno())
+    _again_while_in_use(os.replace, partial, target)
+
+
+def _delete(path):
+    if path.exists():
+        _again_while_in_use(os.remove, path)
+
+
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(path.name + PARTIAL)
+    with open(partial, "w", encoding="utf-8") as handle:
+        json.dump(value, handle, indent=2)
+        handle.flush()
+        os.fsync(handle.fileno())
+    _again_while_in_use(os.replace, partial, path)
+
+
+def read_json(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _remove_empty_folders(root, names):
+    for name in names:
+        folder = (root / name).parent
+        while folder != root:
+            try:
+                folder.rmdir()
+            except OSError:
+                break
+            folder = folder.parent
+
+
+# Installing
+
+def _set_aside(packages):
+    return packages.with_name(packages.name + ".old")
+
+
+def _rejected(packages):
+    return packages.with_name(packages.name + ".rejected")
+
+
+def _exchange_packages(packages):
+    current, new = Path(packages["current"]), Path(packages["new"])
+    _again_while_in_use(os.rename, current, _set_aside(current))
+    _again_while_in_use(os.rename, new, current)
+
+
+def _restore_packages(packages):
+    current = Path(packages["current"])
+    if not _set_aside(current).exists():
+        return  # not exchanged yet, or already put back
+    rejected = _rejected(current)
+    if current.exists():
+        shutil.rmtree(rejected, ignore_errors=True)
+        _again_while_in_use(os.rename, current, rejected)
+    _again_while_in_use(os.rename, _set_aside(current), current)
+    shutil.rmtree(rejected, ignore_errors=True)
+
+
+def clean_up(root, packages):
+    """Delete what an update leaves behind, which can be gigabytes. For the
+    server, once it runs: by then the update has worked or was undone."""
+    if (root / UPDATES / "journal.json").exists():
+        return
+    for folder in (_set_aside(packages), _rejected(packages), root / UPDATES / "new"):
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def _back_up(root, journal):
+    backup = root / UPDATES / "backup"
+    shutil.rmtree(backup, ignore_errors=True)
+    if journal["packages"]:
+        # From an earlier update. It would look like this one's.
+        old = _set_aside(Path(journal["packages"]["current"]))
+        if old.exists():
+            _again_while_in_use(shutil.rmtree, old)
+    existing = [name for name in [*journal["files"], *journal["remove"]] if (root / name).is_file()]
+    for name in existing:
+        target = backup / "files" / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(root / name, target)
+    database = root / journal["database"]
+    if database.is_file():
+        source, copy = sqlite3.connect(database), sqlite3.connect(backup / "metadata.db")
+        try:
+            source.backup(copy)
+        finally:
+            copy.close()
+            source.close()
+    return existing
+
+
+def _put_back(root, journal):
+    backup = root / UPDATES / "backup"
+    for name in [*journal["files"], *journal["remove"]]:
+        (root / (name + PARTIAL)).unlink(missing_ok=True)
+        if name in journal["existing"]:
+            _put(backup / "files" / name, root / name)
+        else:
+            _delete(root / name)
+    _remove_empty_folders(root, journal["files"])
+    if journal["packages"]:
+        _restore_packages(journal["packages"])
+    if (backup / "metadata.db").is_file():
+        database = root / journal["database"]
+        # What the new version may have left belongs to its own database.
+        for ending in ("-wal", "-shm", "-journal"):
+            _delete(database.with_name(database.name + ending))
+        _put(backup / "metadata.db", database)
+
+
+class UpdateFailed(Exception):
+    pass
+
+
+def _try_new_version(root):
+    """Start the new version where only this PC can reach it. See trial()."""
+    log = root / UPDATES / "trial.log"
+    try:
+        with open(log, "wb") as output:
+            code = subprocess.run([sys.executable, str(root / "main_web.py"), "--trial"], cwd=root, timeout=TRIAL_SECONDS,
+                                  stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT).returncode
+    except subprocess.TimeoutExpired:
+        raise UpdateFailed("It did not start in time.")
+    if code != 0:
+        lines = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()
+        raise UpdateFailed(f"It did not start: {lines[-1] if lines else f'exit code {code}'}")
+
+
+def _finish(root, journal, ok, message):
+    """The journal goes last: until then, the next start undoes the update."""
+    folder = root / UPDATES
+    write_json(folder / "result.json", {"ok": ok, "version": journal["version"], "message": message})
+    _delete(folder / "journal.json")
+    print(f"[UPDATE] {message}", flush=True)
+
+
+def _undo(root, journal, reason):
+    if journal["stage"] == "exchange":
+        _put_back(root, journal)
+    _finish(root, journal, False, f"The update to {journal['version']} did not work, so the previous version was "
+                                  f"put back. {reason}")
+
+
+def install(root=ROOT):
+    """Put the prepared update in place. True if the new version works."""
+    folder = root / UPDATES
+    plan = read_json(folder / "ready.json")
+    if plan is None:
+        print("[UPDATE] No update is ready.")
+        return False
+    print(f"[UPDATE] Installing SortaPix {plan['version']}. Please leave this window open.", flush=True)
+    journal = {**plan, "stage": "back up", "existing": []}
+    write_json(folder / "journal.json", journal)
+    _delete(folder / "ready.json")
+    try:
+        journal["existing"] = _back_up(root, journal)
+        journal["stage"] = "exchange"
+        write_json(folder / "journal.json", journal)
+        for name in journal["files"]:
+            _put(folder / "new" / name, root / name)
+        for name in journal["remove"]:
+            _delete(root / name)
+        _remove_empty_folders(root, journal["remove"])
+        if journal["packages"]:
+            _exchange_packages(journal["packages"])
+        print("[UPDATE] Trying the new version.", flush=True)
+        _try_new_version(root)
+    except (Exception, KeyboardInterrupt) as e:
+        _undo(root, journal, str(e) or type(e).__name__)
+        return False
+    _finish(root, journal, True, f"SortaPix was updated to {journal['version']}.")
+    return True
+
+
+def recover(root=ROOT):
+    """Undo an update that was cut off, for example by a power failure."""
+    journal = read_json(root / UPDATES / "journal.json")
+    if journal is not None:
+        print("[UPDATE] The last update was interrupted. Putting the previous version back.", flush=True)
+        _undo(root, journal, "It was interrupted.")
+
+
+# Running
+
+def _run_server(root):
+    server = subprocess.Popen([sys.executable, str(root / "main_web.py"), "--serve"], cwd=root, stdin=subprocess.PIPE)
+    if sys.platform != "win32":
+        signal.signal(signal.SIGTERM, lambda *_: server.terminate())
+    while True:
+        try:
+            return server.wait()
+        except KeyboardInterrupt:
+            pass  # Ctrl+C reaches the server too, which then stops by itself
+
+
+def supervise(root=ROOT):
+    """Run the server until it stops for another reason than an update."""
+    recover(root)
+    while True:
+        code = _run_server(root)
+        if code != UPDATE_EXIT:
+            return code
+        # Read from disk again, so it is the version that prepared the update.
+        # -S leaves the packages alone, which are about to be exchanged.
+        subprocess.call([sys.executable, "-S", str(root / "main_web.py"), "--install-update"], cwd=root)
+
+
+def when_launcher_ends(stop):
+    """Call stop() when the launcher is gone, however it ended: the server's
+    input is a pipe that closes with it."""
+    def watch():
+        # Not through sys.stdin, whose lock would be held when Python exits.
+        try:
+            while os.read(0, 1):
+                pass
+        except OSError:
+            pass
+        stop()
+
+    threading.Thread(target=watch, name="launcher-watch", daemon=True).start()
+
+
+def serve():
+    """The server itself. Returns its exit code."""
+    import uvicorn
+
+    from backend import updates
+
+    server = uvicorn.Server(uvicorn.Config("backend.api:app", host=HOST, port=PORT))
+    updating = threading.Event()
+
+    def stop():
+        server.should_exit = True
+
+    def stop_for_update():
+        updating.set()
+        stop()
+        late = threading.Timer(STOP_SECONDS, stop_now)
+        late.daemon = True
+        late.start()
+
+    def stop_now():
+        """A video being analyzed could hold it up for minutes. The next scan
+        simply starts it again, but one being saved has to be finished."""
+        analyzer = sys.modules.get("analyzer.categorize")
+        if analyzer is not None:
+            analyzer._saving.acquire(timeout=STOP_SECONDS)
+        os._exit(UPDATE_EXIT)
+
+    updates.restart_to_install = stop_for_update
+    when_launcher_ends(stop)
+    try:
+        server.run()
+    except KeyboardInterrupt:
+        pass
+    if updating.is_set():
+        return UPDATE_EXIT
+    return 0 if server.started else 3
+
+
+def trial():
+    """Whether this version works: it opens the library, shows a page, and can
+    load everything that analysis needs. Ends the process with 0 if so."""
+    global trying
+    trying = True
+    try:
+        import urllib.request
+
+        import uvicorn
+
+        server = uvicorn.Server(uvicorn.Config("backend.api:app", host="127.0.0.1", port=0, log_level="warning"))
+        thread = threading.Thread(target=server.run, daemon=True)
+        thread.start()
+        while not server.started:
+            if not thread.is_alive():
+                raise RuntimeError("the server stopped")
+            time.sleep(0.1)
+        port = server.servers[0].sockets[0].getsockname()[1]
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        # The one page that is also shown to visitors who are not signed in.
+        opener.open(f"http://127.0.0.1:{port}/login", timeout=60).read()
+        from backend import gallery
+
+        gallery.home_groups(50, 0)
+        import analyzer.categorize  # noqa: F401 - loads torch, OpenCV and the rest
+    except BaseException:
+        traceback.print_exc()
+        sys.stderr.flush()
+        os._exit(1)
+    os._exit(0)
+
+
+def main(arguments):
+    """What main_web.py does. Returns the exit code."""
+    if "--reset-password" in arguments:
+        from backend.auth import reset_from_terminal
+
+        reset_from_terminal()
+        return 0
+    if "--serve" in arguments:
+        return serve()
+    if "--trial" in arguments:
+        return trial()
+    if "--install-update" in arguments:
+        return 0 if install() else 1
+    return supervise()

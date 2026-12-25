@@ -111,6 +111,21 @@
     </form>
 </div>
 
+<div class="settings-card" id="updates" style="background: var(--bg-secondary); border: 1px solid var(--wireframe); border-radius: 16px; padding: 32px; max-width: 800px; margin-top: 24px;">
+    <h2 style="font-size: 18px; font-weight: 500; margin-bottom: 8px;">Updates</h2>
+    <p id="update-text" role="status" style="font-size: 14px; color: var(--text-secondary); margin-bottom: 8px;"></p>
+    <p id="update-note" style="font-size: 14px; color: var(--text-secondary); margin-bottom: 8px; overflow-wrap: anywhere;" hidden></p>
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px;">
+        <button type="button" id="update-install" style="background: var(--accent-primary); color: var(--bg-primary); border: 1px solid transparent; padding: 12px 24px; border-radius: 24px; cursor: pointer; font: 500 14px/20px Roboto, sans-serif;" hidden>Install</button>
+        <button type="button" id="update-check" style="background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--wireframe); padding: 12px 24px; border-radius: 24px; cursor: pointer; text-decoration: none; font: 500 14px/20px Roboto, sans-serif;">Check now</button>
+        <a id="update-page" target="_blank" rel="noopener noreferrer" style="background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--wireframe); padding: 12px 24px; border-radius: 24px; cursor: pointer; text-decoration: none; font: 500 14px/20px Roboto, sans-serif;" hidden>What is new</a>
+    </div>
+    <label style="display: flex; align-items: center; gap: 8px; margin-top: 16px; font-size: 14px; color: var(--text-secondary); cursor: pointer;">
+        <input type="checkbox" id="update-automatic"> Check once a week
+    </label>
+    <p style="margin-top: 8px; font-size: 13px; color: var(--text-muted);">Checking asks GitHub for the list of versions and sends nothing about you or your photos. Nothing is installed until you press the button.</p>
+</div>
+
 <div class="settings-card" style="background: var(--bg-secondary); border: 1px solid var(--wireframe); border-radius: 16px; padding: 32px; max-width: 800px; margin-top: 24px;">
     <h2 style="font-size: 18px; font-weight: 500; margin-bottom: 8px;">Login</h2>
     {% if login_on %}
@@ -148,5 +163,67 @@
             customAlert("Browser could not be opened. Ensure you are on the host machine.", "Error");
         }
     }
+
+    // Updates
+    const part = name => document.getElementById(`update-${name}`);
+    let updating = false;
+
+    function showUpdates(status) {
+        const offered = status.available;
+        part('text').textContent = status.working
+            || (offered ? `SortaPix ${offered.version} is available. You have ${status.version}.`
+                : `You have SortaPix ${status.version}. `
+                    + (status.checked ? `No newer version was found on ${new Date(status.checked * 1000).toLocaleDateString()}.`
+                        : 'It has not looked for a newer version yet.'));
+        const note = status.working ? 'You can close this page. SortaPix is not available for a few minutes while it restarts.'
+            : status.error || (status.result && status.result.message) || (offered && status.obstacle) || '';
+        part('note').textContent = note;
+        part('note').hidden = !note;
+        part('install').hidden = !offered || !!status.obstacle || !!status.working;
+        part('install').textContent = offered ? `Install ${offered.version}` : 'Install';
+        part('check').hidden = !!status.working;
+        part('page').hidden = !offered;
+        if (offered) part('page').href = offered.page;
+        part('automatic').checked = status.automatic;
+        if (status.working && !updating) {
+            updating = true;
+            setTimeout(followUpdate, 1000);
+        }
+    }
+
+    async function followUpdate() {
+        updating = false;
+        try {
+            const response = await fetch('/updates/status');
+            if (response.ok) return showUpdates(await response.json());
+        } catch (err) {
+            // It is restarting.
+        }
+        updating = true;
+        part('text').textContent = 'SortaPix is restarting with the new version. This can take a few minutes.';
+        setTimeout(followUpdate, 2000);
+    }
+
+    async function updates(path, form) {
+        try {
+            const response = await fetch(`/updates/${path}`, form === undefined ? {} : { method: 'POST', body: form });
+            const status = await response.json();
+            if (!response.ok) throw new Error(status.error);
+            showUpdates(status);
+        } catch (err) {
+            customAlert(err.message || 'SortaPix could not be reached.', 'Updates');
+        }
+    }
+
+    part('check').addEventListener('click', async () => {
+        part('check').disabled = true;
+        part('text').textContent = 'Checking.';
+        await updates('check', null);
+        part('check').disabled = false;
+    });
+    part('install').addEventListener('click', () => updates('install', null));
+    part('automatic').addEventListener('change', event =>
+        updates('automatic', new URLSearchParams({ on: event.target.checked ? 'yes' : 'no' })));
+    updates('status');
 </script>
 {% endblock %}
