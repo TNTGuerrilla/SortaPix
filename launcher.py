@@ -341,6 +341,8 @@ def trial():
 
         import uvicorn
 
+        import backend.api  # noqa: F401 - here, so that an error names its cause
+
         server = uvicorn.Server(uvicorn.Config("backend.api:app", host="127.0.0.1", port=0, log_level="warning"))
         thread = threading.Thread(target=server.run, daemon=True)
         thread.start()

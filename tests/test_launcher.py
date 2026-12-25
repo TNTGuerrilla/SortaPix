@@ -153,6 +153,21 @@ def test_a_new_version_that_hangs_is_taken_out_again(tmp_path, monkeypatch):
     before = without_leftovers(tree(root))
     assert not launcher.install(root)
     assert without_leftovers(tree(root)) == before
+    import psutil
+
+    # It could still have the database open, or change it after it was put back.
+    still = [p for p in psutil.process_iter(["cmdline"]) if str(root / "main_web.py") in (p.info["cmdline"] or [])]
+    assert not psutil.wait_procs(still, 2)[1]
+
+
+def test_the_reason_a_new_version_does_not_start_is_reported(tmp_path):
+    """uvicorn prints it, and would only leave "the server stopped"."""
+    write(tmp_path / "backend/__init__.py", "")
+    write(tmp_path / "backend/api.py", "import a_package_nobody_has\n")
+    script = f"import sys; sys.path[:0] = [{str(tmp_path)!r}, {str(Path(launcher.__file__).parent)!r}]; import launcher; launcher.trial()"
+    done = subprocess.run([sys.executable, "-c", script], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    assert done.returncode == 1
+    assert done.stderr.strip().splitlines()[-1] == "ModuleNotFoundError: No module named 'a_package_nobody_has'"
 
 
 def test_a_full_disk_changes_nothing(app, monkeypatch):
