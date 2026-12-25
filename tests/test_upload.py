@@ -182,12 +182,11 @@ def test_move_works_when_staging_is_on_another_volume(tmp_path, monkeypatch):
     def fake_rename(src, dst):
         raise OSError(errno.EXDEV, "Invalid cross-device link")
 
-    def fake_analyze(path):
+    def fake_look(path):
         moved["path"] = path
-        return {"objects": ["thing"]}
 
     monkeypatch.setattr(os, "rename", fake_rename)
-    monkeypatch.setattr(categorize, "analyze_file", fake_analyze)
+    monkeypatch.setattr(categorize, "look_at_file", fake_look)
 
     categorize.process_file(staged, move_to_permanent=True)
 
@@ -199,3 +198,31 @@ def test_move_works_when_staging_is_on_another_volume(tmp_path, monkeypatch):
         "the staged file was left behind, so this was a copy, not a move"
     )
     assert moved.get("path", "").endswith("cross.jpg")
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("failing", ["looking", "saving"])
+def test_an_upload_whose_analysis_fails_returns_to_staging(tmp_path, monkeypatch, failing):
+    """Left in the library without a row, it would never be shown."""
+    import analyzer.categorize as categorize
+    from database import db
+
+    media_dir = tmp_path / "media"
+    media_dir.mkdir()
+    monkeypatch.setattr(categorize, "PERMANENT_MEDIA_DIR", str(media_dir))
+    monkeypatch.setattr(db, "PERMANENT_MEDIA_DIR", str(media_dir))
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "metadata.db"))
+    db.init_db()
+    staged = make_test_jpeg(tmp_path / "holiday.jpg")
+
+    def fail(*args):
+        raise RuntimeError("no model")
+
+    look = categorize.Look({"objects": {}}, fail)
+    monkeypatch.setattr(categorize, "look_at_file", fail if failing == "looking" else lambda path: look)
+
+    with pytest.raises(RuntimeError, match="no model"):
+        categorize.process_file(staged, move_to_permanent=True)
+
+    assert os.path.exists(staged)
+    assert os.listdir(media_dir) == []

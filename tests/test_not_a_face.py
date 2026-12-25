@@ -167,7 +167,7 @@ def test_analyzing_again_does_not_bring_the_tire_back(library, client, categoriz
 
     named = []
     monkeypatch.setattr(categorize, "extract_faces", lambda image: [
-        (None, "tire", found([402, 399, 601, 600])), (None, "face", found(FACE))])
+        (image[:9, :9], "tire", found([402, 399, 601, 600])), (image[:9, :9], "face", found(FACE))])
     monkeypatch.setattr(categorize, "identify_face",
                         lambda crop, seen, embedding: named.append(embedding) or "Known Person")
     reject(client)
@@ -177,7 +177,7 @@ def test_analyzing_again_does_not_bring_the_tire_back(library, client, categoriz
     path = library / "media" / "photo.jpg"
     Image.fromarray(np.random.default_rng(0).integers(0, 255, (700, 700, 3), dtype=np.uint8)).save(path)
     monkeypatch.setattr(categorize.db, "has_been_processed", lambda file_path: False)
-    categorize.analyze_file(str(path))
+    categorize.save_look(str(path), categorize.look_at_file(str(path)))
 
     assert named == ["face"]
     assert faces_in("photo.jpg") == [("Known Person", 100)]

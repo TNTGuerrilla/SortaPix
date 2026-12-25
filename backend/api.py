@@ -15,6 +15,7 @@ from PIL import Image
 from PIL.ExifTags import TAGS
 from datetime import datetime
 from urllib.parse import unquote, urlsplit
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -208,6 +209,11 @@ def upload_file(background_tasks: BackgroundTasks, file: UploadFile = File(...))
         background_tasks.add_task(_remove_if_empty, folder)
     return {"status": "upload received", "filename": filename}
 
+# Uploads mostly wait here for their turn to be analyzed. Apart from asyncio's
+# own threads, which pages of the website need.
+_upload_threads = ThreadPoolExecutor(32, thread_name_prefix="upload")
+
+
 def _analyze_on_worker(filepath, move_to_permanent):
     """Import and run the analyzer, off the event loop.
 
@@ -258,14 +264,14 @@ async def process_upload(filepath: str, move_to_permanent: bool = False, broadca
 
     await wait_for_models()
     try:
-        result = await asyncio.to_thread(_analyze_on_worker, filepath, move_to_permanent)
+        result = await asyncio.get_running_loop().run_in_executor(
+            _upload_threads, _analyze_on_worker, filepath, move_to_permanent)
     except Exception as e:
         print(f"[ERROR] Exception during processing {filepath}: {e}")
         return
 
-    # analyze_file returns an empty dict for a file that was already indexed or
-    # is not media at all. Announcing those would re-broadcast the whole library
-    # on every periodic sweep.
+    # The result is empty for a file that was already indexed or is not media at
+    # all, so there is nothing new to announce.
     if broadcast and result:
         # The file may have been moved into the library, so announce where it
         # actually landed rather than where it was staged.

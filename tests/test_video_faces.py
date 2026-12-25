@@ -121,17 +121,25 @@ def analyze(categorize, tmp_path, monkeypatch):
     def run(*frames):
         path = tmp_path / "clip.mp4"
         writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 2, (320, 240))
-        for _ in range(len(frames) * 10):  # 2 frames a second, sampled every 5 seconds
-            writer.write(np.full((240, 320, 3), 128, dtype=np.uint8))
+        # 2 frames a second, sampled every 5 seconds. The brightness says which
+        # sampled frame it is, since they are looked at in any order.
+        for i in range(len(frames) * 10):
+            writer.write(np.full((240, 320, 3), 20 + 30 * (i // 10), dtype=np.uint8))
         writer.release()
 
-        upcoming = iter(frames)
+        sampled = []
+
+        def detect(image):
+            number = round((float(image.mean()) - 20) / 30)
+            sampled.append(number)
+            return [face for _, face in frames[number]]
+
         embeddings = {id(face): embedding for frame in frames for embedding, face in frame}
         monkeypatch.setattr(categorize, "get_faces", lambda: SimpleNamespace(
-            detect=lambda image: [face for _, face in next(upcoming)],
+            detect=detect,
             embed=lambda image, face: embeddings[id(face)]))
         metadata = categorize.analyze_video(str(path))
-        assert next(upcoming, None) is None, "not every frame was sampled"
+        assert sorted(sampled) == list(range(len(frames))), "not every frame was sampled"
         return metadata["faces"]
     return run
 

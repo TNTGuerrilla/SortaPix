@@ -766,11 +766,8 @@ def test_process_file_scores_custom_tags_after_analysis(scratch_db, monkeypatch)
     path.write_bytes(b"x" * 2048)
     monkeypatch.setattr(categorize, "PERMANENT_MEDIA_DIR", str(scratch_db["media"]))
 
-    def fake_analyze(file_path):
-        db.insert_metadata(file_path, {"objects": {}})
-        return {"objects": {}}
-
-    monkeypatch.setattr(categorize, "analyze_file", fake_analyze)
+    monkeypatch.setattr(categorize, "look_at_file",
+                        lambda file_path: categorize.Look({"objects": {}}, lambda rejected_faces: []))
     scored = []
     monkeypatch.setattr(custom_tags, "score_media", lambda media_id: scored.append(media_id) or 0)
     categorize.process_file(str(path))

@@ -1,6 +1,8 @@
 import json
 import os
 
+import psutil
+
 # Centralized config values
 CONFIG_FILE = "./data/config.json"
 RAM_BUFFER = 3000 * 1024 * 1024  # 3000 MB
@@ -23,6 +25,26 @@ def resolve_analysis_threads(configured=None, cpu_count=None):
     return max(1, min(4, cores - 1))
 
 
+def resolve_analysis_workers(configured=None, cpu_count=None, total_memory=None):
+    """Photos, or frames of a video, to analyze at once.
+
+    0, None, or a negative value means auto. Measured on photos: with 4
+    processor threads a second worker gains nothing, with 8 three workers are
+    about twice as fast, and past 8 workers nothing more is gained. Each may
+    need 1 GB for a large photo, on top of 4 GB for the models and the rest of
+    the PC.
+    """
+    try:
+        if configured and int(configured) > 0:
+            return int(configured)
+    except (TypeError, ValueError):
+        print(f"[CONFIG WARN] ANALYSIS_WORKERS value {configured!r} is not a number; using auto.")
+    cores = cpu_count if cpu_count is not None else (os.cpu_count() or 2)
+    memory = total_memory if total_memory is not None else psutil.virtual_memory().total
+    # Rounded, since a PC sold with 8 GB reports a little less.
+    return max(1, min(8, cores // 2 - 1, round(memory / 1024 ** 3) - 4))
+
+
 def load_settings():
     # Auto-detect Tesseract installation (Windows default)
     tesseract_default = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
@@ -35,6 +57,9 @@ def load_settings():
         "NETWORK_SCAN_DIR": "./media",
         "TESSERACT_PATH": tesseract_path,
         "ANALYSIS_THREADS": 0,
+        # Photos to analyze at once. 0 picks a number that suits the PC. Takes
+        # effect on restart.
+        "ANALYSIS_WORKERS": 0,
         # Description search model size: off, light, standard, or large. See
         # analyzer/embeddings.py. Takes effect on restart.
         "EMBEDDING_SEARCH": "standard",
@@ -68,3 +93,4 @@ NETWORK_SCAN_DIR = settings["NETWORK_SCAN_DIR"]
 TESSERACT_PATH = settings.get("TESSERACT_PATH")
 
 ANALYSIS_THREADS = resolve_analysis_threads(settings.get("ANALYSIS_THREADS"))
+ANALYSIS_WORKERS = resolve_analysis_workers(settings.get("ANALYSIS_WORKERS"))

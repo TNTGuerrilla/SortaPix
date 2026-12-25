@@ -54,12 +54,14 @@ def _load_overrides():
         try:
             with open(OVERRIDES_PATH, "r") as f:
                 raw = json.load(f)
-            _overrides = {}
+            # Assigned only once complete, because other threads may be asking.
+            loaded = {}
             for tag, value in raw.items():
                 if _valid_override(value):
-                    _overrides[str(tag)] = float(value)
+                    loaded[str(tag)] = float(value)
                 else:
                     print(f"[TAGS WARN] Ignoring invalid threshold for {tag!r} in {OVERRIDES_PATH}: {value!r}")
+            _overrides = loaded
         except FileNotFoundError:
             _overrides = {}
         except (OSError, RecursionError, ValueError, TypeError, AttributeError) as exc:
