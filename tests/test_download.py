@@ -1,5 +1,7 @@
 """Model downloads are written atomically and checked against their hash."""
 import hashlib
+import ssl
+import urllib.request
 
 import pytest
 
@@ -29,6 +31,46 @@ def test_a_download_with_the_wrong_hash_is_refused_and_removed(tmp_path):
 
     assert not dest.exists()
     assert not dest.with_name(dest.name + ".part").exists()
+
+
+@pytest.fixture
+def new_pc(monkeypatch):
+    """Windows gives Python only the root certificates it has used before."""
+    monkeypatch.setattr(ssl.SSLContext, "load_default_certs", lambda *_: None)
+
+
+def knows_the_usual_roots(context):
+    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+    return context.cert_store_stats()["x509_ca"] > 100
+
+
+def test_models_can_be_downloaded_on_a_new_pc(tmp_path, monkeypatch, new_pc):
+    source = tmp_path / "source.bin"
+    source.write_bytes(CONTENT)
+    contexts, urlopen = [], urllib.request.urlopen
+
+    def recorded(url, timeout, context):
+        contexts.append(context)
+        return urlopen(url, timeout=timeout)
+
+    monkeypatch.setattr(urllib.request, "urlopen", recorded)
+    download_if_missing(source.as_uri(), tmp_path / "model.bin")
+    assert knows_the_usual_roots(contexts[0])
+
+
+def test_updates_can_be_found_on_a_new_pc(tmp_path, monkeypatch, new_pc):
+    from backend import releases
+
+    contexts = []
+
+    def refuse(self, connection, request, **options):
+        contexts.append(options["context"])
+        raise OSError
+
+    monkeypatch.setattr(urllib.request.HTTPSHandler, "do_open", refuse)
+    with pytest.raises(releases.UpdateError):
+        releases.download(releases.Release("1.0.0", "https://github.com/x", "", ""), tmp_path / "x", None)
+    assert knows_the_usual_roots(contexts[0])
 
 
 def test_an_existing_file_is_not_downloaded_again(tmp_path):

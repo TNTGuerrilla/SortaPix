@@ -9,6 +9,8 @@ import urllib.request
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from utils.download import https_context
+
 PAGE = "https://github.com/TNTGuerrilla/SortaPix/releases"
 API_URL = "https://api.github.com/repos/TNTGuerrilla/SortaPix/releases?per_page=30"
 URL_ENV = "SORTAPIX_UPDATE_URL"  # a test server on this PC
@@ -93,7 +95,8 @@ def _open(url, accept):
     # Nothing here says anything about this library or who uses it.
     request = urllib.request.Request(url, headers={"User-Agent": "SortaPix", "Accept": accept})
     try:
-        return urllib.request.build_opener(_StayOnHttps).open(request, timeout=TIMEOUT)
+        opener = urllib.request.build_opener(_StayOnHttps, urllib.request.HTTPSHandler(context=https_context()))
+        return opener.open(request, timeout=TIMEOUT)
     except (OSError, http.client.HTTPException, ValueError) as e:
         raise UpdateError("Could not reach GitHub. Check the internet connection and try again.") from e
 
