@@ -215,15 +215,17 @@
         }
     }
 
-    part('check').addEventListener('click', async () => {
-        part('check').disabled = true;
-        part('text').textContent = 'Checking.';
-        await updates('check', null);
-        part('check').disabled = false;
+    document.addEventListener('DOMContentLoaded', () => {
+        part('check').addEventListener('click', async () => {
+            part('check').disabled = true;
+            part('text').textContent = 'Checking.';
+            await updates('check', null);
+            part('check').disabled = false;
+        });
+        part('install').addEventListener('click', () => updates('install', null));
+        part('automatic').addEventListener('change', event =>
+            updates('automatic', new URLSearchParams({ on: event.target.checked ? 'yes' : 'no' })));
+        updates('status');
     });
-    part('install').addEventListener('click', () => updates('install', null));
-    part('automatic').addEventListener('change', event =>
-        updates('automatic', new URLSearchParams({ on: event.target.checked ? 'yes' : 'no' })));
-    updates('status');
 </script>
 {% endblock %}
