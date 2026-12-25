@@ -286,9 +286,11 @@ def test_the_new_version_runs_after_the_server_asks_for_the_update(tmp_path):
 
 
 def test_the_server_stops_when_the_launcher_is_killed(tmp_path):
-    """Otherwise it would keep running unseen, and keep the port."""
+    """Otherwise it would keep running unseen, and keep the port. Until then,
+    numpy must be able to load: its libraries look at standard input, which on
+    Windows waits for whoever is reading from it."""
     root = tmp_path / "app"
-    write(root / "main_web.py", server("old", "launcher.when_launcher_ends(lambda: os._exit(0)); import time; "
+    write(root / "main_web.py", server("old", "launcher.when_launcher_ends(lambda: os._exit(0)); import time; time.sleep(0.3); import numpy; "
                                               "(root / 'up').write_text(str(os.getpid())); time.sleep(60)"))
     running = subprocess.Popen([sys.executable, str(root / "main_web.py")])
     try:
@@ -315,6 +317,17 @@ def test_an_interrupted_update_is_undone_before_the_server_starts(tmp_path, monk
     monkeypatch.setattr(launcher, "_run_server", lambda root: seen.append(without_leftovers(tree(root))) or 0)
     assert launcher.supervise(root) == 0
     assert seen == [old]
+
+
+def test_the_password_is_reset_for_this_folder_wherever_the_terminal_is(tmp_path):
+    """The server runs in the program folder too. Elsewhere, the new password
+    would be saved where nothing reads it, and the login would stay off."""
+    script = ("import os, sys; sys.path.insert(0, sys.argv[1]); import launcher; from backend import auth\n"
+              "auth.reset_from_terminal = lambda: print(os.path.abspath(auth.AUTH_FILE))\n"
+              "launcher.main(['--reset-password'])")
+    repo = Path(launcher.__file__).parent
+    done = subprocess.run([sys.executable, "-c", script, str(repo)], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    assert done.stdout.splitlines()[-1:] == [str(repo / "data" / "auth.json")], done.stderr
 
 
 def test_trying_a_version_starts_no_work_on_the_library(monkeypatch):

@@ -275,10 +275,16 @@ def supervise(root=ROOT):
 def when_launcher_ends(stop):
     """Call stop() when the launcher is gone, however it ended: the server's
     input is a pipe that closes with it."""
+    # Moved away from standard input. On Windows, libraries such as numpy look at
+    # that while they load, and would wait for the read below forever.
+    pipe = os.dup(0)
+    nothing = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(nothing, 0)
+    os.close(nothing)
+
     def watch():
-        # Not through sys.stdin, whose lock would be held when Python exits.
         try:
-            while os.read(0, 1):
+            while os.read(pipe, 1):
                 pass
         except OSError:
             pass
@@ -359,6 +365,8 @@ def trial():
 
 def main(arguments):
     """What main_web.py does. Returns the exit code."""
+    # Everything is found relative to this folder, wherever the terminal is.
+    os.chdir(ROOT)
     if "--reset-password" in arguments:
         from backend.auth import reset_from_terminal
 
