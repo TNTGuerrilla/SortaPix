@@ -48,6 +48,9 @@ _uploaded_videos = ThreadPoolExecutor(1, thread_name_prefix="uploaded-video")
 # Files are named and saved one at a time, because who a face belongs to
 # depends on the people found before it.
 _saving = threading.Lock()
+# Held from checking that a name is free in the library until the file is there,
+# or two uploads with one name could overwrite each other.
+_moving = threading.Lock()
 # Ultralytics keeps the photo it is working on inside the model.
 _detecting = threading.Lock()
 # A photo this large can need several gigabytes, so only one is looked at a time.
@@ -652,21 +655,21 @@ def _prepare_file(file_path, move_to_permanent=False):
     if not abs_path.startswith(media_root):
         filename = os.path.basename(abs_path)
         rebased_path = os.path.join(media_root, filename)
-        if os.path.exists(rebased_path):
-            # Never overwrite something already in the library. Index what is
-            # there and leave the incoming copy in staging for the user.
-            if move_to_permanent:
-                print(f"[SKIP] {filename} is already in the library; not overwriting.")
-            abs_path = rebased_path
-        elif move_to_permanent:
-            # shutil.move rather than os.rename, because the staging directory
-            # and the library can sit on different drives, where rename raises.
-            shutil.move(abs_path, rebased_path)
-            moved_from = abs_path
-            abs_path = rebased_path
-        else:
-            print(f"[SKIP] Outside the media directory, not indexed: {abs_path}")
-            return None
+        with _moving:
+            if os.path.exists(rebased_path):
+                # Never overwrite something already in the library. Index what is
+                # there and leave the incoming copy in staging for the user.
+                if move_to_permanent:
+                    print(f"[SKIP] {filename} is already in the library; not overwriting.")
+            elif move_to_permanent:
+                # shutil.move rather than os.rename, because the staging directory
+                # and the library can sit on different drives, where rename raises.
+                shutil.move(abs_path, rebased_path)
+                moved_from = abs_path
+            else:
+                print(f"[SKIP] Outside the media directory, not indexed: {abs_path}")
+                return None
+        abs_path = rebased_path
 
     try:
         with activity.analysis_running():

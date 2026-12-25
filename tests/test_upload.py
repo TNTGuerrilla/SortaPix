@@ -226,3 +226,30 @@ def test_an_upload_whose_analysis_fails_returns_to_staging(tmp_path, monkeypatch
 
     assert os.path.exists(staged)
     assert os.listdir(media_dir) == []
+
+
+@pytest.mark.slow
+def test_two_uploads_with_one_name_never_overwrite_each_other(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    import analyzer.categorize as categorize
+
+    media_dir = tmp_path / "media"
+    media_dir.mkdir()
+    monkeypatch.setattr(categorize, "PERMANENT_MEDIA_DIR", str(media_dir))
+    monkeypatch.setattr(categorize, "look_at_file", lambda path: None)
+    staged = []
+    for folder in ("first", "second"):
+        (tmp_path / folder).mkdir()
+        staged.append(tmp_path / folder / "holiday.jpg")
+        staged[-1].write_text(folder)
+    move = categorize.shutil.move
+    monkeypatch.setattr(categorize.shutil, "move", lambda *args: (time.sleep(0.2), move(*args)))
+
+    uploads = [threading.Thread(target=categorize._prepare_file, args=(str(path), True)) for path in staged]
+    [upload.start() for upload in uploads]
+    [upload.join() for upload in uploads]
+
+    kept = [path.read_text() for path in [*staged, media_dir / "holiday.jpg"] if path.exists()]
+    assert sorted(kept) == ["first", "second"]

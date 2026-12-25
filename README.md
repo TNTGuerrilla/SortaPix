@@ -218,7 +218,8 @@ Photos and videos that are already in your library keep their tags and people. I
 
 ## Notes:
 
-- Every video is analyzed, whatever its size or length, sampling one frame every 5 seconds. Long videos take longer to index, but memory use does not grow with file size, since frames are read one at a time.
+- Several photos or video frames are analyzed at once: one on a processor with 4 threads, three with 8 threads, and up to eight on larger ones. A PC with little memory gets fewer. To choose the number yourself, for example to keep more of the processor free, add `"ANALYSIS_WORKERS": 2` to `data/config.json` and restart.
+- Every video is analyzed, whatever its size or length, sampling one frame every 5 seconds. Long videos take longer to index, but memory use does not grow with file size, since only a few frames are held at a time.
 - In videos, only faces at least 80 pixels across are recognized, and someone new is added to People only when they are seen in two or more sampled frames. Clips under 6 seconds have a single sampled frame, so one is enough there.
 
 - Metadata is stored in SQLite (data/media/metadata.db)

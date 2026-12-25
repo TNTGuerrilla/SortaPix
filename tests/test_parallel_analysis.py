@@ -1,4 +1,7 @@
 """Several photos are analyzed at once, with the result of doing them in turn."""
+import os
+import subprocess
+import sys
 import threading
 import time
 
@@ -267,3 +270,14 @@ def test_tag_thresholds_are_never_seen_half_loaded(tmp_path, monkeypatch):
     monkeypatch.setattr(tag_policy, "_valid_override", lambda value: seen.append(tag_policy._overrides) or True)
     assert tag_policy.display_threshold("wheel") == 0.9
     assert seen == [None, None]
+
+
+@pytest.mark.parametrize("chosen, expected", [(None, "0"), ("50", "50")])
+def test_idle_model_threads_sleep_instead_of_spinning(chosen, expected):
+    """Set before torch is loaded, which reads it only once."""
+    env = {key: value for key, value in os.environ.items() if key != "KMP_BLOCKTIME"}
+    if chosen is not None:
+        env["KMP_BLOCKTIME"] = chosen
+    code = "import sys, os, analyzer; print(os.environ.get('KMP_BLOCKTIME'), 'torch' in sys.modules)"
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, check=True)
+    assert out.stdout.split() == [expected, "False"]
