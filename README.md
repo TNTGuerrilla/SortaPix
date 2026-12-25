@@ -139,6 +139,8 @@ After activating, the terminal prompt should show something like `(.venv)`.
 
 - With the virtual environment active, run: `pip install -r requirements.txt`
 
+If the PC has an NVIDIA graphics card, run `pip install -r requirements-gpu.txt` instead. It downloads about 3 GB more and makes analyzing new photos and videos about twice as fast, measured on an RTX 3090 with a fast processor. A PC with a slower processor gains more. For a card of the RTX 50 series, first change `cu126` to `cu128` on the three lines in that file. The Settings page shows whether the card is in use, and can turn it off. If the card is missing, too old, or runs out of memory, SortaPix uses the processor. The same command adds it to an existing installation.
+
 ### 9. Download the AI Models
 
 There is nothing to download by hand. SortaPix fetches its models on the first start, which needs an internet connection and takes a few minutes: the YOLOv8 object detector (23 MB), SigLIP 2 for tags and description search (about 1.5 GB, or 4.5 GB for the "Large" size), the YuNet and SFace face models (about 39 MB), and Places365. Scans wait until they are ready. Model weights are not covered by the SortaPix license; see [Third-party models and licenses](#third-party-models-and-licenses).
@@ -218,7 +220,7 @@ Photos and videos that are already in your library keep their tags and people. I
 
 ## Notes:
 
-- Several photos or video frames are analyzed at once: one on a processor with 4 threads, three with 8 threads, and up to eight on larger ones. A PC with little memory gets fewer. To choose the number yourself, for example to keep more of the processor free, add `"ANALYSIS_WORKERS": 2` to `data/config.json` and restart.
+- Several photos or video frames are analyzed at once: one on a processor with 4 threads, three with 8 threads, and up to eight on larger ones. A graphics card allows more on a small processor, and a PC with little memory gets fewer. To choose the number yourself, for example to keep more of the processor free, add `"ANALYSIS_WORKERS": 2` to `data/config.json` and restart.
 - Every video is analyzed, whatever its size or length, sampling one frame every 5 seconds. Long videos take longer to index, but memory use does not grow with file size, since only a few frames are held at a time.
 - In videos, only faces at least 80 pixels across are recognized, and someone new is added to People only when they are seen in two or more sampled frames. Clips under 6 seconds have a single sampled frame, so one is enough there.
 

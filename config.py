@@ -25,14 +25,14 @@ def resolve_analysis_threads(configured=None, cpu_count=None):
     return max(1, min(4, cores - 1))
 
 
-def resolve_analysis_workers(configured=None, cpu_count=None, total_memory=None):
+def resolve_analysis_workers(configured=None, cpu_count=None, total_memory=None, graphics_card=False):
     """Photos, or frames of a video, to analyze at once.
 
     0, None, or a negative value means auto. Measured on photos: with 4
     processor threads a second worker gains nothing, with 8 three workers are
-    about twice as fast, and past 8 workers nothing more is gained. Each may
-    need 1 GB for a large photo, on top of 4 GB for the models and the rest of
-    the PC.
+    about twice as fast, and past 8 workers nothing more is gained. A graphics
+    card takes over enough work for 3 and 6. Each worker may need 1 GB for a
+    large photo, on top of 4 GB for the models and the rest of the PC.
     """
     try:
         if configured and int(configured) > 0:
@@ -42,7 +42,8 @@ def resolve_analysis_workers(configured=None, cpu_count=None, total_memory=None)
     cores = cpu_count if cpu_count is not None else (os.cpu_count() or 2)
     memory = total_memory if total_memory is not None else psutil.virtual_memory().total
     # Rounded, since a PC sold with 8 GB reports a little less.
-    return max(1, min(8, cores // 2 - 1, round(memory / 1024 ** 3) - 4))
+    workers = cores * 3 // 4 if graphics_card else cores // 2 - 1
+    return max(1, min(8, workers, round(memory / 1024 ** 3) - 4))
 
 
 def load_settings():
@@ -60,6 +61,9 @@ def load_settings():
         # Photos to analyze at once. 0 picks a number that suits the PC. Takes
         # effect on restart.
         "ANALYSIS_WORKERS": 0,
+        # Run the models on an NVIDIA graphics card if there is one. See
+        # analyzer/graphics_card.py. Takes effect on restart.
+        "USE_GPU": True,
         # Description search model size: off, light, standard, or large. See
         # analyzer/embeddings.py. Takes effect on restart.
         "EMBEDDING_SEARCH": "standard",
@@ -93,4 +97,3 @@ NETWORK_SCAN_DIR = settings["NETWORK_SCAN_DIR"]
 TESSERACT_PATH = settings.get("TESSERACT_PATH")
 
 ANALYSIS_THREADS = resolve_analysis_threads(settings.get("ANALYSIS_THREADS"))
-ANALYSIS_WORKERS = resolve_analysis_workers(settings.get("ANALYSIS_WORKERS"))

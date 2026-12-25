@@ -30,6 +30,11 @@ def test_the_number_of_workers_fits_the_pc(cpus, memory_gb, expected):
     assert resolve_analysis_workers(0, cpus, memory_gb * GB) == expected
 
 
+@pytest.mark.parametrize("cpus, memory_gb, expected", [(2, 32, 1), (4, 32, 3), (8, 32, 6), (24, 64, 8), (24, 6, 2)])
+def test_a_graphics_card_leaves_room_for_more_workers(cpus, memory_gb, expected):
+    assert resolve_analysis_workers(0, cpus, memory_gb * GB, graphics_card=True) == expected
+
+
 def test_a_configured_number_of_workers_is_used():
     assert resolve_analysis_workers(6, 4, 4 * GB) == 6
     assert resolve_analysis_workers("two", 8, 32 * GB) == 3

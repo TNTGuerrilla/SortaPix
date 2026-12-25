@@ -21,6 +21,7 @@ from analyzer.tag_scores import collect_detections, merge_scores
 from analyzer import embeddings
 from analyzer import semantic_tags
 from analyzer import activity
+from analyzer import graphics_card
 from analyzer.media_frames import is_video_path, iter_video_frames
 from analyzer.identities import UNNAMED_LABEL_PATTERN, registry as identity_registry
 from analyzer.registry import models as model_registry
@@ -34,13 +35,13 @@ from utils.download import download_if_missing
 from utils.image import (save_identity, save_identity_reference, iter_identity_crops,
                          read_crop, read_identity_embedding, embedding_path_for, write_embedding,
                          PEOPLE_DIR, PERMANENT_MEDIA_DIR)
-from config import ANALYSIS_THREADS, ANALYSIS_WORKERS
+from config import ANALYSIS_THREADS, resolve_analysis_workers, settings
 
 torch.set_num_threads(ANALYSIS_THREADS)
 cv2.setNumThreads(ANALYSIS_THREADS)
-print(f"[PERF] Analyzing {ANALYSIS_WORKERS} at once, each capped at {ANALYSIS_THREADS} threads.")
 
-pool = WorkerPool(ANALYSIS_WORKERS)
+pool = WorkerPool(resolve_analysis_workers(settings.get("ANALYSIS_WORKERS"), graphics_card=graphics_card.in_use()))
+print(f"[PERF] Analyzing {pool.size} at once, each capped at {ANALYSIS_THREADS} threads.")
 # One thread each to read videos frame by frame, for the pool to analyze. Apart
 # from each other, so an upload does not wait for every video in a scan.
 _scanned_videos = ThreadPoolExecutor(1, thread_name_prefix="scanned-video")
@@ -85,12 +86,21 @@ def _load_yolo():
         ) from e
 
     model = YOLO(str(weights))
+    # A second copy, because Ultralytics moves a model rather than copying it.
+    card_model = YOLO(str(weights)) if graphics_card.in_use() else None
+
+    def detect(image, **options):
+        # Told where to run each time: on its own, it uses any card it sees.
+        return graphics_card.run(
+            lambda: [found.cpu() for found in card_model(image, device=graphics_card.CARD, **options)],
+            lambda: model(image, device="cpu", **options))
+
     # A class whose name does not match would be dropped without a word.
     unknown = sorted(set(labels) - set(model.names.values()))
     if unknown:
         raise RuntimeError(f"{LABELS_PATH} does not fit {DETECTOR_WEIGHTS}: it has no {unknown[:5]}")
     print(f"[YOLO] Loaded {len(labels)} classes.")
-    return model, labels
+    return detect, labels
 
 
 def load_identities(models, registry):
@@ -239,7 +249,7 @@ def _load_scene():
     scene_model = models.resnet18(weights=None, num_classes=365)
     checkpoint = torch.load(str(PLACES_MODEL), map_location="cpu", weights_only=True)
     scene_model.load_state_dict({k.replace("module.", ""): v for k, v in checkpoint["state_dict"].items()}, strict=False)
-    scene_model.eval()
+    scene_model = graphics_card.place(scene_model.eval())
 
     with open(PLACES_LABELS, "r") as f:
         scene_classes = [line.strip().split(" ")[0][3:] for line in f]

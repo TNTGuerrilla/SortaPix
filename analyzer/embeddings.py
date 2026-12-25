@@ -12,6 +12,7 @@ import threading
 
 import numpy as np
 
+from analyzer import graphics_card
 from analyzer.registry import models as model_registry
 from config import settings
 
@@ -157,7 +158,7 @@ def _load_image_model():
 
 def load_image_tower(value):
     model, preprocess = _build(value, keep="image")
-    return {"model": model, "preprocess": preprocess, "name": MODEL_SPECS[value][2]}
+    return {"model": graphics_card.place(model), "preprocess": preprocess, "name": MODEL_SPECS[value][2]}
 
 
 model_registry.register(REGISTRY_NAME, _load_image_model)

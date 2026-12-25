@@ -269,6 +269,7 @@ def test_the_size_is_fixed_as_soon_as_the_image_load_starts(setting, monkeypatch
         return object(), object()
 
     monkeypatch.setattr(embeddings, "_build", build)
+    monkeypatch.setattr(embeddings.graphics_card, "place", lambda model: model)
     embeddings._load_image_model()
     assert seen["active"] == "light"
     assert embeddings.active_setting() == "light"
@@ -294,6 +295,7 @@ def test_settings_page_selects_the_normalized_size(monkeypatch, stored, selected
     monkeypatch.setattr(api, "settings", fake)
     monkeypatch.setattr(embeddings, "settings", fake)
     page = TestClient(api.app).get("/settings").text
+    page = page[page.index('id="embedding_search"'):page.index('id="use_gpu"')]
     chosen = re.findall(r'<option value="(\w+)"\s+selected', page)
     assert chosen == [selected]
     assert "Large (slowest, needs 7 GB or more of RAM)" in page

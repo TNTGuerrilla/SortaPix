@@ -86,6 +86,16 @@
         </div>
 
         <div class="form-group">
+            <label for="use_gpu" style="display: block; margin-bottom: 8px; font-weight: 500; color: var(--text-secondary);">Graphics Card</label>
+            <select id="use_gpu" name="use_gpu"
+                style="width: 100%; background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px; padding: 12px; color: var(--text-primary);">
+                <option value="yes"{% if use_gpu %} selected{% endif %}>Use it if possible</option>
+                <option value="no"{% if not use_gpu %} selected{% endif %}>Do not use it</option>
+            </select>
+            <p style="margin-top: 8px; font-size: 13px; color: var(--text-muted);">An NVIDIA card speeds up the analysis of new photos and videos. Takes effect after restarting SortaPix. {{ gpu_status }}</p>
+        </div>
+
+        <div class="form-group">
             <label for="allowed_hosts" style="display: block; margin-bottom: 8px; font-weight: 500; color: var(--text-secondary);">Your Own Web Addresses</label>
             <input type="text" id="allowed_hosts" name="allowed_hosts" value="{{ allowed_hosts }}"
                 placeholder="e.g. photos.example.com"

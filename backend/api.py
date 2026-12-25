@@ -355,12 +355,14 @@ def embedding_status():
 
 @app.get("/settings", response_class=HTMLResponse)
 def get_settings(request: Request):
+    from analyzer import graphics_card
     from analyzer.embeddings import current_setting
 
     # The normalized value, so a hand-edited "Standard" still selects Standard
     # rather than falling back to the first option, Off.
     return templates.TemplateResponse(request, "settings.html", {
         "request": request, "settings": settings, "embedding_size": current_setting(),
+        "use_gpu": settings.get("USE_GPU", True) is not False, "gpu_status": graphics_card.status(),
         "allowed_hosts": ", ".join(parse_hosts(settings.get("ALLOWED_HOSTS"))), "login_on": auth.is_on()})
 
 @app.post("/settings")
@@ -372,6 +374,7 @@ def update_settings(
     scan_dir: str = Form(...),
     tesseract_path: str = Form(None),
     embedding_search: str = Form(None),
+    use_gpu: str = Form(None),
     allowed_hosts: str = Form(None),
 ):
     new_settings = dict(settings)
@@ -386,6 +389,8 @@ def update_settings(
     from analyzer.embeddings import MODEL_SPECS
     if embedding_search in ({"off"} | set(MODEL_SPECS)):
         new_settings["EMBEDDING_SEARCH"] = embedding_search
+    if use_gpu in ("yes", "no"):
+        new_settings["USE_GPU"] = use_gpu == "yes"
     save_settings(new_settings)
     return RedirectResponse(url="/settings", status_code=303)
 
