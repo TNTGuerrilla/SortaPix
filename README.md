@@ -41,13 +41,17 @@ The web interface allows users to upload, search, organize, and manage media fil
 
 - Actions per photo or video (rename, show details, hide, view similar, add to album, show in folder). None of them changes the file
 
+- A name and password for each person. Everyone shares the same library, but can hide photos and people just for themselves
+
+- Deleting files, only for the users you allow it, with 30 days to change your mind
+
 - Metadata viewer with file properties, EXIF info, and location
 
 - Album and profile pages for browsing and organizing people and collections
 
 - A library of any number of folders, also on a NAS or other computer, with a checkbox for each subfolder
 
-- Settings page for the description search model size, updates, the login, and your own web addresses
+- Settings page for the description search model size, updates, users, and your own web addresses
 
 - Toggleable light/dark theme persists between sessions/per device.
 
@@ -178,9 +182,9 @@ You should see the SortaPix homepage. To open it when you are away from home, se
 
 ## Folders
 
-SortaPix never moves, renames, changes or deletes the photos and videos in your folders. It only remembers where they are, and what it found out about them. The one thing it adds are the files you upload.
+SortaPix does not move, rename, change or delete the photos and videos in your folders. It only remembers where they are, and what it found out about them. There are two exceptions: it adds the files you upload, and a user you allow it can [delete files](#deleting-files).
 
-- **Add Folder** works for folders on this computer, a USB drive, or a NAS or other computer (`\\NAS\Photos`, or its drive letter). SortaPix first shows its subfolders, all ticked, so that you can untick the ones you do not want. Nothing is added before you press "Add". Keep the other computer on, or its photos cannot be opened. From another device, adding a folder needs the [login](#login) to be on, since anyone on your network could look into any folder of your computer otherwise.
+- **Add Folder** works for folders on this computer, a USB drive, or a NAS or other computer (`\\NAS\Photos`, or its drive letter). SortaPix first shows its subfolders, all ticked, so that you can untick the ones you do not want. Nothing is added before you press "Add". Keep the other computer on, or its photos cannot be opened. From another device, adding a folder needs the [login](#users) to be on, since anyone on your network could look into any folder of your computer otherwise.
 - **The checkboxes** say what is included. Unticking a subfolder hides its photos, and ticking it brings them back. To include only some subfolders, untick the folder itself, then tick those.
 - **Rescan** looks for new, changed and missing files in the chosen folder. All folders are scanned every hour, too.
 - **Use for uploads** sends new uploads to the chosen folder. Until you choose one, they go to a folder named "SortaPix" in your Pictures, or in your home folder if OneDrive copies your Pictures to the cloud.
@@ -191,9 +195,17 @@ SortaPix never moves, renames, changes or deletes the photos and videos in your 
 
 `python main.py scan "D:/photos"` adds and scans a folder from the terminal.
 
-**Hiding:** "Hide" in the options menu takes a photo out of view for everyone, and "Hide" on a person's page takes them off the People page. The Hidden page brings both back. It also lists photos whose files are missing.
+**Hiding:** "Hide" in the options menu takes a photo out of view, and "Hide" on a person's page takes them off the People page. When you are signed in, both are only for you, and nobody else can tell. "Hide for everyone" is there too. The Hidden page brings both back. It also lists photos whose files are missing.
 
 **Erasing:** SortaPix keeps what it knows about the photos of folders you remove or untick, so that they can come back. To erase that for good, stop SortaPix and run `python main_web.py --erase` in the project folder. It shows what would go, asks first, and never touches the photos.
+
+### Deleting files
+
+Nobody can delete files until you allow it. Turn on the [users](#users), run `python main_web.py --users` on the computer that runs SortaPix, and choose who may. They then find "Delete file" in the options menu, and "Delete files" when several photos are selected.
+
+A deleted file moves to a folder named `.sortapix-trash` at the top of its folder, so it stays on the same drive. For 30 days, "Restore" on the Hidden page puts it back where it was, with its tags, people and albums. After that, SortaPix erases the file and everything it knows about it. This only happens while SortaPix runs, the folder is on your list, and its drive is connected.
+
+SortaPix refuses to delete a file that has changed since the last scan, or that is in the folder only through a link.
 
 ## Opening SortaPix from other places
 
@@ -207,27 +219,28 @@ These addresses work without any setup:
 
 **With your own domain name,** for example through Cloudflare, open `http://localhost:8000/settings` on the computer that runs SortaPix, type the name (such as `photos.example.com`) under "Your Own Web Addresses", and save. It works right away. SortaPix refuses names it does not know, because a harmful website could otherwise pose as SortaPix and reach your photos. Entering `*` accepts every name and turns this protection off. The setting is stored as `ALLOWED_HOSTS` in `data/config.json`.
 
-**Warning:** The login is off until you turn it on. Without it, anyone who can open SortaPix's address can see your photos and change their tags, people, and albums, so turn it on before you use a public address.
+**Warning:** The login is off until you add the first user. Without it, anyone who can open SortaPix's address can see your photos and change their tags, people, and albums, so add one before you use a public address.
 
-## Login
+## Users
 
-SortaPix can ask every device for one shared password. To turn this on:
+Each person can have a name and password of their own. Everyone shares the same photos, tags, people and albums, and may change all of them. To begin:
 
-1. Open "Settings" and choose "Turn on the login".
-2. On the computer that runs SortaPix, open `data/password-reset-code.txt` in the SortaPix folder. The code in it is also shown in the terminal. It proves that the library is yours, and works for 15 minutes.
-3. Type the code and choose a password of at least 8 characters.
+1. On the computer that runs SortaPix, open "Settings" in the browser window that SortaPix opened, and choose "Add the first user". This turns the login on, so every device then asks for a name and password.
+2. Add the others there, too. Everyone can change their own password under "Settings".
 
-Each device then stays signed in for 30 days. "Settings" also has buttons to sign out, set a new password, and turn the login off.
+With "Remember this device", a device stays signed in for 30 days, and otherwise for 8 hours.
 
-**Forgot the password?** Choose "Forgot password?" on the sign-in page and follow the same steps, or run `python main_web.py --reset-password` in the project folder. Both sign out every device.
+**On the computer that runs SortaPix,** `python main_web.py --users` in the project folder does everything that could lock someone out or let someone in: reset a forgotten password, remove a user or bring them back, let someone delete files, sign someone in by itself on this computer, and turn the login off or on. Nothing of this can be done from another device.
 
-After five wrong passwords, SortaPix makes that visitor wait, longer each time. On a plain `http://` address, someone who can record the traffic on your network could read the password, so use `https://` or a VPN app outside your home.
+After five wrong passwords for a name, SortaPix makes that visitor wait, longer each time.
+
+**What the login does not protect:** your photos are ordinary files, so whoever can open their folder can see them without SortaPix, also the hidden ones and those in the trash folder. Whoever uses the computer that runs SortaPix can give themselves a password. On a plain `http://` address, someone who can record the traffic on your network could read your password, so use `https://` or a VPN app outside your home.
 
 ## Updating
 
 "Settings" shows which version you have, and whether there is a newer one. SortaPix asks GitHub once a week, which sends nothing about you or your photos, and you can turn that off there. All versions are listed on the [releases page](https://github.com/TNTGuerrilla/SortaPix/releases).
 
-**To install a new version,** open "Settings" and press "Install". This needs the [login](#login) to be on, since anyone on your network could press the button otherwise. SortaPix then:
+**To install a new version,** open "Settings" and press "Install". This needs the [login](#users) to be on, since anyone on your network could press the button otherwise. SortaPix then:
 
 1. Downloads the new version and compares it with the checksum that GitHub publishes for it.
 2. Installs changed Python packages beside the current ones. This needs free space, about 3 GB, or 10 GB with graphics card support, and keeps whichever of the two you have.
