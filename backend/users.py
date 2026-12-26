@@ -9,6 +9,7 @@ import hmac
 import json
 import os
 import secrets
+import stat
 import threading
 import time
 import unicodedata
@@ -56,16 +57,31 @@ def _open_private(path):
     except FileNotFoundError:
         pass
     handle = os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8")
-    _leave_to_owner(path)
+    _leave_to_owner(handle, path)
     return handle
 
 
-def _leave_to_owner(path):
+def _leave_to_owner(handle, path):
     """With sudo, a file made here would be root's, and SortaPix itself could not
-    read it any more. It goes to whoever has the folder."""
+    read it any more. It goes to whoever has the folder. Only the open file
+    itself, or a link put there could give away any file of root's."""
     if os.name != "nt" and os.geteuid() == 0:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise Problem(f"This should be a plain file, but is a link: {path}")
         folder = os.stat(os.path.dirname(path))
-        os.chown(path, folder.st_uid, folder.st_gid)
+        os.fchown(handle.fileno(), folder.st_uid, folder.st_gid)
+
+
+def _open_lock(path):
+    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    handle = os.fdopen(os.open(path, flags, 0o600), "r+b")
+    try:
+        _leave_to_owner(handle, path)
+    except BaseException:
+        handle.close()
+        raise
+    return handle
 
 
 def save_private(path, value):
@@ -148,8 +164,7 @@ def _alone():
     """Keep other threads and programs from changing the file meanwhile."""
     with _lock:
         os.makedirs(os.path.dirname(FILE), exist_ok=True)
-        with open(f"{FILE}.lock", "a+b") as handle:
-            _leave_to_owner(f"{FILE}.lock")
+        with _open_lock(f"{FILE}.lock") as handle:
             until = time.monotonic() + PATIENCE_SEC
             while not _hold(handle):
                 if time.monotonic() > until:
