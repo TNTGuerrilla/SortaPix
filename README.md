@@ -302,7 +302,10 @@ Face embeddings from different recognizers cannot be compared. On the first star
 - Leaflet.heat 0.2.0 (`static/leaflet-heat.js`) - BSD-2-Clause, (c) 2014 Vladimir Agafonkin (`static/licenses/leaflet-heat.txt`)
 - MapLibre GL JS 5.24.2 (`static/maplibre-gl.js`, `static/maplibre-gl.css`) - BSD-3-Clause, (c) 2023 MapLibre contributors, (c) 2020 Mapbox, with parts by others (`static/licenses/maplibre-gl.txt`)
 - MapLibre GL Leaflet 0.1.4 (`static/leaflet-maplibre-gl.js`) - ISC, (c) 2021 MapLibre contributors, (c) 2014 Mapbox (`static/licenses/leaflet-maplibre-gl.txt`)
-- Cropper.js 1.6.1 (`static/cropper.min.css`) - MIT, (c) 2015-present Chen Fengyuan
+- Cropper.js 1.6.1 (`static/cropper.min.js`, `static/cropper.min.css`) - MIT, (c) 2015-present Chen Fengyuan (`static/licenses/cropper.txt`)
+- Roboto (`static/fonts/roboto-*.woff2`) - SIL Open Font License 1.1, (c) 2011 The Roboto Project Authors (`static/licenses/roboto.txt`)
+- Google Sans (`static/fonts/google-sans-*.woff2`) - SIL Open Font License 1.1, (c) 2025 The Google Sans Project Authors (`static/licenses/google-sans.txt`)
+- Material Symbols, only the icons in use (`static/fonts/material-symbols-outlined.ttf`) - Apache-2.0, (c) Google LLC (`static/licenses/material-symbols.txt`)
 - Open Images V7 class list (`tools/vocabulary/oidv7-class-descriptions-boxable.csv`), from which the detector vocabulary is derived - (c) Google LLC, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
 
 ## Disclaimer
