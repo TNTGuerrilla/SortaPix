@@ -105,7 +105,7 @@ async def subfolders(path: str = Body(embed=True)):
     except ValueError:
         return _refuse(NOT_LISTED, 403)
     if folder.state == folders.READY:
-        found = await _ask_disk(survey.subfolders, path)
+        found = await _ask_disk(survey.subfolders, path, folder.path)
         if found is None:
             return _refuse(CANNOT_OPEN)
     else:
@@ -196,7 +196,7 @@ def comparison(folder_id: int):
     return relocate.progress(folder_id) or _refuse("Nothing has been compared yet.", 404)
 
 
-@router.post("/api/folders/{folder_id}/move")
+@router.post("/api/folders/{folder_id}/move", dependencies=[Depends(only_trusted)])
 async def move(folder_id: int):
     if scanner.is_busy(folder_id):
         return _refuse("This folder is being scanned. Try again when that is done.")

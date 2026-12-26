@@ -6,6 +6,7 @@ import stat
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 
 import config
 import launcher
@@ -133,9 +134,25 @@ def walk(top, rules):
     return files, unreadable
 
 
-def subfolders(path):
-    """[(path, whether it has subfolders too)] by name, without those that a
-    scan skips. Raises OSError."""
+def _behind_link(path, listed):
+    """Whether the way from a listed folder to a place in it goes through a
+    link, and so out of the folder. The listed folder may be a link itself."""
+    for place in folders.and_above(path):
+        if folders.key(place) == folders.key(listed):
+            return False
+        try:
+            if _is_link(Path(place), os.lstat(place)):
+                return True
+        except OSError:
+            pass  # not there
+    return False
+
+
+def subfolders(path, listed):
+    """[(path, whether it has subfolders too)] by name for a place in a listed
+    folder, without those that a scan skips. Raises OSError."""
+    if _behind_link(path, listed):
+        return []
     own = _own_folders()
     if own.intersection(folders.and_above(folders.key(path))):
         return []
@@ -292,6 +309,9 @@ def survey(folder, start=None):
     if not folders.opens(folder.path):
         folders.set_state(folder.id, folders.AWAY)
         return Survey(state=folders.AWAY)
+
+    if _behind_link(top, folder.path):
+        return Survey()
 
     # Before the walk, so that a photo stored meanwhile is not taken for missing.
     inside = find_rows(*folders.under(top))

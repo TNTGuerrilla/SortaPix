@@ -316,6 +316,17 @@ def test_the_routes(client, scans, photo_library, folder, new_place):
     assert client.post(f"{base}/move").status_code == 400, "a comparison counts once"
 
 
+def test_without_a_login_only_this_computer_moves_a_folder(client, photo_library, folder, new_place):
+    from fastapi.testclient import TestClient
+
+    photo_library.add("a.jpg")
+    shutil.copytree(photo_library.folder, new_place)
+    compared(folder.id, new_place)
+    assert TestClient(client.app).post(f"/api/folders/{folder.id}/move").status_code == 403
+    assert folders.listed()[0].path == folder.path
+    assert client.post(f"/api/folders/{folder.id}/move").status_code == 200
+
+
 def test_a_folder_that_is_being_scanned_is_not_moved(client, photo_library, folder, new_place, monkeypatch):
     photo_library.add("a.jpg")
     shutil.copytree(photo_library.folder, new_place)

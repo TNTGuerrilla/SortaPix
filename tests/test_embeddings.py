@@ -299,7 +299,7 @@ def test_settings_page_selects_the_normalized_size(monkeypatch, stored, selected
     chosen = re.findall(r'<option value="(\w+)"\s+selected', page)
     assert chosen == [selected]
     assert "Large (slowest, needs 7 GB or more of RAM)" in page
-    assert "Off removes the search index" in page
+    assert "Off removes what was prepared" in page
 
 
 class FakeRegistry:

@@ -377,6 +377,38 @@ def test_links_are_not_followed(photo_library, folder, tmp_path):
     assert names(survey(folder).new, photo_library) == ["a.jpg"]
 
 
+def test_nobody_gets_out_of_a_folder_through_a_link(photo_library, folder, tmp_path):
+    """A place behind a link looks as if it were in the folder."""
+    outside = tmp_path / "outside"
+    (outside / "deeper").mkdir(parents=True)
+    shutil.copy2(photo_library.write("a.jpg"), outside / "deeper" / "b.jpg")
+    link = photo_library.folder / "link"
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(outside), str(link))
+    else:
+        link.symlink_to(outside)
+    for place in (link, link / "deeper"):
+        assert survey(folder, place).new == []
+        assert surveying.subfolders(str(place), folder.path) == []
+    assert surveying.subfolders(folder.path, folder.path) == []
+
+
+def test_a_listed_folder_may_be_a_link_itself(photo_library, tmp_path):
+    outside = tmp_path / "outside"
+    (outside / "deeper").mkdir(parents=True)
+    shutil.copy2(photo_library.write("a.jpg"), outside / "deeper" / "b.jpg")
+    link = tmp_path / "link"
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(str(outside), str(link))
+    else:
+        link.symlink_to(outside)
+    linked = folders.get(folders.add(link)["id"])
+    assert survey(linked).new == [str(link / "deeper" / "b.jpg")]
+    assert survey(linked, link / "deeper").new == [str(link / "deeper" / "b.jpg")]
+
+
 def test_unticked_folders_are_not_opened(photo_library, folder, failing):
     for name in ("in", "out", "part/in", "part/out"):
         photo_library.write(f"{name}/a.jpg")

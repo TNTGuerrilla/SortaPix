@@ -15,7 +15,7 @@
 <div class="settings-card" style="background: var(--bg-secondary); border: 1px solid var(--wireframe); border-radius: 16px; padding: 32px; max-width: 800px;">
     <form method="post" action="/settings" style="display: flex; flex-direction: column; gap: 24px;">
         <div class="form-group">
-            <label style="display: block; margin-bottom: 8px; font-weight: 500; color: var(--text-secondary);">Tesseract Path (OCR)</label>
+            <label style="display: block; margin-bottom: 8px; font-weight: 500; color: var(--text-secondary);">Tesseract, the program that reads the text in photos</label>
             <div style="display: flex; gap: 8px;">
                 <input type="text" id="tesseract_path" name="tesseract_path" value="{{ settings.get('TESSERACT_PATH') or '' }}"
                     placeholder="e.g. C:\Program Files\Tesseract-OCR\tesseract.exe"
@@ -36,7 +36,7 @@
                 <option value="{{ value }}" {% if embedding_size == value %}selected{% endif %}>{{ label }}</option>
                 {% endfor %}
             </select>
-            <p style="margin-top: 8px; font-size: 13px; color: var(--text-muted);">Search by describing a photo, in any language. Takes effect after restarting SortaPix. Changing the size rebuilds the search index in the background. Off removes the search index; SortaPix then loads only the Light size, to tag your photos.</p>
+            <p style="margin-top: 8px; font-size: 13px; color: var(--text-muted);">Search by describing a photo, in any language. Takes effect after restarting SortaPix. After a change of size, SortaPix prepares all photos again in the background. Off removes what was prepared; SortaPix then loads only the Light size, to tag your photos.</p>
         </div>
 
         <div class="form-group">
