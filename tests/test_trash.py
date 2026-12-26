@@ -105,19 +105,20 @@ def test_a_copy_that_turns_up_is_a_new_photo(photo_library, folder):
 
 def test_deleting_during_a_scan(photo_library, folder, monkeypatch):
     """The scan has read the library, but not yet the folder."""
-    media_id = photo_library.add("a.jpg")
-    copy = photo_library.folder / "copy.jpg"
-    shutil.copy2(photo_library.folder / "a.jpg", copy)
+    ids = [photo_library.add("a.jpg"), photo_library.add("b.jpg")]
+    # Of one, there is a copy that the scan could take for the photo itself.
+    shutil.copy2(photo_library.folder / "a.jpg", photo_library.folder / "copy.jpg")
     real = survey.walk
 
     def walk(*args):
-        trash.delete(media_id)
+        for media_id in ids:
+            trash.delete(media_id)
         return real(*args)
 
     monkeypatch.setattr(survey, "walk", walk)
     survey.survey(folder)
-    row = photo_library.row(media_id)
-    assert row["Missing_Since"] is None and folders.trash_parts(row["Path"]) and os.path.exists(row["Path"])
+    for row in map(photo_library.row, ids):
+        assert row["Missing_Since"] is None and folders.trash_parts(row["Path"]) and os.path.exists(row["Path"])
 
 
 def test_restoring_overwrites_nothing(photo_library, folder):
