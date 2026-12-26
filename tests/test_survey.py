@@ -71,6 +71,20 @@ def test_a_known_file_is_not_opened(photo_library, folder, monkeypatch, untouche
     assert names(found.new, photo_library) == ["another size.jpg"]
 
 
+def test_a_new_file_is_not_opened_when_photos_of_its_size_are_in_their_places(photo_library, folder, tmp_path,
+                                                                             monkeypatch):
+    """Some cameras round the size of their files, so that many are the same."""
+    known(photo_library, "a.jpg")
+    other = tmp_path / "other"
+    other.mkdir()
+    folders.add(other)
+    (other / "b.jpg").write_bytes((photo_library.folder / "a.jpg").read_bytes()[::-1])
+    db.insert_metadata(other / "b.jpg", {})
+    (photo_library.folder / "new.jpg").write_bytes((other / "b.jpg").read_bytes()[1:] + b"x")
+    monkeypatch.setattr(surveying, "fingerprint", lambda path: pytest.fail(f"read {path}"))
+    assert names(survey(folder).new, photo_library) == ["new.jpg"]
+
+
 def test_a_new_date_alone_is_only_stored(photo_library, folder):
     media_id = known(photo_library, "a.jpg")
     touch(photo_library.folder / "a.jpg")

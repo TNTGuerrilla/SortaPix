@@ -333,19 +333,15 @@ def survey(folder, start=None):
     # One in a folder that is not ticked was not looked for.
     gone = [row for row in at_place.gone if not row.excluded]
     known = {row.id for row in inside if not row.excluded}
-    by_size, elsewhere, candidates = _rows_by_size({file.size for file in unknown}), {}, []
-    for file in unknown:
-        rows = by_size.get(file.size)
-        content = content_of(file) if rows else None
-        if content is None:
-            continue
-        candidates.append((file, content))
-        for row in rows:
-            if row.fingerprint == content and row.id not in known:
-                elsewhere[row.id] = row
     reachable = {}
-    lost_elsewhere = [row for row in elsewhere.values() if _is_gone(row, rules, reachable)]
-    moved = match_moved(candidates, differs, gone + lost_elsewhere)
+    lost = gone + [row for rows in _rows_by_size({file.size for file in unknown}).values() for row in rows
+                   if row.id not in known and _is_gone(row, rules, reachable)]
+    # A new file is read only if it may be one of those that lost their place.
+    # Many can have the same size, as some cameras round it.
+    sizes = {row.size for row in [*lost, *(row for _file, _content, row in differs)]}
+    candidates = [(file, content) for file in unknown
+                  if file.size in sizes and (content := content_of(file)) is not None]
+    moved = match_moved(candidates, differs, lost)
 
     result = Survey(online_only=at_place.online_only)
     result.new = [file.path for file in unknown if file.path not in moved]
