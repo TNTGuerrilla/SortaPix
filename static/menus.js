@@ -23,7 +23,8 @@ function setUpMenu(button, menu) {
     menu.addEventListener("click", event => {
         if (event.target.closest("[data-scan]")) set(false);
     });
-    document.addEventListener("keydown", event => {
+    // On the window, so before anything else that Escape would close.
+    window.addEventListener("keydown", event => {
         if (!isOpen() || event.key !== "Escape") return;
         event.stopImmediatePropagation(); // one Escape closes one thing
         set(false);

@@ -21,8 +21,8 @@
         </div>
         <fieldset class="account-colors">
             <legend>Color{% if has_picture %} behind the letter, for when you have no picture{% endif %}</legend>
-            {% for color in colors %}
-            <input type="radio" name="color" value="{{ color }}" aria-label="Color {{ loop.index }}" style="background-color: {{ color }};" {% if color == user.color %}checked{% endif %}>
+            {% for color, name in colors.items() %}
+            <input type="radio" name="color" value="{{ color }}" aria-label="{{ name }}" style="background-color: {{ color }};" {% if color == user.color %}checked{% endif %}>
             {% endfor %}
         </fieldset>
     </section>

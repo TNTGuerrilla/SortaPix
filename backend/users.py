@@ -23,7 +23,9 @@ SCRYPT_COST = {"n": 2 ** 15, "r": 8, "p": 3}
 SCRYPT_MEMORY = 128 * 1024 * 1024
 
 # Behind the letter of someone without a picture. The letter is dark.
-COLORS = ("#19CFFF", "#7ED957", "#FFB74D", "#FF8A80", "#CE93D8", "#9FA8DA", "#4DD0B1", "#F48FB1", "#FFD54F", "#BCAAA4")
+COLOR_NAMES = {"#19CFFF": "Blue", "#7ED957": "Green", "#FFB74D": "Orange", "#FF8A80": "Red", "#CE93D8": "Purple",
+               "#9FA8DA": "Lavender", "#4DD0B1": "Teal", "#F48FB1": "Pink", "#FFD54F": "Yellow", "#BCAAA4": "Brown"}
+COLORS = tuple(COLOR_NAMES)
 
 REMEMBERED_SECONDS = 30 * 24 * 60 * 60
 SHORT_SECONDS = 8 * 60 * 60
@@ -101,9 +103,14 @@ def save_private(path, value):
 
 def put_in_place(temporary, path):
     """Replace a file by a complete new one."""
+    once_free(lambda: os.replace(temporary, path))
+
+
+def once_free(change):
+    """Change a file that another program may be reading for a moment."""
     for attempt in range(10):
         try:
-            os.replace(temporary, path)
+            change()
             break
         except PermissionError:  # Windows, while another program reads it
             if attempt == 9:

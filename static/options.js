@@ -142,11 +142,11 @@ function takeAway(chosen, ids) {
         window.dispatchEvent(new CustomEvent("tiles-changed", { detail: change }));
     };
     tidy(-gone);
-    viewerMovesOn(ids);
+    const move = viewerMovesOn(ids);
     return () => {
         swapped.forEach(([tile, instead]) => instead.replaceWith(tile));
         tidy(gone);
-        viewerGoesBackTo(ids[0]);
+        viewerGoesBack(move);
     };
 }
 

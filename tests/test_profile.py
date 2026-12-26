@@ -1,6 +1,8 @@
 """What each user may choose for themselves: a picture, or a letter on a color."""
 import io
 import json
+import os
+import struct
 
 import pytest
 from PIL import Image
@@ -160,3 +162,27 @@ def test_without_a_login_there_is_nothing_to_change(browser, anna):
     assert browser.post("/account/picture/remove").status_code == 403
     assert browser.post("/account/color", data={"color": users.COLORS[0]}).status_code == 403
     assert browser.get(f"/user_picture/{anna.id}").status_code == 404
+
+
+def test_whatever_a_damaged_picture_does_is_a_plain_refusal(browser, monkeypatch):
+    def fails(*args, **options):
+        raise struct.error("unpack requires a buffer of 4 bytes")
+
+    monkeypatch.setattr(profile.Image, "open", fails)
+    answer = send(browser, b"damaged")
+    assert answer.status_code == 400 and "not a picture" in answer.json()["error"]
+
+
+def test_a_picture_that_is_being_read_can_be_removed(browser, monkeypatch):
+    send(browser, photo())
+    remove, tries = os.remove, []
+
+    def busy_at_first(path):
+        tries.append(path)
+        if len(tries) < 3:
+            raise PermissionError("in use")
+        remove(path)
+
+    monkeypatch.setattr(profile.os, "remove", busy_at_first)
+    assert browser.post("/account/picture/remove").status_code == 200
+    assert len(tries) == 3 and profile.picture_version(users.everyone()[0].id) is None

@@ -2,10 +2,10 @@
 document.addEventListener("DOMContentLoaded", () => {
     const file = document.getElementById("picture-file");
 
-    async function send(address, form) {
+    async function send(address, form, done = () => location.reload()) {
         try {
             const response = await fetch(address, { method: "POST", body: form });
-            if (response.ok) return location.reload();
+            if (response.ok) return done();
             const answer = await response.json().catch(() => ({}));
             customAlert(answer.error || "This could not be saved.", "Account");
         } catch (error) {
@@ -26,6 +26,8 @@ document.addEventListener("DOMContentLoaded", () => {
         }, () => URL.revokeObjectURL(address));
     });
     document.querySelectorAll('input[name="color"]').forEach(choice => {
-        choice.addEventListener("change", () => send("/account/color", new URLSearchParams({ color: choice.value })));
+        choice.addEventListener("change", () => send("/account/color", new URLSearchParams({ color: choice.value }), () => {
+            document.querySelectorAll(".avatar").forEach(avatar => { avatar.style.backgroundColor = choice.value; });
+        }));
     });
 });

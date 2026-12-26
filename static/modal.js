@@ -39,23 +39,49 @@ function showModal(id, isVideo, options = {}) {
     renderModalContent(currentGallery.tiles[currentGallery.currentIndex] || { id, name: "", video: isVideo }, options);
 }
 
-// These photos left the page. If one of them is open, go to the next one.
-function viewerMovesOn(ids) {
-    if (!currentGallery.shown || !ids.includes(currentGallery.shown.id)) return;
-    readTiles();
-    currentGallery.currentIndex = Math.min(currentGallery.currentIndex, currentGallery.tiles.length - 1);
-    const media = currentGallery.tiles[currentGallery.currentIndex];
-    if (media) renderModalContent(media, currentGallery.options);
-    else closeModal();
+// Which tile has this photo, itself or in its stack: the nearest one to
+// `near`, since a page can show a photo more than once. Or -1.
+function findTile(id, near) {
+    const distance = i => Math.abs(i - near);
+    return currentGallery.tiles.reduce((best, tile, i) =>
+        [tile, ...tile.stack].some(media => media.id === id) && (best < 0 || distance(i) < distance(best)) ? i : best, -1);
 }
 
-// A photo is on the page again. An open viewer shows it.
-function viewerGoesBackTo(id) {
-    if (!currentGallery.shown) return;
+// The tiles of the page changed: find the open photo among them again.
+function refreshTiles() {
+    const { shown, currentIndex } = currentGallery;
     readTiles();
-    currentGallery.currentIndex = currentGallery.tiles.findIndex(t => t.id === id || t.stack.some(m => m.id === id));
-    const tile = currentGallery.tiles[currentGallery.currentIndex];
-    if (tile) renderModalContent([tile, ...tile.stack].find(m => m.id === id), currentGallery.options);
+    const at = findTile(shown.id, currentIndex);
+    currentGallery.currentIndex = at < 0 ? Math.min(currentIndex, currentGallery.tiles.length - 1) : at;
+}
+
+// These photos left the page. If one of them is open, go to the next one.
+// Returns that move, for when the photos come back.
+function viewerMovesOn(ids) {
+    const { shown, currentIndex } = currentGallery;
+    if (!shown) return null;
+    refreshTiles();
+    if (!ids.includes(shown.id)) return null;
+    const stays = currentGallery.tiles.map((tile, i) => ids.includes(tile.id) ? -1 : i).filter(i => i >= 0);
+    const next = stays.find(i => i >= currentIndex) ?? stays.at(-1);
+    if (next === undefined) {
+        closeModal();
+        return null;
+    }
+    currentGallery.currentIndex = next;
+    renderModalContent(currentGallery.tiles[next], currentGallery.options);
+    return { photo: shown, at: currentIndex, to: currentGallery.shown.id };
+}
+
+// The photos are back. Show the one that was open, unless someone has gone on
+// to another photo since.
+function viewerGoesBack(move) {
+    if (!currentGallery.shown) return;
+    refreshTiles();
+    if (!move || currentGallery.shown.id !== move.to) return;
+    const at = findTile(move.photo.id, move.at);
+    currentGallery.currentIndex = at < 0 ? Math.min(move.at, currentGallery.tiles.length - 1) : at;
+    renderModalContent(move.photo, currentGallery.options);
 }
 
 // On a phone, what is beside the photo on a computer opens over its lower part.
@@ -88,6 +114,7 @@ function renderModalContent(media, options) {
     }
 
     clearView(mediaContainer);
+    closeDropdowns(); // the menu is about the photo that was shown
     toggleDetails(false);
     const leaving = currentGallery.leaving = new AbortController();
     sidebarContainer.innerHTML = "<p style='color: var(--text-secondary);'>Loading details...</p>";
@@ -108,6 +135,7 @@ function renderModalContent(media, options) {
     
     const prevBtn = document.createElement("button");
     prevBtn.className = "nav-btn";
+    prevBtn.setAttribute("aria-label", "Previous");
     prevBtn.innerHTML = "<span class='material-symbols-outlined'>arrow_back_ios</span>";
     prevBtn.onclick = (e) => { e.stopPropagation(); prevMedia(); };
     prevBtn.style.pointerEvents = "auto";
@@ -124,6 +152,7 @@ function renderModalContent(media, options) {
     
     const nextBtn = document.createElement("button");
     nextBtn.className = "nav-btn";
+    nextBtn.setAttribute("aria-label", "Next");
     nextBtn.innerHTML = "<span class='material-symbols-outlined'>arrow_forward_ios</span>";
     nextBtn.onclick = (e) => { e.stopPropagation(); nextMedia(); };
     nextBtn.style.pointerEvents = "auto";
@@ -678,11 +707,17 @@ function enableManualSelection(media, mode = "face") {
 
     toggleDetails(false); // the whole photo, to mark something in it
 
-    // Destroy any existing cropper
-    if (currentCropper) currentCropper.destroy();
+    stopMarking();
+    const forget = backCloses(() => stopMarking());
+    stopMarking = () => {
+        stopMarking = () => {};
+        forget();
+        cropper.destroy();
+        currentCropper = null;
+        document.getElementById("selection-controls")?.remove();
+    };
 
-    // 1. Initialize Cropper on the main view image
-    currentCropper = new Cropper(img, {
+    const cropper = currentCropper = new Cropper(img, {
         viewMode: 1,
         dragMode: 'crop',
         autoCrop: true,
@@ -693,7 +728,7 @@ function enableManualSelection(media, mode = "face") {
         scalable: false,
         ready() {
             // Add Confirm/Cancel buttons overlaid on the view
-            showSelectionControls(media, mode);
+            if (currentCropper === cropper) showSelectionControls(media, mode);
         }
     });
 }
@@ -704,10 +739,6 @@ let stopMarking = () => {};
 function showSelectionControls(media, mode = "face") {
     const container = document.getElementById("media-view");
     
-    // Remove existing controls if any
-    const existing = document.getElementById("selection-controls");
-    if (existing) existing.remove();
-
     const controls = document.createElement("div");
     controls.id = "selection-controls";
     controls.style.position = "absolute";
@@ -725,15 +756,6 @@ function showSelectionControls(media, mode = "face") {
     `;
 
     container.appendChild(controls);
-
-    const forget = backCloses(() => stopMarking());
-    stopMarking = () => {
-        stopMarking = () => {};
-        forget();
-        if (currentCropper) currentCropper.destroy();
-        currentCropper = null;
-        controls.remove();
-    };
 
     document.getElementById("sel-cancel").onclick = (e) => {
         e.stopPropagation();
@@ -1020,6 +1042,7 @@ function closeModal() {
     }
     document.body.style.overflow = "";
     currentGallery.shown = null;
+    closeDropdowns();
     toggleDetails(false);
     forgetViewer();
 }

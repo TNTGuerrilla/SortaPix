@@ -13,10 +13,12 @@ const dialogExtra = document.getElementById("dialog-extra");
 // nothing the user types can be mistaken for it.
 const DIALOG_EXTRA = Symbol("extra");
 
-let activeResolver = null;
+// Takes away the dialog that is open.
+let cleanUpDialog = () => {};
 
 function showDialog(title, message, options = {}) {
     return new Promise((resolve) => {
+        cleanUpDialog();
         dialogTitle.textContent = title;
         dialogMessage.textContent = message;
         
@@ -45,7 +47,8 @@ function showDialog(title, message, options = {}) {
         dialogModal.style.display = "flex";
         
         const forget = backCloses(() => (options.hideCancel ? dialogConfirm : dialogCancel).click());
-        const cleanup = () => {
+        const cleanup = cleanUpDialog = () => {
+            cleanUpDialog = () => {};
             forget();
             dialogModal.style.display = "none";
             dialogConfirm.onclick = null;

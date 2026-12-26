@@ -1,4 +1,4 @@
-// static/back.js: on a phone, Back closes what is open on top of a page.
+// static/back.js: on a phone or tablet, Back closes what is open on top of a page.
 //
 // The history gets one step for each thing that is open at the same time. A
 // thing that is closed in another way leaves its step for the next one: going
@@ -19,7 +19,7 @@ const backCloses = (() => {
 
     // `close` closes the thing. Returns what to call when it closed.
     return close => {
-        if (!window.matchMedia("(max-width: 600px)").matches) return () => {};
+        if (!window.matchMedia("(max-width: 600px), (hover: none)").matches) return () => {};
         const entry = () => close();
         open.push(entry);
         if (steps() < open.length) {

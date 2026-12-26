@@ -46,7 +46,9 @@ def _small_and_clean(data):
             if image.width * image.height > MAX_PIXELS:
                 raise users.Problem("This picture has too many pixels.")
             square = ImageOps.fit(ImageOps.exif_transpose(image).convert("RGB"), (SIDE, SIDE))
-    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as error:
+    except users.Problem:
+        raise
+    except Exception as error:  # damaged files make the image readers fail in many ways
         raise users.Problem("This is not a picture that SortaPix can read. Use a JPEG, PNG or WebP file.") from error
     clean = Image.new("RGB", square.size)
     clean.paste(square)
@@ -72,7 +74,7 @@ def save_picture(user_id, data):
 
 def remove_picture(user_id):
     try:
-        os.remove(_file(user_id))
+        users.once_free(lambda: os.remove(_file(user_id)))
     except FileNotFoundError:
         pass
 

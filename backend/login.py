@@ -112,7 +112,7 @@ def account(request: Request):
     if user is None:
         return _go("/settings")
     return templates.TemplateResponse(request, "account.html", {
-        "colors": users.COLORS, "has_picture": profile.picture_version(user.id) is not None,
+        "colors": users.COLOR_NAMES, "has_picture": profile.picture_version(user.id) is not None,
     }, headers={"cache-control": "no-store"})
 
 

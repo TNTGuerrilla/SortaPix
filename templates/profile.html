@@ -106,6 +106,7 @@
     function openMergeModal() {
         const modal = document.getElementById("merge-modal");
         modal.style.display = "flex";
+        forgetMerge = backCloses(closeMergeModal);
         
         // Fetch people if not already loaded
         if (allPeople.length === 0) {
@@ -120,7 +121,9 @@
         }
     }
 
+    let forgetMerge = () => {};
     function closeMergeModal() {
+        forgetMerge();
         document.getElementById("merge-modal").style.display = "none";
         document.getElementById("merge-search").value = "";
     }
@@ -141,8 +144,9 @@
             
             card.innerHTML = `
                 <img src="${p.thumb}" class="merge-thumb" onerror="this.src='/static/placeholder.svg'">
-                <span class="merge-name">${p.name}</span>
+                <span class="merge-name"></span>
             `;
+            card.querySelector(".merge-name").textContent = p.name;
             container.appendChild(card);
         });
     }
@@ -165,10 +169,12 @@
     }
 
     // Filter search
-    document.getElementById("merge-search").addEventListener("input", (e) => {
-        const term = e.target.value.toLowerCase();
-        const filtered = allPeople.filter(p => p.name.toLowerCase().includes(term));
-        renderMergeList(filtered);
+    document.addEventListener("DOMContentLoaded", () => {
+        document.getElementById("merge-search").addEventListener("input", (e) => {
+            const term = e.target.value.toLowerCase();
+            const filtered = allPeople.filter(p => p.name.toLowerCase().includes(term));
+            renderMergeList(filtered);
+        });
     });
 </script>
 {% endblock %}
