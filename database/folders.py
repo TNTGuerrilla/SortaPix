@@ -7,10 +7,14 @@ else. FolderChoice holds the checkboxes that differ from the folder above.
 
 Media.Excluded says for each photo whether these rules leave it out. It is
 written together with them, so that pages do not have to work it out.
+
+Folder.Uploads marks the one folder that new uploads go to. It says where in
+it: "" for the folder itself, or the way to a subfolder.
 """
 import os
 import re
 import string
+import tempfile
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -18,14 +22,22 @@ from dataclasses import dataclass
 from database import db
 
 READY, AWAY, EMPTY = "ready", "away", "empty"
+PROGRAM = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _CAPITALS = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
+class UploadsHere(ValueError):
+    """A change that would take the folder for uploads out of the library."""
+
+    def __init__(self):
+        super().__init__("New uploads go here. Choose another folder for uploads first.")
 
 
 @dataclass(frozen=True)
 class Folder:
     id: int
     path: str
-    uploads: bool
+    uploads: str | None  # where uploads go, when they go to this folder or one in it
     state: str  # READY, AWAY when it cannot be opened, EMPTY when its photos are suddenly gone
     last_scan: float | None
 
@@ -182,7 +194,7 @@ def _apply(conn, top):
 
 def _take_over(conn, path):
     """Turn the rows inside `path` into choices, so that it can hold them.
-    Returns whether one of them was for uploads."""
+    Returns (those that were listed, where uploads go if to one of them)."""
     before = _rules(conn)
     sql, values = under(path)
     inner = sorted(conn.execute(f"SELECT ID, Path, Listed, Uploads FROM Folder WHERE {sql}", values).fetchall(),
@@ -197,7 +209,17 @@ def _take_over(conn, path):
             conn.executemany("DELETE FROM FolderChoice WHERE Path = ?",
                              [(choice,) for choice in choices if before.owner(choice) == key(place)])
             conn.execute("INSERT INTO FolderChoice (Path, Included) VALUES (?, 0)", (place,))
-    return [row[1] for row in inner if row[2]], any(row[3] for row in inner)
+    uploads = next((_inside(place, inside) for _id, place, _listed, inside in inner if inside is not None), None)
+    return [row[1] for row in inner if row[2]], None if uploads is None else _way_to(uploads, path)
+
+
+def _inside(folder, way):
+    return os.path.join(folder, way) if way else folder
+
+
+def _way_to(path, folder):
+    way = os.path.relpath(path, folder)
+    return "" if way == os.curdir else way
 
 
 def add(address):
@@ -224,7 +246,7 @@ def add(address):
         listed_inside, uploads = _take_over(conn, path)
         if known:
             folder_id, path = known[0], known[1]
-            conn.execute("UPDATE Folder SET Listed = 1, State = ?, Uploads = MAX(Uploads, ?) WHERE ID = ?",
+            conn.execute("UPDATE Folder SET Listed = 1, State = ?, Uploads = ? WHERE ID = ?",
                          (READY, uploads, folder_id))
         else:
             folder_id = conn.execute("INSERT INTO Folder (Path, Uploads) VALUES (?, ?)", (path, uploads)).lastrowid
@@ -236,27 +258,108 @@ def add(address):
         return {"id": folder_id, "path": path, "ticked": False}
 
 
+def _uploads_go_to(conn):
+    """The marked folder for uploads, or None."""
+    return next((_inside(path, way) for _id, path, _listed, way in _rows(conn) if way is not None), None)
+
+
 def choose(path, included):
     """Tick or untick a folder. What is below it follows. Raises ValueError
-    for a folder outside the listed ones."""
+    for a folder outside the listed ones, and UploadsHere."""
     path = clean(path)
     with _changing() as conn:
         now = _rules(conn)
         listed = {key(row[1]) for row in _rows(conn) if row[2]}
         if now.owner(path) not in listed:
             raise ValueError(f"not in a listed folder: {path}")
+        uploads = _uploads_go_to(conn)
+        if not included and uploads is not None and key(path) in and_above(key(uploads)):
+            raise UploadsHere
         _set_choice(conn, path, bool(included))
         _apply(conn, path)
 
 
 def remove(folder_id):
     """Take a folder off the list. Its photos are no longer shown, and come
-    back when it is added again."""
+    back when it is added again. Raises UploadsHere."""
     with _changing() as conn:
-        row = conn.execute("SELECT Path FROM Folder WHERE ID = ? AND Listed = 1", (folder_id,)).fetchone()
+        row = conn.execute("SELECT Path, Uploads FROM Folder WHERE ID = ? AND Listed = 1", (folder_id,)).fetchone()
         if row is not None:
+            if row[1] is not None:
+                raise UploadsHere
             conn.execute("UPDATE Folder SET Listed = 0 WHERE ID = ?", (folder_id,))
             _apply(conn, row[0])
+
+
+def _home():
+    return os.path.expanduser("~")
+
+
+def _pictures():
+    """The user's own folder for pictures, wherever Windows was told to keep it."""
+    if os.name == "nt":
+        import winreg
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as names:
+                return os.path.expandvars(winreg.QueryValueEx(names, "My Pictures")[0])
+        except OSError:
+            pass
+    return os.path.join(_home(), "Pictures")
+
+
+def _is_in_onedrive(path):
+    synced = {key(clean(os.environ[name])) for name in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial")
+              if os.environ.get(name)}
+    return any(place in synced or re.fullmatch("onedrive( - .*)?", os.path.basename(place))
+               for place in and_above(key(clean(path))))
+
+
+def default_uploads():
+    """Where uploads go until someone chooses: a folder of their own with the
+    user's pictures, unless those are copied to the cloud."""
+    pictures = _pictures()
+    place = os.path.join(_home() if _is_in_onedrive(pictures) else pictures, "SortaPix")
+    # The program may be kept in a folder of that name.
+    return place + " uploads" if key(PROGRAM) == key(place) else place
+
+
+def uploads_folder(create=False):
+    """Where new uploads go. With create, the default is made and listed if
+    nobody has chosen a folder. Raises OSError when that fails."""
+    chosen = next((folder.uploads for folder in listed() if folder.uploads), None)
+    if chosen is not None or not create:
+        return chosen or default_uploads()
+    place = default_uploads()
+    os.makedirs(place, exist_ok=True)
+    folder_id = add(place)["id"]
+    _mark_for_uploads(folder_id, place)
+    return place
+
+
+def _mark_for_uploads(folder_id, place):
+    with _changing() as conn:
+        path = conn.execute("SELECT Path FROM Folder WHERE ID = ?", (folder_id,)).fetchone()[0]
+        conn.execute("UPDATE Folder SET Uploads = NULL")
+        conn.execute("UPDATE Folder SET Uploads = ? WHERE ID = ?", (_way_to(place, path), folder_id))
+        if not _rules(conn).included(place):
+            _set_choice(conn, place, True)
+            _apply(conn, place)
+
+
+def use_for_uploads(folder_id):
+    """Send new uploads to a listed folder, and tick it. Raises ValueError
+    when nothing can be saved in it."""
+    folder = get(folder_id)
+    if folder is None:
+        raise ValueError("This folder is not on the list.")
+    try:
+        with tempfile.TemporaryFile(dir=folder.path):
+            pass
+    except OSError as e:
+        raise ValueError("SortaPix cannot write to this folder.") from e
+    _mark_for_uploads(folder.id, folder.path)
 
 
 def forget_removed():
@@ -275,7 +378,8 @@ def listed():
     """The listed folders, by address."""
     conn = db._connect()
     try:
-        return [Folder(row[0], row[1], bool(row[2]), row[3], row[4]) for row in conn.execute(
+        return [Folder(row[0], row[1], None if row[2] is None else _inside(row[1], row[2]), row[3], row[4])
+                for row in conn.execute(
             "SELECT ID, Path, Uploads, State, Last_Scan FROM Folder WHERE Listed = 1 ORDER BY Path COLLATE NOCASE")]
     finally:
         conn.close()

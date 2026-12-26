@@ -44,8 +44,8 @@ def library(tmp_path, monkeypatch, empty_database):
     from database import db, folders
 
     root = tmp_path / "app"
-    media, people, staging, thumbs = (root / name for name in ("media", "people", "staging", "thumbs"))
-    for folder in (media, people, staging, thumbs):
+    media, people, thumbs = (root / name for name in ("media", "people", "thumbs"))
+    for folder in (media, people, thumbs):
         folder.mkdir(parents=True)
     photo = np.full((120, 160, 3), 128, dtype=np.uint8)
     for path in (media / "photo.jpg", root / "decoy.jpg", people / "Known.jpg"):
@@ -57,10 +57,9 @@ def library(tmp_path, monkeypatch, empty_database):
     monkeypatch.setattr("config.PEOPLE_DIR", str(people))
     monkeypatch.setattr(image_utils, "PEOPLE_DIR", str(people))
     monkeypatch.setattr(api, "PEOPLE_DIR", str(people))
-    monkeypatch.setattr(api, "TEMP_UPLOAD_DIR", str(staging))
     monkeypatch.setattr(model_registry.models, "analysis_failure", lambda: None)
     shutil.copy(empty_database, root / "metadata.db")
-    folders.add(media)
+    folders.use_for_uploads(folders.add(media)["id"])
     conn = sqlite3.connect(root / "metadata.db")
     conn.execute("INSERT INTO Media (Path, Modified, Size) VALUES (?, 0, 1)", (at("photo.jpg"),))
     conn.commit()
@@ -69,7 +68,7 @@ def library(tmp_path, monkeypatch, empty_database):
     # Analysis and learning need the models, and are recorded instead.
     queued, learned = [], []
 
-    async def process_upload(path, **kwargs):
+    async def process_upload(path):
         queued.append(path)
 
     def learn(name, image_path, box, **kwargs):
@@ -78,8 +77,8 @@ def library(tmp_path, monkeypatch, empty_database):
 
     monkeypatch.setattr(api, "process_upload", process_upload)
     monkeypatch.setattr(api, "_learn_on_worker", learn)
-    return types.SimpleNamespace(root=root, media=media, people=people, staging=staging,
-                                 thumbs=thumbs, queued=queued, learned=learned)
+    return types.SimpleNamespace(root=root, media=media, people=people, thumbs=thumbs,
+                                 queued=queued, learned=learned)
 
 
 @pytest.fixture
@@ -121,16 +120,21 @@ def upload(client, name, content=b"new"):
 
 # Uploads
 
+def uploaded(library):
+    """The names of what was added to the folder."""
+    return sorted(path.name for path in library.media.iterdir() if path.name != "photo.jpg")
+
+
 @pytest.mark.parametrize("prefix", ["../", "..\\", "../../app/", "C:\\no-such-folder\\", "/no-such-folder/", "a/b\\"])
 def test_an_upload_keeps_only_the_last_part_of_its_name(library, client, prefix):
     decoy = (library.root / "decoy.jpg").read_bytes()
 
     assert upload(client, f"{prefix}decoy.jpg").status_code == 200
 
-    assert [path.name for path in library.staging.iterdir()] == ["decoy.jpg"]
-    assert (library.staging / "decoy.jpg").read_bytes() == b"new"
+    assert uploaded(library) == ["decoy.jpg"]
+    assert (library.media / "decoy.jpg").read_bytes() == b"new"
     assert (library.root / "decoy.jpg").read_bytes() == decoy
-    assert [os.path.abspath(path) for path in library.queued] == [str(library.staging / "decoy.jpg")]
+    assert library.queued == [str(library.media / "decoy.jpg")]
 
 
 @pytest.mark.parametrize("name", ["../../probe.py", "..\\..\\probe.py", "probe.py", "page.html", "drawing.svg",
@@ -153,7 +157,7 @@ def test_photos_and_videos_are_still_accepted_under_their_own_names(library, cli
 
     assert response.status_code == 200
     assert response.json() == {"status": "upload received", "filename": name}
-    assert [path.name for path in library.staging.iterdir()] == [name]
+    assert uploaded(library) == [name]
 
 
 def test_an_upload_name_no_file_can_have_is_made_usable(library, client):
@@ -161,34 +165,7 @@ def test_an_upload_name_no_file_can_have_is_made_usable(library, client):
 
     assert response.status_code == 200
     assert response.json()["filename"] == "10_30 party_.jpg"
-    assert (library.staging / "10_30 party_.jpg").read_bytes() == b"new"
-
-
-def test_an_upload_does_not_overwrite_a_staged_one_of_the_same_name(library, client):
-    for content in (b"first", b"second", b"third"):
-        assert upload(client, "same.jpg", content).status_code == 200
-
-    assert len(set(library.queued)) == 3
-    staged = [open(path, "rb").read() for path in library.queued]
-    assert staged == [b"first", b"second", b"third"]
-    # The name decides what the photo is called in the library.
-    assert {os.path.basename(path) for path in library.queued} == {"same.jpg"}
-
-
-def test_a_second_upload_leaves_no_folder_behind_once_it_is_in_the_library(library, client, monkeypatch):
-    import backend.api as api
-
-    async def move_to_library(path, **kwargs):
-        shutil.move(path, library.media / f"{len(library.queued)}.jpg")
-        library.queued.append(path)
-
-    (library.staging / "same.jpg").write_bytes(b"left from before")
-    monkeypatch.setattr(api, "process_upload", move_to_library)
-
-    assert upload(client, "same.jpg").status_code == 200
-
-    assert (library.media / "0.jpg").read_bytes() == b"new"
-    assert [path.name for path in library.staging.iterdir()] == ["same.jpg"]
+    assert (library.media / "10_30 party_.jpg").read_bytes() == b"new"
 
 
 # People

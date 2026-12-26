@@ -6,7 +6,7 @@ import math
 import time
 import shutil
 import asyncio
-import tempfile
+import itertools
 import threading
 import mimetypes
 import cv2
@@ -143,7 +143,6 @@ ensure_people_folder()
 
 
 # Configuration
-TEMP_UPLOAD_DIR = "./data/uploads_temp"
 
 # Setup static and templates
 class PublicFiles(StaticFiles):
@@ -162,7 +161,6 @@ class PublicFiles(StaticFiles):
 app.mount("/static", PublicFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
 
-os.makedirs(TEMP_UPLOAD_DIR, exist_ok=True)
 
 active_connections = []
 
@@ -186,26 +184,40 @@ def _upload_name(filename):
     return name if is_supported_media(name) else None
 
 
-def _stage_upload(name, source):
-    """Save an upload in the staging folder and return its path."""
-    path = os.path.join(TEMP_UPLOAD_DIR, name)
+def _store_upload(folder, name, source, size):
+    """Save an upload in a folder and return its path. A name that is taken
+    gets a number, so no file is ever replaced."""
+    stem, ending = os.path.splitext(name)
+    for number in itertools.count(2):
+        path = os.path.join(folder, name)
+        try:
+            target = open(path, "xb")  # fails if it exists, also when two come at once
+            break
+        except FileExistsError:
+            name = f"{stem} ({number}){ending}"
     try:
-        buffer = open(path, "xb")
-    except FileExistsError:
-        # Another upload has this name. A folder of its own keeps both files,
-        # and keeps the name, which the photo will have in the library.
-        path = os.path.join(tempfile.mkdtemp(dir=TEMP_UPLOAD_DIR), name)
-        buffer = open(path, "xb")
-    with buffer:
-        shutil.copyfileobj(source, buffer)
+        with target:
+            shutil.copyfileobj(source, target)
+        if os.path.getsize(path) != size:
+            raise OSError("only a part of it arrived")
+    except OSError:
+        os.remove(path)
+        raise
     return path
 
 
-def _remove_if_empty(folder):
+def _uploads_folder():
+    """(where to save an upload, None), or (None, why that is not possible)."""
     try:
-        os.rmdir(folder)
-    except OSError:
-        pass  # the upload was not moved to the library, so it stays
+        place = folders.uploads_folder(create=True)
+    except OSError as e:
+        return None, (f"The folder for uploads, {folders.uploads_folder()}, could not be made "
+                      f"({e.strerror or e}). Choose another one on the Folders page.")
+    folder = folders.folder_for(place)
+    # Making a folder on a drive that is gone would put it somewhere else.
+    if folder.state != folders.READY or not folders.opens(folder.path):
+        return None, f"New uploads go to {folder.path}, which is not connected. Nothing was uploaded."
+    return place, None
 
 
 @app.post("/upload")
@@ -224,22 +236,24 @@ def upload_file(background_tasks: BackgroundTasks, file: UploadFile = File(...))
     filename = _upload_name(file.filename)
     if filename is None:
         return JSONResponse({"error": "Only photos and videos can be uploaded."}, status_code=400)
-    temp_path = _stage_upload(filename, file.file)
-    # Without move_to_permanent the file stays in staging and is never
-    # indexed, because process_file refuses to touch anything outside the
-    # folders of the library.
-    background_tasks.add_task(process_upload, temp_path, move_to_permanent=True)
-    folder = os.path.dirname(temp_path)
-    if folder != TEMP_UPLOAD_DIR:
-        background_tasks.add_task(_remove_if_empty, folder)
-    return {"status": "upload received", "filename": filename}
+    folder, problem = _uploads_folder()
+    if folder is None:
+        return JSONResponse({"error": problem}, status_code=503)
+    try:
+        os.makedirs(folder, exist_ok=True)
+        path = _store_upload(folder, filename, file.file, file.size)
+    except OSError as e:
+        return JSONResponse({"error": f"This could not be saved in {folder}: {e.strerror or e}"}, status_code=507)
+    # If this never happens, the next scan finds the file.
+    background_tasks.add_task(process_upload, path)
+    return {"status": "upload received", "filename": os.path.basename(path)}
 
 # Uploads mostly wait here for their turn to be analyzed. Apart from asyncio's
 # own threads, which pages of the website need.
 _upload_threads = ThreadPoolExecutor(32, thread_name_prefix="upload")
 
 
-def _analyze_on_worker(filepath, move_to_permanent):
+def _analyze_on_worker(filepath):
     """Import and run the analyzer, off the event loop.
 
     Importing analyzer.categorize costs about four seconds of library loading
@@ -248,7 +262,7 @@ def _analyze_on_worker(filepath, move_to_permanent):
     """
     from analyzer.categorize import process_file
 
-    return process_file(filepath, move_to_permanent=move_to_permanent)
+    return process_file(filepath)
 
 def _learn_on_worker(label, image_path, box, cast_int=False, check_image=False, source=None):
     """Decode the photo, crop the face, and run learn_face, off the event loop.
@@ -284,20 +298,20 @@ def _learn_on_worker(label, image_path, box, cast_int=False, check_image=False, 
 
     return learn_face(label, image, (x1, y1, x2, y2), source=source), face_crop
 
-async def process_upload(filepath: str, move_to_permanent: bool = False, broadcast: bool = True):
+async def process_upload(filepath: str):
     print(f"[UPLOAD] Processing uploaded file: {filepath}")
 
     await wait_for_models()
     try:
         result = await asyncio.get_running_loop().run_in_executor(
-            _upload_threads, _analyze_on_worker, filepath, move_to_permanent)
+            _upload_threads, _analyze_on_worker, filepath)
     except Exception as e:
         print(f"[ERROR] Exception during processing {filepath}: {e}")
         return
 
     # The result is empty for a file that was already indexed or is not media at
     # all, so there is nothing new to announce.
-    if broadcast and result:
+    if result:
         await broadcast_new_media(result.get("media_id"))
 
 def _file_of(photo):

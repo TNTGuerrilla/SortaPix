@@ -1,5 +1,4 @@
 import os
-import shutil
 import cv2
 import torch
 import json
@@ -50,9 +49,6 @@ _uploaded_videos = ThreadPoolExecutor(1, thread_name_prefix="uploaded-video")
 # Files are named and saved one at a time, because who a face belongs to
 # depends on the people found before it.
 _saving = threading.Lock()
-# Held from checking that a name is free in the library until the file is there,
-# or two uploads with one name could overwrite each other.
-_moving = threading.Lock()
 # Ultralytics keeps the photo it is working on inside the model.
 _detecting = threading.Lock()
 # A photo this large can need several gigabytes, so only one is looked at a time.
@@ -679,56 +675,19 @@ def extract_faces(image, min_size=0):
 class Prepared:
     """A file that has been looked at and is waiting to be saved."""
     path: str
-    moved_from: str | None  # where it was staged, if it was moved here
     look: Look
 
 
-def _return_to_staging(path, moved_from):
-    """Put a file back whose analysis failed, or it would sit in the library
-    with no database row and nothing to retry it."""
-    if moved_from is None:
-        return
-    try:
-        shutil.move(path, moved_from)
-        print(f"[SKIP] Analysis failed, returned {os.path.basename(path)} to staging.")
-    except Exception as move_error:
-        print(f"[ERROR] Could not return {path} to staging: {move_error}")
-
-
-def _prepare_file(file_path, move_to_permanent=False):
-    """Move a file into the library if asked to, and look at it. None when
-    there is nothing to save. Any number of these can run at once."""
-    abs_path = db.full_path(file_path)
-    moved_from = None
-
-    if move_to_permanent:
-        listed = folders.listed()
-        if not listed:
-            print(f"[SKIP] No folder is listed, so {os.path.basename(abs_path)} stays in staging.")
-            return None
-        target = os.path.join(listed[0].path, os.path.basename(abs_path))
-        with _moving:
-            if os.path.exists(target):
-                # Never overwrite something already in the library. Index what is
-                # there and leave the incoming copy in staging for the user.
-                print(f"[SKIP] {os.path.basename(abs_path)} is already in the library; not overwriting.")
-            else:
-                # shutil.move rather than os.rename, because the staging directory
-                # and the library can sit on different drives, where rename raises.
-                shutil.move(abs_path, target)
-                moved_from = abs_path
-        abs_path = target
-    elif not folders.rules().included(abs_path):
-        print(f"[SKIP] Not in a folder of the library, not indexed: {abs_path}")
+def _prepare_file(file_path):
+    """Look at a file of the library. None when there is nothing to save. Any
+    number of these can run at once."""
+    path = db.full_path(file_path)
+    if not folders.rules().included(path):
+        print(f"[SKIP] Not in a folder of the library, not indexed: {path}")
         return None
-
-    try:
-        with activity.analysis_running():
-            look = look_at_file(abs_path)
-    except Exception:
-        _return_to_staging(abs_path, moved_from)
-        raise
-    return Prepared(abs_path, moved_from, look) if look is not None else None
+    with activity.analysis_running():
+        look = look_at_file(path)
+    return Prepared(path, look) if look is not None else None
 
 
 def _save_file(prepared):
@@ -738,11 +697,7 @@ def _save_file(prepared):
         return {}
     path = prepared.path
     with _saving, activity.analysis_running():
-        try:
-            result = save_look(path, prepared.look)
-        except Exception:
-            _return_to_staging(path, prepared.moved_from)
-            raise
+        result = save_look(path, prepared.look)
         if not result:
             return {}
 
@@ -764,11 +719,11 @@ def _save_file(prepared):
     return result
 
 
-def process_file(file_path, move_to_permanent=False):
+def process_file(file_path):
     """Analyze one file and store it. Returns its metadata, or {} when it was
     already stored or is not media."""
     threads = _uploaded_videos if is_video_path(file_path) else pool
-    return _save_file(threads.submit(_prepare_file, file_path, move_to_permanent).result())
+    return _save_file(threads.submit(_prepare_file, file_path).result())
 
 
 def process_files(paths):

@@ -226,6 +226,7 @@
         async function handleFiles(files) {
             let successCount = 0;
             let failCount = 0;
+            let reason = "";
 
             showToast(`Uploading ${files.length} files...`);
 
@@ -243,6 +244,7 @@
                         successCount++;
                     } else {
                         failCount++;
+                        reason = (await response.json().catch(() => ({}))).error || reason;
                     }
                 } catch (error) {
                     console.error('Upload error:', error);
@@ -253,7 +255,7 @@
             if (failCount === 0) {
                 showToast(`Successfully uploaded ${successCount} files.`);
             } else {
-                showToast(`Uploaded ${successCount}, failed ${failCount}.`);
+                showToast(`Uploaded ${successCount}, failed ${failCount}. ${reason}`);
             }
             
             // The upload endpoint triggers processing, and its websocket update

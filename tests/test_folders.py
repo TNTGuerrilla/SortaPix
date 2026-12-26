@@ -129,14 +129,12 @@ def test_adding_a_folder_that_is_already_in_keeps_the_choices_below_it(place):
 def test_a_folder_around_a_listed_one_takes_it_over(place):
     inner = folders.add(place / "Family")
     folders.choose(place / "Family/Screenshots", False)
-    conn = db._connect()
-    conn.execute("UPDATE Folder SET Uploads = 1 WHERE ID = ?", (inner["id"],))
-    conn.commit()
-    conn.close()
+    (place / "Family").mkdir(parents=True)
+    folders.use_for_uploads(inner["id"])
     ids = [store(place / "Family/a.jpg"), store(place / "Family/Screenshots/b.jpg")]
     outer = folders.add(place)
     assert outer["ticked"] is False and listed() == [str(place)]
-    assert folders.get(outer["id"]).uploads and folders.get(inner["id"]) is None
+    assert folders.get(outer["id"]).uploads == str(place / "Family") and folders.get(inner["id"]) is None
     assert shown(*ids) == [True, False]
     assert folders.rules().included(place / "new.jpg")
 

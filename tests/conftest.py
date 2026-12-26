@@ -180,9 +180,12 @@ def untouched():
 
 @pytest.fixture(autouse=True)
 def scratch_library_file(monkeypatch, tmp_path_factory, empty_library_file):
-    """Keep every test away from this library's own database."""
-    from database import db
+    """Keep every test away from this library's own database, and from the
+    user's own folder for pictures."""
+    from database import db, folders
 
+    pictures = tmp_path_factory.mktemp("pictures")
+    monkeypatch.setattr(folders, "default_uploads", lambda: str(pictures / "SortaPix"))
     path = tmp_path_factory.mktemp("database") / "metadata.db"
     shutil.copy(empty_library_file, path)
     monkeypatch.setattr(db, "DB_PATH", str(path))

@@ -33,7 +33,7 @@ async def wait_for_models():
     """Wait until the models that analysis needs have loaded, or one failed.
 
     The first start downloads more than a gigabyte. A file tried before that is
-    done would fail, and an upload would then stay in staging unindexed.
+    done would fail, and an upload would not be analyzed before the next scan.
     """
     from analyzer.registry import models
     waiting = models.analysis_loading()

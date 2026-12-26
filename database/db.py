@@ -87,7 +87,7 @@ def init_db():
             ID INTEGER PRIMARY KEY AUTOINCREMENT,
             Path TEXT NOT NULL {PATH_COLLATION} UNIQUE,
             Listed INTEGER NOT NULL DEFAULT 1,
-            Uploads INTEGER NOT NULL DEFAULT 0,
+            Uploads TEXT,
             State TEXT NOT NULL DEFAULT 'ready',
             Last_Scan REAL
         )

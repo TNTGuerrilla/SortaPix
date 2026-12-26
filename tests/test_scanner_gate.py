@@ -183,8 +183,8 @@ def test_a_scan_waits_while_the_models_download(tmp_path, monkeypatch, capsys):
 
 
 def test_an_upload_waits_while_the_models_download(monkeypatch):
-    """Otherwise it would give up after a minute and stay in staging, where
-    nothing retries it."""
+    """Otherwise it would give up after a minute, and appear only after the
+    next scan."""
     from backend import api
 
     events, checks = [], []
@@ -199,9 +199,9 @@ def test_an_upload_waits_while_the_models_download(monkeypatch):
     monkeypatch.setattr(models, "analysis_loading", loading)
     monkeypatch.setattr(models, "failure", lambda name: None)
     monkeypatch.setattr(scanner.asyncio, "sleep", no_sleep)
-    monkeypatch.setattr(api, "_analyze_on_worker", lambda path, move: events.append("analyzed"))
+    monkeypatch.setattr(api, "_analyze_on_worker", lambda path: events.append("analyzed"))
 
-    asyncio.run(api.process_upload("photo.jpg", move_to_permanent=True))
+    asyncio.run(api.process_upload("photo.jpg"))
 
     assert "waited" in events and events[-1] == "analyzed"
 
@@ -256,7 +256,7 @@ def test_waiting_uploads_leave_the_website_its_threads(monkeypatch):
 
     release = threading.Event()
     monkeypatch.setattr(models, "failure", lambda name: None)
-    monkeypatch.setattr(api, "_analyze_on_worker", lambda path, move: release.wait(10) and {})
+    monkeypatch.setattr(api, "_analyze_on_worker", lambda path: release.wait(10) and {})
 
     async def upload_many():
         uploads = [asyncio.create_task(api.process_upload(f"{i}.jpg")) for i in range(60)]
