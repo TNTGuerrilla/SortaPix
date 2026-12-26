@@ -151,6 +151,9 @@ os.makedirs(THUMBNAIL_DIR, exist_ok=True)
 
 active_connections = []
 
+# Shown where there is no picture.
+PLACEHOLDER = "static/placeholder.svg"
+
 
 @app.get("/", response_class=HTMLResponse, name="homepage")
 def homepage(request: Request):
@@ -427,6 +430,16 @@ def albums_page(request: Request):
         "albums": albums
     })
 
+@app.get("/album_picture/{album_id}")
+def album_picture(album_id: int):
+    ids = db.album_picture_ids(album_id) if _fits_sqlite(album_id) else None
+    if ids is None:
+        return JSONResponse({"error": "There is no such album."}, status_code=404)
+    kept = [path for path in (_kept_preview(photos.find(media_id)) for media_id in ids) if path is not None]
+    # One is the cover, or all there is.
+    picture = kept[0] if len(kept) == 1 else previews.collage(kept) if kept else None
+    return FileResponse(picture or PLACEHOLDER)
+
 @app.get("/albums/{album_id}", response_class=HTMLResponse)
 def album_view(album_id: int, request: Request):
     album_name = db.get_album_name(album_id) or "Unknown Album"
@@ -447,7 +460,7 @@ def map_data():
 
 @app.get("/people", response_class=HTMLResponse, name="people_page")
 def people_page(request: Request):
-    blacklist = _read_blacklist()
+    blacklist = {*_read_blacklist(), *db.people_not_shown()}
 
     people = []
     for filename in os.listdir(PEOPLE_DIR):
@@ -468,7 +481,7 @@ def people_page(request: Request):
 
 @app.get("/api/people")
 def get_people_list():
-    blacklist = _read_blacklist()
+    blacklist = {*_read_blacklist(), *db.people_not_shown()}
 
     people = []
     for filename in os.listdir(PEOPLE_DIR):
@@ -1542,7 +1555,7 @@ def get_person_avatar(name: str):
     path = os.path.join(PEOPLE_DIR, f"{name}.jpg")
     if _can_name_files(name) and os.path.exists(path):
         return FileResponse(path)
-    return FileResponse("static/video-placeholder.png")
+    return FileResponse(PLACEHOLDER)
 
 @app.get("/search_area", response_class=HTMLResponse)
 def search_area(request: Request, lat: float = Query(...), lng: float = Query(...), radius: float = Query(5.0)):
@@ -1567,18 +1580,25 @@ def extract_exif_date(path):
         print(f"[EXIF WARN] Failed EXIF timestamp for {path}: {e}")
     return None
 
+def _kept_preview(photo):
+    """The path of a photo's preview, made now if there is none, or None when
+    its file cannot be read."""
+    path = _file_of(photo) if photo is not None else None
+    if path is None:
+        return None
+    try:
+        content = fingerprint(path)
+    except OSError as e:
+        print(f"[PREVIEW] Could not read {path}: {e}")
+        return None
+    kept = previews.location(content, photo.video)
+    return kept if os.path.exists(kept) else previews.make(path, content, photo.video)
+
 @app.get("/image_thumb")
 @app.get("/video_thumb")
 def get_preview(id: int):
-    photo, full_path = _photo_file(id)
-    try:
-        content = fingerprint(full_path)
-    except OSError as e:
-        print(f"[PREVIEW] Could not read {full_path}: {e}")
-        return JSONResponse({"error": "This photo could not be read."}, status_code=500)
-    kept = previews.location(content, photo.video)
-    if not os.path.exists(kept):
-        kept = previews.make(full_path, content, photo.video)
+    photo, _path = _photo_file(id)
+    kept = _kept_preview(photo)
     if kept is None:
         return JSONResponse({"error": "This photo could not be opened."}, status_code=500)
     return FileResponse(kept)

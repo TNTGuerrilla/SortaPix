@@ -1,9 +1,11 @@
 """The small pictures that pages show. They are named by content, so copies of
 a photo share one, and a photo that moved or was renamed keeps its own."""
+import hashlib
 import os
 import threading
 
 import cv2
+import numpy as np
 
 import config
 from utils.image import read_photo, write_crop
@@ -11,6 +13,8 @@ from utils.image import read_photo, write_crop
 HEIGHT = 240
 # A panorama of any length still gives a small file.
 MAX_WIDTH = 1000
+# The width and height of the picture for an album without a cover.
+COLLAGE = 400
 # Where in a video its preview is taken from.
 VIDEO_SECOND = 2
 
@@ -28,6 +32,28 @@ def shrink(image):
                       interpolation=cv2.INTER_AREA)
 
 
+def collage(previews):
+    """One square picture of up to four previews. Returns where it is kept, or
+    None when none of them can be read."""
+    name = hashlib.sha256("\n".join(os.path.basename(path) for path in previews).encode()).hexdigest()[:32]
+    kept = os.path.join(config.THUMBNAIL_DIR, "albums", f"{name}.jpg")
+    if os.path.exists(kept):
+        return kept
+    pictures = [picture for picture in map(read_photo, previews) if picture is not None]
+    if not pictures:
+        return None
+    side = COLLAGE if len(pictures) == 1 else COLLAGE // 2
+    whole = np.zeros((COLLAGE, COLLAGE, 3), dtype=np.uint8)
+    for place, picture in enumerate(pictures[:4]):
+        # The middle of the picture, as pages show their tiles.
+        edge = min(picture.shape[:2])
+        top, left = (picture.shape[0] - edge) // 2, (picture.shape[1] - edge) // 2
+        square = cv2.resize(picture[top:top + edge, left:left + edge], (side, side), interpolation=cv2.INTER_AREA)
+        y, x = place // 2 * side, place % 2 * side
+        whole[y:y + side, x:x + side] = square
+    return _store(whole, kept)
+
+
 def make(path, fingerprint, video):
     """Make the preview of the file at path and return where it is kept, or
     None when the file cannot be opened."""
@@ -40,12 +66,15 @@ def make(path, fingerprint, video):
 
 def keep(small, fingerprint, video):
     """Store a preview and return where, or None when that failed."""
-    kept = location(fingerprint, video)
+    return _store(small, location(fingerprint, video))
+
+
+def _store(picture, kept):
     os.makedirs(os.path.dirname(kept), exist_ok=True)
     # Two copies of a photo can be asked for at once, so a preview appears
     # under its own name only when it is complete.
     partial = f"{kept[:-4]}.{os.getpid()}.{threading.get_ident()}.jpg"
-    if not write_crop(partial, small):
+    if not write_crop(partial, picture):
         return None
     try:
         os.replace(partial, kept)

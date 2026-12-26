@@ -115,7 +115,7 @@ function buildThumb(media, options = {}) {
     img.loading = "lazy";
     img.alt = media.video ? "video" : "media";
     img.src = previewUrl(media);
-    if (media.video) img.onerror = () => { img.onerror = null; img.src = "/static/video-placeholder.png"; };
+    if (media.video) img.onerror = () => { img.onerror = null; img.src = "/static/placeholder.svg"; };
     thumb.appendChild(img);
     if (media.video) {
         const badge = document.createElement("div");

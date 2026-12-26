@@ -3,7 +3,6 @@ import re
 import threading
 import cv2
 import numpy as np
-from PIL import Image
 from config import PEOPLE_DIR
 
 def get_media_paths(directory):
@@ -249,31 +248,3 @@ def iter_identity_crops():
             for file in sorted(os.listdir(refs_dir)):
                 if file.lower().endswith((".jpg", ".jpeg", ".png")):
                     yield entry, os.path.join(refs_dir, file)
-
-
-def generate_album_preview(paths, output_path, thumb_dir="./static/thumbs", size=(200, 200)):
-    images = []
-    for full_path in paths[:4]:
-        if os.path.exists(full_path):
-            try:
-                img = Image.open(full_path)
-                img.thumbnail(size)
-                images.append(img)
-            except:
-                continue
-
-    if not images:
-        return None
-
-    grid_size = (2, 2)
-    thumb_w, thumb_h = size
-    collage = Image.new("RGB", (thumb_w * grid_size[0], thumb_h * grid_size[1]), color=(20, 20, 20))
-
-    for idx, img in enumerate(images):
-        x = (idx % 2) * thumb_w
-        y = (idx // 2) * thumb_h
-        collage.paste(img, (x, y))
-
-    os.makedirs(os.path.dirname(output_path), exist_ok=True)
-    collage.save(output_path)
-    return output_path

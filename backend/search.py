@@ -4,7 +4,7 @@ Tag and description scores are on unrelated scales, so they are shown as two
 sections rather than blended into one ranking.
 """
 from backend.gallery import group_tiles
-from database import db, stack_store
+from database import db, photos, stack_store
 
 TAGGED = "Tagged"
 LOOKS_LIKE = "Looks like"
@@ -64,7 +64,7 @@ def description_results(q, tagged_ids):
     # different size than the image tower already loaded for the index.
     ids = semantic_index.index.search(loaded["name"], vector,
                                       lambda cosines: embeddings.probabilities(cosines, loaded),
-                                      tagged_ids)
+                                      set(tagged_ids) | photos.not_shown())
     return stack_store.fold_ids(ids, exclude_keys=stack_store.stack_keys(tagged_ids))
 
 

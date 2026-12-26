@@ -30,7 +30,7 @@ def _ranked(media_id):
     _ids, _secs, matrix = db.load_media_embeddings(photo.id, model)
     if matrix is None or not len(matrix):
         return NOT_INDEXED, photo, []
-    exclude = {photo.id} | set(stack_store.stack_mates(photo.id))
+    exclude = {photo.id} | set(stack_store.stack_mates(photo.id)) | photos.not_shown()
     ids = semantic_index.index.similar(model, matrix, exclude)
     return None, photo, stack_store.fold_ids(ids)
 

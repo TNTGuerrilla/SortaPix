@@ -296,14 +296,18 @@ def ranking(tag_id, limit=RANKING_LIMIT):
     if tag is None:
         return None
     model = embeddings.active_model_name()
+    not_shown = photos.not_shown()
     result = {"id": tag["id"], "name": tag["name"], "phrase": tag["phrase"], "items": [],
               "has_line": tag["threshold"] is not None, "line_after": None, "above_count": 0, "pending": False,
-              "examples": [{"id": e["id"], "media_id": e["media_id"]} for e in db.list_custom_tag_examples(tag_id)]}
+              "examples": [{"id": e["id"], "media_id": e["media_id"]} for e in db.list_custom_tag_examples(tag_id)
+                           if e["media_id"] not in not_shown]}
     scored = library_scores(tag, model, save=False) if model else None
     if scored is None:
         result["pending"] = True
         return result
     media, z, threshold, _key = scored
+    shown = ~np.isin(media, np.array(sorted(not_shown), dtype=np.int64))
+    media, z = media[shown], z[shown]
     rejected = {m for m, _conf, source in db.object_tag_rows(tag["name"]) if source == "rejected"}
     order = np.argsort(-z, kind="stable")
     top = order[:limit]
@@ -444,11 +448,12 @@ def _maintain_tag(tag, model, embedded, loaded_image, library_ready):
 
 
 def list_tags():
-    listing = []
+    listing, not_shown = [], photos.not_shown()
     for tag in db.list_custom_tags():
-        rows = db.object_tag_rows(tag["name"])
-        tagged = sum(1 for _m, conf, source in rows if tag_policy.is_displayed(tag["name"], conf, source))
+        tagged = sum(1 for media_id, conf, source in db.object_tag_rows(tag["name"])
+                     if media_id not in not_shown and tag_policy.is_displayed(tag["name"], conf, source))
+        examples = sum(1 for example in db.list_custom_tag_examples(tag["id"]) if example["media_id"] not in not_shown)
         listing.append({"id": tag["id"], "name": tag["name"], "phrase": tag["phrase"], "tagged": tagged,
-                        "examples": len(db.list_custom_tag_examples(tag["id"])),
+                        "examples": examples,
                         "has_line": tag["threshold"] is not None})
     return listing

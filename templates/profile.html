@@ -13,7 +13,7 @@
             <div style="display: flex; align-items: center; gap: 16px;">
                 <img id="profile-pic-header" src="/api/person_avatar/{{ person_name | urlencode }}" 
                      style="width: 64px; height: 64px; border-radius: 50%; object-fit: cover; border: 2px solid var(--wireframe);"
-                     onerror="this.src='/static/video-placeholder.png'">
+                     onerror="this.src='/static/placeholder.svg'">
                 <div>
                     <h1 style="font-family: 'Google Sans', sans-serif; font-weight: 500; font-size: 28px; margin-bottom: 4px;">{{ person_name }}</h1>
                     <p style="color: var(--text-muted);">Media featuring this person</p>
@@ -124,7 +124,7 @@
             card.onclick = () => confirmMerge(p.name);
             
             card.innerHTML = `
-                <img src="${p.thumb}" class="merge-thumb" onerror="this.src='/static/video-placeholder.png'">
+                <img src="${p.thumb}" class="merge-thumb" onerror="this.src='/static/placeholder.svg'">
                 <span class="merge-name">${p.name}</span>
             `;
             container.appendChild(card);

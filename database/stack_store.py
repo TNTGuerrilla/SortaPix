@@ -378,17 +378,16 @@ def _member(media_id, path):
 
 
 def stack_members(media_id):
-    """Every member of this media's stack, earliest first; only itself when
-    it is not stacked."""
+    """The shown members of this media's stack, earliest first; only itself
+    when it is not stacked, or out of view."""
     conn = db._connect()
     try:
         row = conn.execute("SELECT Path, Stack_ID FROM Media WHERE ID = ?", (media_id,)).fetchone()
         if row is None:
             return []
-        if row[1] is None:
-            return [_member(media_id, row[0])]
-        return [_member(*r) for r in conn.execute(
-            "SELECT ID, Path FROM Media WHERE Stack_ID = ? ORDER BY Modified, ID", (row[1],))]
+        members = [_member(*r) for r in conn.execute(
+            "SELECT ID, Path FROM ShownMedia WHERE Stack_ID = ? ORDER BY Modified, ID", (row[1],))]
+        return members if any(m["id"] == media_id for m in members) else [_member(media_id, row[0])]
     finally:
         conn.close()
 
@@ -408,7 +407,7 @@ def _fold_sql(ctes, view_select):
         fold_keyed AS (
             SELECT fold_view.Media_ID, Media.Path, fold_view.Modified, fold_view.Score,
                    COALESCE(Media.Stack_ID, -fold_view.Media_ID) AS K
-            FROM fold_view JOIN Media ON Media.ID = fold_view.Media_ID
+            FROM fold_view JOIN ShownMedia AS Media ON Media.ID = fold_view.Media_ID
         ),
         fold_ranked AS (
             SELECT fold_keyed.*,
@@ -423,7 +422,7 @@ def fold_page(view_select, values, order="gallery", limit=-1, offset=0, ctes="")
     """One page of tiles for a view.
 
     view_select yields Media_ID, Modified, Score with each media at most
-    once. A stack folds only the members the view contains; its tile
+    once; what is out of view is left out here. A stack folds only the members the view contains; its tile
     shows the earliest of them. Paging counts tiles. limit -1 means all.
     """
     base = _fold_sql(ctes, view_select)
@@ -463,7 +462,7 @@ def _rows_for(ids):
         rows = {}
         for chunk in _chunks(ids):
             for media_id, path, modified, stack_id in conn.execute(
-                    f"SELECT ID, Path, Modified, Stack_ID FROM Media WHERE ID IN ({_marks(chunk)})", chunk):
+                    f"SELECT ID, Path, Modified, Stack_ID FROM ShownMedia WHERE ID IN ({_marks(chunk)})", chunk):
                 rows[media_id] = (path, modified, stack_id)
         return rows
     finally:

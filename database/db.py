@@ -99,6 +99,17 @@ def init_db():
         )
     """)
 
+    # What was taken out of view by hand. Hidden_For 0 means for everyone.
+    for hidden, kept_in in (("HiddenMedia", "Media"), ("HiddenPerson", "Person")):
+        cursor.execute(f"""
+            CREATE TABLE IF NOT EXISTS {hidden} (
+                {kept_in}_ID_FKey INTEGER NOT NULL,
+                Hidden_For INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY ({kept_in}_ID_FKey, Hidden_For),
+                FOREIGN KEY ({kept_in}_ID_FKey) REFERENCES {kept_in}(ID) ON DELETE CASCADE
+            )
+        """)
+
     # 2. GPS (1:1 with Media)
     cursor.execute('''
     CREATE TABLE IF NOT EXISTS GPS (
@@ -360,6 +371,16 @@ def init_db():
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_stacklink_b ON StackLink(Media_B)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_media_modified ON Media(Modified)")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_media_stack ON Media(Stack_ID)")
+
+    # What pages show. Everything that lists or counts photos for someone reads
+    # this instead of Media. Made again at each start, so that it has every
+    # column of Media.
+    cursor.execute("DROP VIEW IF EXISTS ShownMedia")
+    cursor.execute("""
+        CREATE VIEW ShownMedia AS SELECT Media.* FROM Media
+        WHERE Excluded = 0 AND Missing_Since IS NULL
+          AND NOT EXISTS (SELECT 1 FROM HiddenMedia H WHERE H.Media_ID_FKey = Media.ID AND H.Hidden_For = 0)
+    """)
 
     # Tables from an earlier schema. Person plus MediaXREFPerson.Is_Confirmed
     # replaced AIPerson, and attribute tags are stored as Objects now. Dropped
@@ -660,7 +681,7 @@ def _ranked_matches(tags):
         ranked AS (
             SELECT Media.ID AS Media_ID, Media.Path AS Path,
                    SUM(best.Score) AS Score, Media.Modified AS Modified
-            FROM best JOIN Media ON Media.ID = best.Media_ID
+            FROM best JOIN ShownMedia AS Media ON Media.ID = best.Media_ID
             GROUP BY Media.ID
         )
     """
@@ -824,7 +845,7 @@ def search_faces_only(query, limit=100, offset=0):
 
     sql = """
         SELECT DISTINCT Media.Path
-        FROM Media
+        FROM ShownMedia AS Media
         JOIN MediaXREFPerson ON Media.ID = MediaXREFPerson.Media_ID_FKey
         JOIN Person ON MediaXREFPerson.Person_ID_FKey = Person.ID
         WHERE Person.Description = ?
@@ -958,43 +979,43 @@ def add_media_to_album(album, media_id):
         conn.close()
 
 def get_albums():
-    from utils.image import generate_album_preview
-    result = []
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("SELECT ID, Name, Cover_Media_ID_FKey FROM Album")
-    albums = cursor.fetchall()
+    conn = _connect()
+    try:
+        return [{"id": album_id, "name": name} for album_id, name in conn.execute("SELECT ID, Name FROM Album")]
+    finally:
+        conn.close()
 
-    for album_id, name, cover_id in albums:
-        if cover_id:
-            # Use custom cover
-            thumb_path = f"/image_thumb?id={cover_id}"
-        else:
-            # Generate preview from first 4 items
-            cursor.execute("""
-                SELECT Media.Path
-                FROM AlbumXREFMedia
-                JOIN Media ON AlbumXREFMedia.Media_ID_FKey = Media.ID
-                WHERE AlbumXREFMedia.Album_ID_FKey = ?
-                LIMIT 4
-            """, (album_id,))
-            paths = [row[0] for row in cursor.fetchall()]
-            
-            if paths:
-                gen_thumb_path = f"static/thumbs/album_{album_id}.jpg"
-                generate_album_preview(paths, gen_thumb_path)
-                thumb_path = f"/{gen_thumb_path}"
-            else:
-                thumb_path = "/static/video-placeholder.png"
+def album_picture_ids(album_id):
+    """The numbers of the photos that stand for an album: its cover, or else
+    its first four. Only shown ones. None when there is no such album."""
+    conn = _connect()
+    try:
+        album = conn.execute("SELECT Cover_Media_ID_FKey FROM Album WHERE ID = ?", (album_id,)).fetchone()
+        if album is None:
+            return None
+        cover = conn.execute("SELECT ID FROM ShownMedia WHERE ID = ?", album).fetchone()
+        if cover is not None:
+            return [cover[0]]
+        return [row[0] for row in conn.execute("""
+            SELECT X.Media_ID_FKey FROM AlbumXREFMedia X JOIN ShownMedia S ON S.ID = X.Media_ID_FKey
+            WHERE X.Album_ID_FKey = ? ORDER BY X.ID LIMIT 4
+        """, (album_id,))]
+    finally:
+        conn.close()
 
-        result.append({
-            "id": album_id,
-            "name": name,
-            "cover_thumb": thumb_path
-        })
-
-    conn.close()
-    return result
+def people_not_shown():
+    """Names of people who were hidden, or whose photos are all out of view."""
+    conn = _connect()
+    try:
+        return {row[0] for row in conn.execute("""
+            SELECT Description FROM Person
+            WHERE ID IN (SELECT Person_ID_FKey FROM HiddenPerson WHERE Hidden_For = 0)
+               OR (EXISTS (SELECT 1 FROM MediaXREFPerson X WHERE X.Person_ID_FKey = Person.ID)
+                   AND NOT EXISTS (SELECT 1 FROM MediaXREFPerson X JOIN ShownMedia S ON S.ID = X.Media_ID_FKey
+                                   WHERE X.Person_ID_FKey = Person.ID))
+        """)}
+    finally:
+        conn.close()
 
 def get_album_name(album_id):
     """The album's name, or None when there is no such album."""
@@ -1027,7 +1048,7 @@ def get_all_gps_locations():
 
     cursor.execute("""
         SELECT Media.ID, Media.Path, GPS.Latitude, GPS.Longitude, Media.Modified
-        FROM Media
+        FROM ShownMedia AS Media
         JOIN GPS ON Media.ID = GPS.Media_ID_FKey
         WHERE GPS.Latitude IS NOT NULL AND GPS.Longitude IS NOT NULL
     """
@@ -1142,7 +1163,7 @@ def search_by_location(lat, lng, radius_km=5.0):
 
     cursor.execute("""
         SELECT Media.ID, GPS.Latitude, GPS.Longitude
-        FROM Media
+        FROM ShownMedia AS Media
         JOIN GPS ON Media.ID = GPS.Media_ID_FKey
         WHERE GPS.Latitude BETWEEN ? AND ? AND GPS.Longitude BETWEEN ? AND ?
     """, (min_lat, max_lat, min_lng, max_lng))
@@ -1183,6 +1204,7 @@ def get_common_objects_for_face(face_name, top_n=5):
         JOIN MediaXREFObject ON MediaXREFPerson.Media_ID_FKey = MediaXREFObject.Media_ID_FKey
         JOIN Object ON MediaXREFObject.Object_ID_FKey = Object.ID
         WHERE MediaXREFPerson.Person_ID_FKey = ?
+          AND MediaXREFPerson.Media_ID_FKey IN (SELECT ID FROM ShownMedia)
     """, (person_id,))
 
     rows = cursor.fetchall()

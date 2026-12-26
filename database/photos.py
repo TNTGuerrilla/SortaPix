@@ -27,14 +27,25 @@ def usable_id(value):
 
 
 def find(media_id):
-    """The photo or video with this number, or None."""
+    """The photo or video with this number, or None. Finds hidden ones and ones
+    whose file is gone, but none in a folder that was unticked or removed."""
     if not usable_id(media_id):
         return None
     conn = db._connect()
     try:
-        row = conn.execute("SELECT ID, Path, Modified, Fingerprint FROM Media WHERE ID = ?", (media_id,)).fetchone()
+        row = conn.execute("SELECT ID, Path, Modified, Fingerprint FROM Media WHERE ID = ? AND Excluded = 0",
+                           (media_id,)).fetchone()
     finally:
         conn.close()
     if row is None:
         return None
     return Photo(row[0], row[1], shown_name(row[1]), is_video_path(row[1]), row[2], row[3])
+
+
+def not_shown():
+    """The numbers of everything that is in the library but out of view."""
+    conn = db._connect()
+    try:
+        return {row[0] for row in conn.execute("SELECT ID FROM Media WHERE ID NOT IN (SELECT ID FROM ShownMedia)")}
+    finally:
+        conn.close()

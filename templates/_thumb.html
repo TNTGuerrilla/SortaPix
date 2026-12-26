@@ -5,7 +5,7 @@
 {% macro thumb(tile, options=None) -%}
 <div class="thumb" data-id="{{ tile.id }}" data-name="{{ tile.name }}" data-video="{{ tile.video | tojson }}" data-stack='{{ tile.stack | tojson }}' onclick="openMedia({{ tile.id }}, {{ tile.video | tojson }}, {{ (options or {}) | tojson | forceescape }})">
     {% if tile.video %}
-    <img src="/video_thumb?id={{ tile.id }}" alt="video" loading="lazy" onerror="this.src='/static/video-placeholder.png'">
+    <img src="/video_thumb?id={{ tile.id }}" alt="video" loading="lazy" onerror="this.src='/static/placeholder.svg'">
     <div class="video-badge">
         <span class="material-symbols-outlined" style="font-size: 16px;">play_circle</span>
     </div>
