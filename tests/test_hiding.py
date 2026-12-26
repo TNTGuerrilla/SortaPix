@@ -180,8 +180,10 @@ def test_a_missing_photo_is_still_recognizable(client, photo_library):
     assert client.get(f"/image_thumb?id={media_id}").status_code == 200
     (photo_library.folder / "a.jpg").unlink()
     assert client.get(f"/image_thumb?id={media_id}").status_code == 200
-    about = client.get(f"/metadata/{media_id}").json()
-    assert about["unavailable"] == f"This photo's file was not found: {photo_library.folder / 'a.jpg'}"
+    assert client.get(f"/metadata/{media_id}").json()["filename"] == "a.jpg"
+    response = client.get(f"/file_details/{media_id}")
+    assert response.status_code == 404
+    assert response.json()["detail"] == f"This photo's file was not found: {photo_library.folder / 'a.jpg'}"
 
 
 def test_a_long_list_is_cut_off(client, photo_library, monkeypatch):

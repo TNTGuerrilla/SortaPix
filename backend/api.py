@@ -8,7 +8,6 @@ import shutil
 import asyncio
 import itertools
 import threading
-import mimetypes
 import cv2
 from PIL import Image
 from PIL.ExifTags import TAGS
@@ -317,10 +316,19 @@ async def process_upload(filepath: str):
     if result:
         await broadcast_new_media(result.get("media_id"))
 
+NOT_IN_LIBRARY = "This photo is not in the library."
+
+
+def _folder_of(photo):
+    """The listed folder a photo is in, or None, also for a path that leads
+    out of one."""
+    return folders.folder_for(photo.path) if db.full_path(photo.path) == photo.path else None
+
+
 def _file_of(photo):
     """The path of a photo or video, or None when its file is not there, or is
     not in a listed folder that is connected."""
-    folder = folders.folder_for(photo.path) if db.full_path(photo.path) == photo.path else None
+    folder = _folder_of(photo)
     if folder is None or folder.state != folders.READY:
         return None
     if os.path.exists(photo.path):
@@ -333,7 +341,7 @@ def _file_of(photo):
 def _why_unavailable(photo):
     """What to say about a photo whose file cannot be opened, or None when it
     is not in a listed folder."""
-    folder = folders.folder_for(photo.path) if db.full_path(photo.path) == photo.path else None
+    folder = _folder_of(photo)
     if folder is None:
         return None
     if folder.state != folders.READY:
@@ -341,14 +349,30 @@ def _why_unavailable(photo):
     return f"This photo's file was not found: {photo.path}"
 
 
-def _photo_file(media_id):
-    """(photo, absolute path) for a photo number in an address."""
-    photo = photos.find(media_id)
-    path = _file_of(photo) if photo is not None else None
-    if path is None:
-        reason = _why_unavailable(photo) if photo is not None else None
-        raise HTTPException(status_code=404, detail=reason or "This photo is not in the library.")
-    return photo, path
+def _no_file(photo):
+    """The answer when a photo is unknown, or its file cannot be opened."""
+    reason = _why_unavailable(photo) if photo is not None else None
+    return HTTPException(status_code=404, detail=reason or NOT_IN_LIBRARY)
+
+
+async def _ask_drive(media_id, question):
+    """(photo, what `question` finds out from the file of the photo). It gets a
+    thread of its own and limited time: on a drive that does not answer, a few
+    requests would otherwise keep every other page waiting too."""
+    photo = await asyncio.to_thread(photos.find, media_id)
+    if photo is None:
+        raise _no_file(None)
+    try:
+        answer = await asyncio.wait_for(scanner.in_own_thread(question, photo), scanner.PATIENCE_SEC)
+    except asyncio.TimeoutError:
+        answer = None
+        folder = await asyncio.to_thread(_folder_of, photo)
+        if folder is not None:
+            # The next request is told at once. A check notices when it is back.
+            await asyncio.to_thread(folders.set_state, folder.id, folders.AWAY)
+    if answer is None:
+        raise await asyncio.to_thread(_no_file, photo)
+    return photo, answer
 
 
 def _file_to_learn_from(photo):
@@ -370,14 +394,14 @@ async def _photo_named_in(data):
 
 
 @app.get("/media_proxy")
-def serve_media_proxy(id: int):
-    _photo, path = _photo_file(id)
+async def serve_media_proxy(id: int):
+    _photo, path = await _ask_drive(id, _file_of)
     return FileResponse(path)
 
 
 @app.get("/download/{media_id}")
-def download_media(media_id: int):
-    photo, path = _photo_file(media_id)
+async def download_media(media_id: int):
+    photo, path = await _ask_drive(media_id, _file_of)
     return FileResponse(path, filename=photo.name, media_type='application/octet-stream')
 
 @app.get("/search_lazy")
@@ -1082,39 +1106,19 @@ async def not_a_person(request: Request):
     _forget_person(name)
     return JSONResponse({"message": f"{name} was removed, with {removed} {'box' if removed == 1 else 'boxes'}."})
 
-def safe_exif_value(value):
-    try:
-        # Attempt conversion to float
-        return float(value)
-    except:
-        try:
-            return str(value)
-        except:
-            return None
-
 @app.get("/metadata/{media_id}")
 def get_full_metadata(media_id: int):
+    """What the library knows about a photo. Leaves its file alone, which may
+    be on a drive that sleeps or does not answer: see /file_details."""
     photo = photos.find(media_id)
-    abs_path = _file_of(photo) if photo is not None else None
-    unavailable = _why_unavailable(photo) if photo is not None and abs_path is None else None
-    if abs_path is None and unavailable is None:
-        raise HTTPException(status_code=404, detail="This photo is not in the library.")
+    folder = _folder_of(photo) if photo is not None else None
+    if folder is None:
+        raise HTTPException(status_code=404, detail=NOT_IN_LIBRARY)
     try:
         result = {"id": photo.id, "filename": photo.name, "address": photo.path}
+        if folder.state != folders.READY:
+            result["unavailable"] = _why_unavailable(photo)
 
-        # 1. File system metadata
-        if unavailable is not None:
-            result["unavailable"] = unavailable
-        else:
-            try:
-                stat = os.stat(abs_path)
-                result["size_bytes"] = stat.st_size
-                result["created"] = stat.st_ctime
-                result["modified"] = stat.st_mtime
-            except Exception as e:
-                print(f"[METADATA WARN] Failed to get file stats: {e}")
-
-        # 2. DB metadata (faces, objects, scenes, etc.)
         try:
             db_data = db.get_metadata(photo.id)
             if db_data:
@@ -1123,7 +1127,6 @@ def get_full_metadata(media_id: int):
         except Exception as e:
             print(f"[METADATA WARN] DB query failed: {e}")
 
-        # GPS from DB
         try:
             gps_row = db.gps_of(photo.id)
 
@@ -1135,39 +1138,53 @@ def get_full_metadata(media_id: int):
         except Exception as e:
              print(f"[METADATA WARN] GPS query failed: {e}")
 
-        # 3. Image-specific metadata
-        mime_type, _ = mimetypes.guess_type(photo.path)
-        if abs_path is not None and mime_type and mime_type.startswith("image"):
-            try:
-                image = Image.open(abs_path)
-                result["dimensions"] = image.size
-
-                exif_data = image._getexif()
-                if exif_data:
-                    def safe_exif_value(value):
-                        try:
-                            return float(value)
-                        except:
-                            try:
-                                return str(value)
-                            except:
-                                return None
-
-                    exif = {
-                        TAGS.get(tag): safe_exif_value(value)
-                        for tag, value in exif_data.items()
-                        if tag in TAGS
-                    }
-                    result["exif"] = exif
-            except Exception as e:
-                print(f"[METADATA WARN] EXIF extraction failed: {e}")
-                result["exif_error"] = str(e)
-
         return JSONResponse(result)
 
     except Exception as e:
         print(f"[METADATA CRITICAL] Unexpected error: {e}")
         return JSONResponse({"error": str(e)}, status_code=500)
+
+
+def _exif_value(value):
+    try:
+        number = float(value)
+        if math.isfinite(number):  # JSON has nothing for the others
+            return number
+    except Exception:
+        pass
+    try:
+        return str(value)
+    except Exception:
+        return None
+
+
+def _file_details(photo):
+    """What only the file of a photo can tell, or None when it is not there."""
+    path = _file_of(photo)
+    if path is None:
+        return None
+    result = {}
+    try:
+        facts = os.stat(path)
+        result.update(size_bytes=facts.st_size, created=facts.st_ctime, modified=facts.st_mtime)
+    except OSError as e:
+        print(f"[METADATA WARN] Failed to get file stats: {e}")
+    if not photo.video:
+        try:
+            with Image.open(path) as image:
+                result["dimensions"] = image.size
+                noted = image._getexif() if hasattr(image, "_getexif") else None
+            if noted:
+                result["exif"] = {TAGS[tag]: _exif_value(value) for tag, value in noted.items() if tag in TAGS}
+        except Exception as e:
+            print(f"[METADATA WARN] EXIF extraction failed: {e}")
+    return result
+
+
+@app.get("/file_details/{media_id}")
+async def get_file_details(media_id: int):
+    _photo, details = await _ask_drive(media_id, _file_details)
+    return JSONResponse(details)
 
 
 @app.post("/rename_file")
@@ -1187,10 +1204,10 @@ async def rename_file(request: Request):
     return JSONResponse({"message": f"{photo.name} is now called {name}."})
 
 @app.post("/open_directory", dependencies=[Depends(host_link.only_on_host)])
-def open_directory(id: int):
+async def open_directory(id: int):
     import subprocess
 
-    _photo, abs_path = _photo_file(id)
+    _photo, abs_path = await _ask_drive(id, _file_of)
     try:
         if os.name == "nt":
             subprocess.Popen(["explorer", "/select,", abs_path])
@@ -1568,8 +1585,10 @@ def _kept_preview(photo):
 @app.get("/image_thumb")
 @app.get("/video_thumb")
 def get_preview(id: int):
-    kept = _kept_preview(photos.find(id))
+    photo = photos.find(id)
+    kept = _kept_preview(photo)
     if kept is None:
-        _photo_file(id)  # which says why, if there is no file
+        if photo is None or _file_of(photo) is None:
+            raise _no_file(photo)
         return JSONResponse({"error": "This photo could not be opened."}, status_code=500)
     return FileResponse(kept)

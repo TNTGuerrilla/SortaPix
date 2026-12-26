@@ -39,7 +39,8 @@ LISTS_PHOTOS = {
 SUMS_UP_PHOTOS = {"/person_picture/{name}", "/albums", "/album_picture/{album_id}", "/people", "/api/people", "/person_details/{name}",
                   "/export_person/{name}", "/api/custom_tags"}
 # These open the one photo that is asked for.
-ONE_PHOTO = {"/media_proxy", "/download/{media_id}", "/metadata/{media_id}", "/image_thumb", "/video_thumb"}
+ONE_PHOTO = {"/media_proxy", "/download/{media_id}", "/metadata/{media_id}", "/file_details/{media_id}",
+             "/image_thumb", "/video_thumb"}
 # This is where hidden ones are listed.
 FOR_HIDDEN = {"/hidden"}
 NO_PHOTOS = {"/api/embedding_status", "/settings", "/map", "/custom_tags", "/custom_tags/{tag_id}", "/api/tag_names",
@@ -256,11 +257,12 @@ def test_a_hidden_person_is_not_listed(client, people):
 def test_a_hidden_photo_still_opens_by_number_but_not_from_an_unticked_folder(client, library):
     """The screen that lists hidden photos has to show them."""
     addresses = [f"/image_thumb?id={library.secret}", f"/media_proxy?id={library.secret}",
-                 f"/metadata/{library.secret}", f"/download/{library.secret}"]
+                 f"/metadata/{library.secret}", f"/download/{library.secret}",
+                 f"/file_details/{library.secret}"]
     take_out_of_view(library.secret, "hidden")
-    assert [client.get(address).status_code for address in addresses] == [200] * 4
+    assert [client.get(address).status_code for address in addresses] == [200] * 5
     take_out_of_view(library.secret, "excluded")
-    assert [client.get(address).status_code for address in addresses] == [404] * 4
+    assert [client.get(address).status_code for address in addresses] == [404] * 5
 
 
 def test_not_shown_names_all_of_them(library):

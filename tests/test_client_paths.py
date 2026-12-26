@@ -259,7 +259,7 @@ def test_an_avatar_outside_the_people_folder_is_not_served(library, client, name
 OUTSIDE_FILES = [*(f"..{s}decoy.jpg" for s in SEPARATORS), "{root}/decoy.jpg", "../media-private/decoy.jpg"]
 
 
-@pytest.mark.parametrize("url", ["/download/{}", "/media_proxy?id={}", "/metadata/{}",
+@pytest.mark.parametrize("url", ["/download/{}", "/media_proxy?id={}", "/metadata/{}", "/file_details/{}",
                                  "/image_thumb?id={}", "/video_thumb?id={}", "/open_directory?id={}"])
 @pytest.mark.parametrize("path", OUTSIDE_FILES)
 def test_a_file_outside_the_library_is_not_reached(library, client, monkeypatch, url, path):

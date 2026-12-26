@@ -132,7 +132,8 @@ def test_nothing_a_user_does_changes_a_photo(app, photo_library, untouched, prot
             post("/add_to_album", {"media_id": a, "album": "Trip"})
             done(client.post("/api/save_avatar", files={"file": ("x.jpg", picture, "image/jpeg")},
                              data={"type": kind, "target": target, "original_id": a}))
-        for address in (f"/image_thumb?id={a}", f"/media_proxy?id={a}", f"/download/{a}", f"/metadata/{a}", "/people",
+        for address in (f"/image_thumb?id={a}", f"/media_proxy?id={a}", f"/download/{a}", f"/metadata/{a}",
+                        f"/file_details/{a}", "/people",
                         "/albums", "/person_picture/Carla", "/export_person/Carla", "/hidden", "/map_data"):
             done(client.get(address))
         done(client.post("/upload", files={"file": ("up.jpg", picture, "image/jpeg")}))

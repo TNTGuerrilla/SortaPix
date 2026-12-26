@@ -242,6 +242,43 @@ def test_a_photo_that_is_gone_from_a_connected_folder_does_not_blame_the_folder(
     assert state() == "ready"
 
 
+@pytest.fixture
+def silent(photo_library, folder, monkeypatch):
+    """A drive that does not answer, before a check has noticed it. Whoever
+    asks for a file on it waits. Returns the number of a photo there."""
+    media_id = db.insert_metadata(photo_library.write("a.jpg"), {"objects": {"our farm": 0.9}})
+    answer, stat = threading.Event(), os.stat
+
+    def slow(path, *args, **kwargs):
+        if isinstance(path, (str, os.PathLike)) and folders.key(os.fspath(path)).startswith(folders.key(folder.path)):
+            answer.wait(4)
+        return stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "stat", slow)
+    monkeypatch.setattr(os.path, "exists", lambda path: _exists(slow, path))
+    monkeypatch.setattr(scanner, "PATIENCE_SEC", 0.3)
+    yield media_id
+    answer.set()
+
+
+def test_the_details_do_not_wait_for_the_drive(client, silent, monkeypatch):
+    monkeypatch.setattr(scanner, "PATIENCE_SEC", 20)
+    started = time.monotonic()
+    about = client.get(f"/metadata/{silent}").json()
+    assert time.monotonic() - started < 3
+    assert about["filename"] == "a.jpg" and about["tags"]["objects"] == ["our farm"] and "unavailable" not in about
+
+
+@pytest.mark.parametrize("address", ["/media_proxy?id={}", "/download/{}", "/file_details/{}"])
+def test_nobody_waits_long_for_a_drive_that_does_not_answer(client, silent, photo_library, address):
+    started = time.monotonic()
+    response = client.get(address.format(silent))
+    assert time.monotonic() - started < 3
+    assert (response.status_code, response.json()["detail"]) == (404, text(photo_library))
+    # The next one is told at once.
+    assert state() == "away"
+
+
 def test_a_person_is_described_and_exported_from_what_is_connected(client, photo_library, folder, away):
     for media_id in away:
         db.add_manual_face(media_id, "Anna", [1, 1, 20, 20])

@@ -10,7 +10,8 @@ import pytest
 pytestmark = pytest.mark.slow
 
 ROOT = Path(__file__).resolve().parent.parent
-ADDRESSES = ["/image_thumb?id={}", "/media_proxy?id={}", "/download/{}", "/metadata/{}"]
+ADDRESSES = ["/image_thumb?id={}", "/media_proxy?id={}", "/download/{}", "/metadata/{}",
+             "/file_details/{}"]
 
 
 @pytest.fixture
@@ -123,6 +124,9 @@ def test_the_details_of_a_photo_include_what_the_camera_noted(client, media):
     media_id = add(media, "photo.jpg")
     exif = Image.Exif()
     exif[0x0110] = "Camera 5"
+    exif[0x010E] = "Infinity"  # which float() takes for a number
     Image.new("RGB", (40, 30)).save(media / "photo.jpg", exif=exif)
-    about = client.get(f"/metadata/{media_id}").json()
+    about = client.get(f"/file_details/{media_id}").json()
+    assert about["size_bytes"] == (media / "photo.jpg").stat().st_size and about["modified"] and about["created"]
     assert about["dimensions"] == [40, 30] and about["exif"]["Model"] == "Camera 5"
+    assert about["exif"]["ImageDescription"] == "Infinity"

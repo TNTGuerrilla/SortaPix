@@ -5,8 +5,12 @@ let currentGallery = {
     tiles: [],
     shown: null,
     currentIndex: -1,
-    options: {}
+    options: {},
+    photo: null,    // the full photo, which may still be loading
+    leaving: null   // ends the requests for what is shown
 };
+// How long the full photo may take before the viewer says that it is loading.
+const PATIENCE_MS = 4000;
 
 // What a gallery tile stands for: one photo or video, and the others folded
 // into its stack.
@@ -38,8 +42,8 @@ function renderModalContent(media, options) {
         return;
     }
 
-    // Clear previous
-    mediaContainer.innerHTML = "";
+    clearView(mediaContainer);
+    const leaving = currentGallery.leaving = new AbortController();
     sidebarContainer.innerHTML = "<p style='color: var(--text-secondary);'>Loading details...</p>";
 
     // Add Navigation Buttons
@@ -103,6 +107,7 @@ function renderModalContent(media, options) {
             video.controls = true;
             video.autoplay = true;
             video.playsInline = true;
+            video.poster = previewUrl(media);
             
             const source = document.createElement("source");
             // No type: the server names it, and a browser skips a source whose
@@ -111,23 +116,21 @@ function renderModalContent(media, options) {
             
             video.appendChild(source);
             mediaContainer.appendChild(video);
+            sayWhenSlow(leaving.signal, [[video, "loadedmetadata"], [source, "error"]]);
         } else {
-            const img = document.createElement("img");
+            // The preview is on this computer. The photo may be on one that is
+            // slow, or does not answer.
+            const preview = showPreview(mediaContainer, media);
+            const img = currentGallery.photo = document.createElement("img");
             img.alt = "media";
-            img.style.opacity = "0";
-            
-            img.addEventListener('load', () => {
-                img.style.transition = "opacity 0.3s ease";
-                img.style.opacity = "1";
-            });
-            
-            img.addEventListener('error', () => {
-                img.alt = "Failed to load image";
-                img.style.opacity = "1";
-            });
-            
+            img.decoding = "sync";  // no gap between the preview and the photo
+            img.addEventListener("load", () => {
+                preview.remove();
+                mediaContainer.appendChild(img);
+            }, { signal: leaving.signal });
+            sayWhenSlow(leaving.signal, [[img, "load"], [img, "error"]]);
+            img.addEventListener("error", () => showNote("The full photo could not be opened."), { signal: leaving.signal });
             img.src = `/media_proxy?id=${media.id}`;
-            mediaContainer.appendChild(img);
         }
         renderStackStrip(mediaContainer, media);
 
@@ -141,6 +144,52 @@ function renderModalContent(media, options) {
         console.error("Error building modal content:", e);
         customAlert("Failed to display media.", "Error");
     }
+}
+
+// Empty the viewer, and end what still loads for it. A browser allows only a
+// few requests at a time, so those for a drive that does not answer would hold
+// up the next photo.
+function clearView(container) {
+    if (currentGallery.leaving) currentGallery.leaving.abort();
+    if (currentGallery.photo) currentGallery.photo.removeAttribute("src");
+    currentGallery.leaving = currentGallery.photo = null;
+    const video = container.querySelector("video");
+    if (video) {
+        video.pause();
+        video.replaceChildren();
+        video.load();
+    }
+    container.innerHTML = "";
+}
+
+function showPreview(container, media) {
+    const preview = document.createElement("img");
+    preview.className = "media-preview";
+    preview.alt = "";
+    preview.onerror = () => preview.remove();
+    preview.src = previewUrl(media);
+    container.appendChild(preview);
+    return preview;
+}
+
+// A text at the bottom of the viewer, in place of the one before.
+function showNote(text) {
+    const view = document.getElementById("media-view");
+    view.querySelectorAll(":scope > .media-note").forEach(note => note.remove());
+    if (!text) return;
+    const note = document.createElement("p");
+    note.className = "media-note";
+    note.textContent = text;
+    view.appendChild(note);
+}
+
+function sayWhenSlow(signal, endings) {
+    const timer = setTimeout(() => showNote("Still loading the original."), PATIENCE_MS);
+    signal.addEventListener("abort", () => clearTimeout(timer));
+    endings.forEach(([element, event]) => element.addEventListener(event, () => {
+        clearTimeout(timer);
+        showNote("");
+    }, { signal }));
 }
 
 function prevMedia() {
@@ -231,10 +280,13 @@ function renderStackStrip(container, shown) {
 }
 
 function fetchMetadata(media, container, options = {}) {
-    fetch(`/metadata/${media.id}`)
+    // Closed, or at another photo, before a change to this one was stored.
+    if (!currentGallery.leaving || currentGallery.shown.id !== media.id) return;
+    const signal = currentGallery.leaving.signal;
+    fetch(`/metadata/${media.id}`, { signal })
     .then(res => res.json())
     .then(data => {
-        if (!container) return; // closed before fetch finished
+        if (signal.aborted) return; // closed, or another photo is shown
 
         if (data.error) {
             container.innerHTML = `<p style="color: red;">Error: ${data.error}</p>`;
@@ -253,7 +305,8 @@ function fetchMetadata(media, container, options = {}) {
 
         // Conditional Buttons
         const isImage = !media.video && !data.unavailable;
-        if (data.unavailable) showUnavailable(media, data.unavailable);
+        // Goes when the file turns out not to be there.
+        const needsFile = [];
         
         if (isImage) {
             if (options.person) {
@@ -268,6 +321,7 @@ function fetchMetadata(media, container, options = {}) {
                 btn.style.gap = "8px";
                 btn.innerHTML = `<span class="material-symbols-outlined">face</span><span>Set as Profile Pic</span>`;
                 btn.onclick = () => openCropModal(media.id, 'person', options.person);
+                needsFile.push(btn);
                 container.appendChild(btn);
             }
             
@@ -283,6 +337,7 @@ function fetchMetadata(media, container, options = {}) {
                 btn.style.gap = "8px";
                 btn.innerHTML = `<span class="material-symbols-outlined">photo_album</span><span>Set as Album Cover</span>`;
                 btn.onclick = () => openCropModal(media.id, 'album', options.album);
+                needsFile.push(btn);
                 container.appendChild(btn);
             }
         }
@@ -302,6 +357,7 @@ function fetchMetadata(media, container, options = {}) {
             <span class="material-symbols-outlined">download</span>
             <span style="font-weight: 500;">Download Original</span>
         `;
+        needsFile.push(downloadBtn);
         if (!data.unavailable) container.appendChild(downloadBtn);
 
         // Add Missing Face Button
@@ -319,6 +375,7 @@ function fetchMetadata(media, container, options = {}) {
             <span>Add Missing Face</span>
         `;
         addFaceBtn.onclick = () => enableManualSelection(media);
+        needsFile.push(addFaceBtn);
         if (!data.unavailable) container.appendChild(addFaceBtn);
 
         if (isImage) {
@@ -336,6 +393,7 @@ function fetchMetadata(media, container, options = {}) {
                 <span>Tag an object</span>
             `;
             tagObjectBtn.onclick = () => enableManualSelection(media, "object");
+            needsFile.push(tagObjectBtn);
             container.appendChild(tagObjectBtn);
         }
 
@@ -371,19 +429,14 @@ function fetchMetadata(media, container, options = {}) {
             });
   
             container.appendChild(section);
+            return section;
         };
-        
-        // Format timestamps
-        const formatDate = ts => new Date(ts * 1000).toLocaleString();
-        
-        const fileInfo = data.unavailable ? {} : {
-            "Size": (data.size_bytes / 1024 / 1024).toFixed(2) + " MB",
-            "Created": formatDate(data.created),
-            "Modified": formatDate(data.modified),
-            ...(data.dimensions ? { "Dimensions": `${data.dimensions[0]} x ${data.dimensions[1]}` } : {})
-        };
-        
-        addSection("File Info", fileInfo);
+
+        // Known once the file has been looked at. The rows are there from the
+        // start, so that nothing below them moves.
+        const fileRows = data.unavailable ? null : addSection("File Info", {
+            "Size": "...", "Created": "...", "Modified": "...", ...(media.video ? {} : { "Dimensions": "..." })
+        });
         // Objects get their own editable section; faces, scenes, colors, and
         // text keep the plain rows. Skipped entirely when the file has no
         // database record yet (still being analyzed, or skipped), since the
@@ -394,40 +447,76 @@ function fetchMetadata(media, container, options = {}) {
             renderObjectTags(container, media, objects || [], data.suggestions || [], options);
         }
         addSection("GPS Data", data.gps);
-        addSection("EXIF Data", data.exif);
+
+        const leaveOut = text => {
+            needsFile.forEach(button => button.remove());
+            if (fileRows) fileRows.remove();
+            showUnavailable(media, text);
+        };
+        if (data.unavailable) {
+            leaveOut(data.unavailable);
+            return;
+        }
+        showFileDetails(media, fileRows, signal, leaveOut, exif => addSection("EXIF Data", exif));
 
         // Draw Faces if image
-        const img = document.querySelector("#media-view img");
-        if (img && !data.unavailable && data.tags && data.tags.faces) {
-            // Wait for image to be sized
-            if (img.complete) {
-                drawFaceBoxes(img, data.tags.faces);
-            } else {
-                img.addEventListener('load', () => drawFaceBoxes(img, data.tags.faces));
-            }
-            // Redraw on resize
-            window.addEventListener('resize', () => drawFaceBoxes(img, data.tags.faces));
+        const img = currentGallery.photo;
+        if (img && data.tags && data.tags.faces) {
+            const draw = () => { if (img.isConnected) drawFaceBoxes(img, data.tags.faces); };
+            draw();
+            // Once the full photo is there, and when its size on the page changes
+            img.addEventListener('load', draw, { signal });
+            window.addEventListener('resize', draw, { signal });
         }
     })
     .catch(err => {
+        if (signal.aborted) return;
         if (container) container.innerHTML = `<p style="color: red;">Failed to load metadata.</p>`;
         console.error(err);
     });
+}
+
+// Fill in what only the file can tell.
+async function showFileDetails(media, rows, signal, leaveOut, addExif) {
+    const setRow = (label, text) => {
+        const row = [...rows.querySelectorAll(".meta-item")].find(one => one.firstChild.textContent === label);
+        if (!row) return;
+        if (text) row.lastChild.textContent = text;
+        else row.remove();
+    };
+    const formatDate = ts => ts && new Date(ts * 1000).toLocaleString();
+    let details = {};
+    try {
+        const res = await fetch(`/file_details/${media.id}`, { signal });
+        details = await res.json();
+        if (signal.aborted) return;
+        if (res.status === 404) {
+            leaveOut(details.detail);
+            return;
+        }
+    } catch (err) {
+        if (signal.aborted) return;
+        console.error(err);
+    }
+    setRow("Size", details.size_bytes !== undefined && (details.size_bytes / 1024 / 1024).toFixed(2) + " MB");
+    setRow("Created", formatDate(details.created));
+    setRow("Modified", formatDate(details.modified));
+    setRow("Dimensions", details.dimensions && `${details.dimensions[0]} x ${details.dimensions[1]}`);
+    addExif(details.exif);
 }
 
 // The file cannot be opened now, so show its preview and say why.
 function showUnavailable(media, text) {
     const view = document.getElementById("media-view");
     if (!currentGallery.shown || currentGallery.shown.id !== media.id) return;
-    view.querySelectorAll(":scope > img, :scope > video, :scope > .media-note").forEach(e => e.remove());
-    const img = document.createElement("img");
-    img.alt = "";
-    img.onerror = () => img.remove();
-    img.src = previewUrl(media);
-    const note = document.createElement("p");
-    note.className = "media-note";
-    note.textContent = text;
-    view.append(img, note);
+    const strip = view.querySelector(".stack-strip"), overlay = view.querySelector(".nav-overlay");
+    clearView(view);
+    // Changing a tag asks for the details again.
+    currentGallery.leaving = new AbortController();
+    if (overlay) view.appendChild(overlay);
+    showPreview(view, media);
+    if (strip) view.appendChild(strip);
+    showNote(text);
 }
 
 function renderObjectTags(container, media, objects, suggestions, options) {
@@ -532,8 +621,12 @@ async function editTag(media, tag, action, container, options) {
 }
 
 function enableManualSelection(media, mode = "face") {
-    const img = document.querySelector("#media-view img");
+    const img = currentGallery.photo;
     if (!img) return;
+    if (!img.isConnected) {
+        customAlert("The full photo is still loading. Try again in a moment.");
+        return;
+    }
 
     // Destroy any existing cropper
     if (currentCropper) currentCropper.destroy();
@@ -857,14 +950,7 @@ function closeModal() {
     const sidebarContainer = document.getElementById("sidebar-content");
   
     if (mediaContainer) {
-        // Stop video if playing
-        const video = mediaContainer.querySelector('video');
-        if (video) {
-            video.pause();
-            video.src = "";
-            video.load();
-        }
-        mediaContainer.innerHTML = "";
+        clearView(mediaContainer);
     }
 
     if (sidebarContainer) {
