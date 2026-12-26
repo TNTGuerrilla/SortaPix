@@ -198,14 +198,24 @@
         const dragOverlay = document.getElementById('drag-overlay');
         let dragCounter = 0;
 
+        // A photo dragged from a page of SortaPix arrives like a file too, but
+        // it is only the preview of one that is in the library already.
+        let fromThisPage = false;
+        document.addEventListener('dragstart', () => { fromThisPage = true; });
+        document.addEventListener('dragend', () => { fromThisPage = false; });
+        // In case the dragged tile was replaced, and never told that it ended.
+        document.addEventListener('pointerdown', () => { fromThisPage = false; });
+
         document.body.addEventListener('dragenter', (e) => {
             e.preventDefault();
+            if (fromThisPage) return;
             dragCounter++;
             dragOverlay.classList.add('active');
         });
 
         document.body.addEventListener('dragleave', (e) => {
             e.preventDefault();
+            if (fromThisPage) return;
             dragCounter--;
             if (dragCounter === 0) {
                 dragOverlay.classList.remove('active');
@@ -221,6 +231,7 @@
             e.stopPropagation();
             dragCounter = 0;
             dragOverlay.classList.remove('active');
+            if (fromThisPage) return;
 
             const files = e.dataTransfer.files;
             if (files.length > 0) {
