@@ -179,6 +179,7 @@ body.select-mode .gallery .thumb { outline: 2px solid transparent; }
 body.select-mode .gallery .thumb.selected { outline: 3px solid var(--accent-primary); outline-offset: -3px; }
 body.select-mode .gallery .thumb .options-btn-mini { display: none; }
 #select-btn.active { color: var(--accent-primary); }
+#select-btn[hidden] { display: none; }
 .select-bar {
   position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
   display: flex; gap: 12px; align-items: center; z-index: 900;

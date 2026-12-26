@@ -176,7 +176,7 @@ def test_analyzing_again_does_not_bring_the_tire_back(library, client, categoriz
     monkeypatch.setattr(categorize, "extract_faces", lambda image: [
         (image[:9, :9], "tire", found([402, 399, 601, 600])), (image[:9, :9], "face", found(FACE))])
     monkeypatch.setattr(categorize, "identify_face",
-                        lambda crop, seen, embedding: named.append(embedding) or "Known Person")
+                        lambda crop, seen, embedding, source: named.append(embedding) or "Known Person")
     reject(client)
 
     from PIL import Image

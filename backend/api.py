@@ -10,10 +10,12 @@ import datetime
 import tempfile
 import threading
 import mimetypes
+import cv2
 from PIL import Image
 from PIL.ExifTags import TAGS
 from datetime import datetime
-from urllib.parse import urlsplit
+from functools import lru_cache
+from urllib.parse import quote, urlsplit
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from fastapi.staticfiles import StaticFiles
@@ -22,7 +24,7 @@ from fastapi.responses import HTMLResponse, FileResponse, RedirectResponse, Resp
 from fastapi import FastAPI, File, UploadFile, Form, Request, WebSocket, WebSocketDisconnect, Query, HTTPException
 from starlette.background import BackgroundTasks
 from database import db, folders, photos
-from utils import previews, tag_policy
+from utils import face_sources, previews, tag_policy
 from config import settings, save_settings, PEOPLE_DIR
 from utils.fingerprint import fingerprint
 from utils.image import (UNSTORABLE_CHARACTERS, bare_label, ensure_people_folder, path_inside,
@@ -140,7 +142,6 @@ async def refuse_changes_from_other_sites(request: Request, call_next):
 app.add_middleware(KnownHostsOnly)
 
 ensure_people_folder()
-app.mount("/faces", StaticFiles(directory="data/people"), name="faces")
 
 
 # Configuration
@@ -240,7 +241,7 @@ def _analyze_on_worker(filepath, move_to_permanent):
 
     return process_file(filepath, move_to_permanent=move_to_permanent)
 
-def _learn_on_worker(label, image_path, box, cast_int=False, check_image=False):
+def _learn_on_worker(label, image_path, box, cast_int=False, check_image=False, source=None):
     """Decode the photo, crop the face, and run learn_face, off the event loop.
 
     Importing analyzer.categorize is expensive on first use, for the same
@@ -272,7 +273,7 @@ def _learn_on_worker(label, image_path, box, cast_int=False, check_image=False):
     if face_crop.size == 0:
         raise ValueError("Empty crop")
 
-    return learn_face(label, image, (x1, y1, x2, y2)), face_crop
+    return learn_face(label, image, (x1, y1, x2, y2), source=source), face_crop
 
 async def process_upload(filepath: str, move_to_permanent: bool = False, broadcast: bool = True):
     print(f"[UPLOAD] Processing uploaded file: {filepath}")
@@ -441,11 +442,17 @@ def albums_page(request: Request):
         "albums": albums
     })
 
+def _cropped_cover(album_id, media_id):
+    """Where the part of a photo is kept that someone chose for an album."""
+    return os.path.join(THUMBNAIL_DIR, "albums", f"{album_id}-{media_id}.jpg")
+
 @app.get("/album_picture/{album_id}")
 def album_picture(album_id: int):
     ids = db.album_picture_ids(album_id) if _fits_sqlite(album_id) else None
     if ids is None:
         return JSONResponse({"error": "There is no such album."}, status_code=404)
+    if len(ids) == 1 and os.path.exists(_cropped_cover(album_id, ids[0])):
+        return FileResponse(_cropped_cover(album_id, ids[0]))
     kept = [path for path in (_kept_preview(photos.find(media_id)) for media_id in ids) if path is not None]
     # One is the cover, or all there is.
     picture = kept[0] if len(kept) == 1 else previews.collage(kept) if kept else None
@@ -469,46 +476,27 @@ def map_page(request: Request):
 def map_data():
     return JSONResponse(db.get_all_gps_locations())
 
+def _people():
+    """Everyone for the People page, by name: who is in a photo in view, and
+    who has a saved picture but is in no photo of the library."""
+    names = db.shown_people()
+    left_out = {name.casefold() for name in [*names, *db.people_not_shown()]}
+    for filename in os.listdir(PEOPLE_DIR):
+        label, ending = os.path.splitext(filename)
+        if ending.lower() in (".jpg", ".jpeg", ".png") and label.casefold() not in left_out:
+            names.append(label)
+    return [{"name": name, "thumb": f"/person_picture/{quote(name, safe='')}"}
+            for name in sorted(names, key=lambda name: (name.casefold(), name))]
+
+
 @app.get("/people", response_class=HTMLResponse, name="people_page")
 def people_page(request: Request):
-    not_shown = db.people_not_shown()
-
-    people = []
-    for filename in os.listdir(PEOPLE_DIR):
-        if filename.lower().endswith((".jpg", ".jpeg", ".png")):
-            label = os.path.splitext(filename)[0]
-            if label not in not_shown:
-                # Always use the file in PEOPLE_DIR as the source of truth
-                # This ensures cropped avatars are displayed correctly
-                thumb = f"/faces/{filename}"
-                
-                people.append({
-                    "name": label,
-                    "thumb": thumb
-                })
-
-    return templates.TemplateResponse(request, "people.html", {"request": request, "people": people})
+    return templates.TemplateResponse(request, "people.html", {"request": request, "people": _people()})
 
 
 @app.get("/api/people")
 def get_people_list():
-    not_shown = db.people_not_shown()
-
-    people = []
-    for filename in os.listdir(PEOPLE_DIR):
-        if filename.lower().endswith((".jpg", ".jpeg", ".png")):
-            label = os.path.splitext(filename)[0]
-            if label not in not_shown:
-                thumb = f"/faces/{filename}"
-
-                people.append({
-                    "name": label,
-                    "thumb": thumb
-                })
-    
-    # Sort alphabetically
-    people.sort(key=lambda x: x["name"])
-    return JSONResponse(content=people)
+    return JSONResponse(content=_people())
 
 @app.get("/people/{name}", response_class=HTMLResponse)
 def people_profile(request: Request, name: str):
@@ -564,9 +552,11 @@ def _move_profile_crop(original, new_name):
         return
     if os.path.exists(new_crop) and not _is_same_file(old_crop, new_crop):
         os.remove(old_crop)
+        face_sources.drop(old_crop, "picture")
         print(f"[CLEANUP] Removed old thumbnail: {old_crop}")
     else:
         os.rename(old_crop, new_crop)
+        face_sources.move(old_crop, new_crop, "picture")
         print(f"[RENAME] Renamed thumbnail: {old_crop} -> {new_crop}")
 
 
@@ -600,13 +590,15 @@ def _move_identity_files(original, new_name):
     from analyzer.faces import EMBEDDING_DIM
     old_npy = os.path.join(PEOPLE_DIR, f"{original}.npy")
     new_npy = os.path.join(PEOPLE_DIR, f"{new_name}.npy")
+    new_crop = os.path.join(PEOPLE_DIR, f"{new_name}.jpg")
     if os.path.exists(old_npy):
-        new_crop = os.path.join(PEOPLE_DIR, f"{new_name}.jpg")
         if (not _is_same_file(old_npy, new_npy)
                 and read_identity_embedding(new_crop, EMBEDDING_DIM) is not None):
             os.remove(old_npy)
+            face_sources.drop(os.path.join(PEOPLE_DIR, f"{original}.jpg"), "embedding")
         else:
             os.replace(old_npy, new_npy)
+            face_sources.move(os.path.join(PEOPLE_DIR, f"{original}.jpg"), new_crop, "embedding")
 
     # 2. Merge the refs/ directories, keeping every crop under non-colliding
     # names rather than letting one label's history overwrite the other's.
@@ -619,16 +611,18 @@ def _move_identity_files(original, new_name):
     if os.path.isdir(old_refs):
         new_refs = os.path.join(new_dir, "refs")
         os.makedirs(new_refs, exist_ok=True)
-        for filename in os.listdir(old_refs):
-            src = os.path.join(old_refs, filename)
-            dst = os.path.join(new_refs, filename)
-            if os.path.exists(dst):
-                stem, ext = os.path.splitext(filename)
-                counter = 1
-                while os.path.exists(dst):
-                    dst = os.path.join(new_refs, f"{stem}_{counter}{ext}")
-                    counter += 1
-            shutil.move(src, dst)
+        taken = {os.path.splitext(filename)[0] for filename in os.listdir(new_refs)}
+        moved = {}
+        for filename in sorted(os.listdir(old_refs)):
+            # A crop, its embedding and its source have one name between them.
+            stem, ending = os.path.splitext(filename)
+            if stem not in moved:
+                name, counter = stem, 1
+                while name in taken:
+                    name, counter = f"{stem}_{counter}", counter + 1
+                taken.add(name)
+                moved[stem] = name
+            shutil.move(os.path.join(old_refs, filename), os.path.join(new_refs, moved[stem] + ending))
 
     # 3. Remove the now-empty original directory.
     if os.path.isdir(old_refs):
@@ -954,7 +948,7 @@ async def correct_face_instance(request: Request):
         # a full-resolution photo can cost 100 to 400ms to decode.
         path = await asyncio.to_thread(_file_to_learn_from, photo)
         learned, _ = await asyncio.to_thread(
-            _learn_on_worker, new_name, path, box, check_image=True
+            _learn_on_worker, new_name, path, box, check_image=True, source=photo.fingerprint
         )
         if not learned:
             # The correction is already saved; only the training step was skipped,
@@ -1000,13 +994,14 @@ async def manual_add_face(request: Request):
         # worker thread as well, since a full-resolution photo can cost 100
         # to 400ms to decode.
         learned, face_crop = await asyncio.to_thread(
-            _learn_on_worker, name, full_path, box, cast_int=True
+            _learn_on_worker, name, full_path, box, cast_int=True, source=photo.fingerprint
         )
 
         # Ensure profile thumbnail exists
         thumb_path = os.path.join(PEOPLE_DIR, f"{name}.jpg")
         if not os.path.exists(thumb_path):
              write_crop(thumb_path, face_crop)
+             face_sources.write(thumb_path, picture=photo.fingerprint)
 
         if not learned:
             # The correction is already saved; only the training step was skipped,
@@ -1035,7 +1030,7 @@ def _forget_person(name):
     identity_registry.remove(name)
     # A name that cannot be part of a path has no files of its own.
     if _can_name_files(name):
-        for path in (os.path.join(PEOPLE_DIR, f"{name}.jpg"), os.path.join(PEOPLE_DIR, f"{name}.npy")):
+        for path in (os.path.join(PEOPLE_DIR, name + ending) for ending in (".jpg", ".npy", ".source")):
             if os.path.exists(path):
                 os.remove(path)
         shutil.rmtree(os.path.join(PEOPLE_DIR, name), ignore_errors=True)
@@ -1499,7 +1494,8 @@ def save_avatar(
     target: str = Form(...),
     original_id: int = Form(...)
 ):
-    if photos.find(original_id) is None:
+    photo = photos.find(original_id)
+    if photo is None:
         return JSONResponse({"error": "This photo is not in the library."}, status_code=404)
 
     # Save the cropped image
@@ -1512,36 +1508,55 @@ def save_avatar(
         save_path = os.path.join(PEOPLE_DIR, filename)
         with open(save_path, "wb") as buffer:
             shutil.copyfileobj(file.file, buffer)
-        
+        face_sources.write(save_path, picture=photo.fingerprint)
+
         # Link this media item as the official profile source in DB
         db.set_person_profile_picture(target, original_id)
         
     elif type == "album":
-        # For albums, we'll store the cover in thumbs but also record the source
-        conn = db._connect()
-        cursor = conn.cursor()
-        cursor.execute("SELECT ID FROM Album WHERE Name = ?", (target,))
-        row = cursor.fetchone()
-        if row:
-            album_id = row[0]
-            filename = f"album_{album_id}.jpg"
-            save_path = os.path.join(THUMBNAIL_DIR, filename)
-            with open(save_path, "wb") as buffer:
+        album_id = next((album["id"] for album in db.get_albums() if album["name"] == target), None)
+        if album_id is not None:
+            cover = _cropped_cover(album_id, photo.id)
+            os.makedirs(os.path.dirname(cover), exist_ok=True)
+            with open(cover, "wb") as buffer:
                 shutil.copyfileobj(file.file, buffer)
-            
-            db.set_album_cover(target, original_id)
-        conn.close()
+            db.set_album_cover(target, photo.id)
 
     return {"message": "Success"}
 
-@app.get("/api/person_avatar/{name}")
-def get_person_avatar(name: str):
-    from urllib.parse import unquote
-    name = unquote(name)
-    path = os.path.join(PEOPLE_DIR, f"{name}.jpg")
-    if _can_name_files(name) and os.path.exists(path):
-        return FileResponse(path)
-    return FileResponse(PLACEHOLDER)
+@lru_cache(maxsize=256)
+def _cut_face(path, content, box):
+    """A small JPEG of one face in a photo. `content` is its fingerprint, so
+    that a changed photo is cut again."""
+    image = read_photo(path)
+    x1, y1, x2, y2 = (max(0, int(edge)) for edge in box)
+    face = image[y1:y2, x1:x2] if image is not None else None
+    if face is None or face.size == 0:
+        raise ValueError("there is no face to cut")
+    return cv2.imencode(".jpg", previews.shrink(face))[1].tobytes()
+
+
+@app.get("/person_picture/{name}")
+def person_picture(name: str):
+    """The saved picture of a person, unless the photo it is from is out of
+    view. Then their clearest face in another photo."""
+    # Asked for again each time, since a photo can be hidden at any moment.
+    headers = {"Cache-Control": "no-cache"}
+    saved = os.path.join(PEOPLE_DIR, f"{name}.jpg")
+    if _can_name_files(name) and os.path.exists(saved):
+        source = face_sources.read(saved).get("picture")
+        if source is None or photos.may_be_seen(source):
+            return FileResponse(saved, headers=headers)
+    for media_id, box in db.clearest_faces(name):
+        photo = photos.find(media_id)
+        # A box in a video does not say in which second it was.
+        if photo is None or photo.video or _file_of(photo) is None:
+            continue
+        try:
+            return Response(_cut_face(photo.path, photo.fingerprint, box), media_type="image/jpeg", headers=headers)
+        except (ValueError, cv2.error):
+            continue
+    return FileResponse(PLACEHOLDER, headers=headers)
 
 @app.get("/search_area", response_class=HTMLResponse)
 def search_area(request: Request, lat: float = Query(...), lng: float = Query(...), radius: float = Query(5.0)):

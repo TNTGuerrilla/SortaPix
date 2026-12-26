@@ -1056,6 +1056,32 @@ def restore_person(name):
     finally:
         conn.close()
 
+def shown_people():
+    """Names of the people with a photo in view, who are not hidden."""
+    conn = _connect()
+    try:
+        return [row[0] for row in conn.execute("""
+            SELECT Description FROM Person
+            WHERE ID NOT IN (SELECT Person_ID_FKey FROM HiddenPerson WHERE Hidden_For = 0)
+              AND EXISTS (SELECT 1 FROM MediaXREFPerson X JOIN ShownMedia S ON S.ID = X.Media_ID_FKey
+                          WHERE X.Person_ID_FKey = Person.ID)
+        """)]
+    finally:
+        conn.close()
+
+def clearest_faces(name, limit=20):
+    """[(photo number, box)] of a person in photos in view, the clearest first."""
+    conn = _connect()
+    try:
+        return [(row[0], row[1:]) for row in conn.execute("""
+            SELECT S.ID, X.Box_X1, X.Box_Y1, X.Box_X2, X.Box_Y2
+            FROM MediaXREFPerson X JOIN Person ON Person.ID = X.Person_ID_FKey JOIN ShownMedia S ON S.ID = X.Media_ID_FKey
+            WHERE Person.Description = ? AND X.Box_X1 IS NOT NULL
+            ORDER BY X.Confidence DESC, (X.Box_X2 - X.Box_X1) * (X.Box_Y2 - X.Box_Y1) DESC, S.ID LIMIT ?
+        """, (name, limit))]
+    finally:
+        conn.close()
+
 def hidden_people():
     """Names of the people hidden for everyone."""
     conn = _connect()

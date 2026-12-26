@@ -108,6 +108,14 @@ class Rules:
         """The key of the innermost row around path, listed or removed."""
         return next((place for place in and_above(key(path)) if place in self._listed), None)
 
+    def left_out_by(self, path):
+        """(key of the folder that keeps a path out of the library, "removed"
+        or "unticked"). For one that is not included."""
+        owner = self.owner(path)
+        if self._listed.get(owner):
+            return next(place for place in and_above(key(path)) if self._choices.get(place) is False), "unticked"
+        return owner, "removed"
+
     def any_included_under(self, folder):
         """Whether the folder, or anything below it, is in the library."""
         if self.included(folder):
@@ -249,6 +257,18 @@ def remove(folder_id):
         if row is not None:
             conn.execute("UPDATE Folder SET Listed = 0 WHERE ID = ?", (folder_id,))
             _apply(conn, row[0])
+
+
+def forget_removed():
+    """Drop the folders that are off the list, with their checkboxes. For when
+    nothing is stored about their photos any more."""
+    with _changing() as conn:
+        now = _rules(conn)
+        removed = {key(row[1]): row[0] for row in _rows(conn) if not row[2]}
+        for path in [row[0] for row in conn.execute("SELECT Path FROM FolderChoice")]:
+            if now.owner(path) in removed:
+                conn.execute("DELETE FROM FolderChoice WHERE Path = ?", (path,))
+        conn.executemany("DELETE FROM Folder WHERE ID = ?", [(folder_id,) for folder_id in removed.values()])
 
 
 def listed():

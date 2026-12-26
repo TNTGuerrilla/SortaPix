@@ -4,6 +4,7 @@ import threading
 import cv2
 import numpy as np
 from config import PEOPLE_DIR
+from utils import face_sources
 
 def ensure_people_folder():
     os.makedirs(PEOPLE_DIR, exist_ok=True)
@@ -153,7 +154,9 @@ def read_identity_embedding(crop_path, dim):
     return _read_embedding(embedding_path, dim)
 
 
-def save_identity(label, image_array, embedding=None):
+def save_identity(label, image_array, embedding=None, source=None):
+    """Store the picture a person is known by. source is the fingerprint of
+    the photo that it and the embedding came from."""
     label = safe_label(label)
     os.makedirs(PEOPLE_DIR, exist_ok=True)
 
@@ -182,11 +185,12 @@ def save_identity(label, image_array, embedding=None):
     # the embedding is stored alongside it rather than re-derived at startup.
     if embedding is not None:
         write_embedding(embedding_path_for(path), embedding)
+    face_sources.write(path, picture=source, embedding=source)
 
     return path
 
 
-def save_identity_reference(label, image_array, embedding=None):
+def save_identity_reference(label, image_array, embedding=None, source=None):
     """Store an extra reference crop for a label without replacing its profile."""
     label = safe_label(label)
     refs_dir = os.path.join(PEOPLE_DIR, label, "refs")
@@ -222,6 +226,7 @@ def save_identity_reference(label, image_array, embedding=None):
 
     if embedding is not None:
         write_embedding(embedding_path_for(path), embedding)
+    face_sources.write(path, picture=source, embedding=source)
 
     return path
 

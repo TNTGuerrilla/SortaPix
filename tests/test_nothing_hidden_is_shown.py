@@ -36,14 +36,14 @@ LISTS_PHOTOS = {
     "/api/custom_tags/{tag_id}/ranking": "/api/custom_tags/{tag}/ranking",
 }
 # These show something made from photos, and have tests of their own below.
-SUMS_UP_PHOTOS = {"/albums", "/album_picture/{album_id}", "/people", "/api/people", "/person_details/{name}",
+SUMS_UP_PHOTOS = {"/person_picture/{name}", "/albums", "/album_picture/{album_id}", "/people", "/api/people", "/person_details/{name}",
                   "/export_person/{name}", "/api/custom_tags"}
 # These open the one photo that is asked for.
 ONE_PHOTO = {"/media_proxy", "/download/{media_id}", "/metadata/{media_id}", "/image_thumb", "/video_thumb"}
 # This is where hidden ones are listed.
 FOR_HIDDEN = {"/hidden"}
 NO_PHOTOS = {"/api/embedding_status", "/settings", "/map", "/custom_tags", "/custom_tags/{tag_id}", "/api/tag_names",
-             "/api/person_avatar/{name}", "/login", "/login/reset", "/login/off", "/updates/status",
+             "/login", "/login/reset", "/login/off", "/updates/status",
              "/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
 
 

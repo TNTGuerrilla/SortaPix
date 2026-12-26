@@ -10,7 +10,7 @@
 
 <div class="people-grid">
     {% for person in people %}
-    <a href="/people/{{ person.name }}" class="person-card">
+    <a href="/people/{{ person.name | urlencode }}" class="person-card">
         <img src="{{ person.thumb }}" alt="{{ person.name }}" class="person-thumb" onerror="this.src='/static/placeholder.svg'">
         <span class="person-name">{{ person.name }}</span>
     </a>

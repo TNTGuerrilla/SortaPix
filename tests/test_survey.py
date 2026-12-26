@@ -124,7 +124,7 @@ def test_the_preview_of_the_old_content_goes(photo_library, folder):
     previews.make(str(path), old, False)
     shutil.copy2(path, copy)
     copied = db.insert_metadata(copy, {})
-    look = categorize.Look({"objects": {}}, lambda rejected_faces: [])
+    look = categorize.Look({"objects": {}}, lambda rejected_faces, source: [])
     for changed, kept in ((path, True), (copy, False)):  # the copy still needs it at first
         photo_library.write(changed.name, color=(0, 0, 255))
         touch(changed)

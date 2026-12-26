@@ -70,7 +70,7 @@ def test_a_name_that_could_belong_to_another_site_is_refused(client, host):
     assert not listen(client, host)
 
 
-@pytest.mark.parametrize("method, url", [("GET", "/"), ("GET", "/static/style.css"), ("GET", "/faces/a.jpg"),
+@pytest.mark.parametrize("method, url", [("GET", "/"), ("GET", "/static/style.css"), ("GET", "/person_picture/a"),
                                          ("POST", "/scan"), ("DELETE", "/delete/a.jpg"), ("GET", "/no-such-page")])
 def test_the_whole_app_is_covered(client, method, url):
     """The page's own requests look same-origin, so nothing else stops them."""

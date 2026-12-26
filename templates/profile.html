@@ -11,7 +11,7 @@
                 <span class="material-symbols-outlined">arrow_back</span>
             </a>
             <div style="display: flex; align-items: center; gap: 16px;">
-                <img id="profile-pic-header" src="/api/person_avatar/{{ person_name | urlencode }}" 
+                <img id="profile-pic-header" src="/person_picture/{{ person_name | urlencode }}" 
                      style="width: 64px; height: 64px; border-radius: 50%; object-fit: cover; border: 2px solid var(--wireframe);"
                      onerror="this.src='/static/placeholder.svg'">
                 <div>

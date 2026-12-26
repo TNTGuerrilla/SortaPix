@@ -243,7 +243,7 @@ def test_ordinary_names_still_work(library, client, name):
     assert (library.people / f"{name}.jpg").is_file()
     assert save_avatar(client, name).status_code == 200
     assert (library.people / f"{name}.jpg").read_bytes() == b"new"
-    assert client.get(f"/api/person_avatar/{name}").content == b"new"
+    assert client.get(f"/person_picture/{name}").content == b"new"
     assert create_album(client, name).status_code == 200
     assert name in client.get("/albums").text.replace("&#39;", "'").replace("&amp;", "&")
     assert [path.name for path in library.media.iterdir()] == ["photo.jpg"]
@@ -271,14 +271,10 @@ def test_a_face_needs_a_photo_of_the_library(library, client, send, media_id, st
 
 @pytest.mark.parametrize("name", UNSAFE_NAMES)
 def test_an_avatar_outside_the_people_folder_is_not_served(library, client, name):
-    placeholder = open("static/video-placeholder.png", "rb").read() \
-        if os.path.exists("static/video-placeholder.png") else None
     decoy = (library.root / "decoy.jpg").read_bytes()
     for encoded in (quote(name, safe=""), quote(quote(name, safe=""), safe="")):
-        response = client.get(f"/api/person_avatar/{encoded}")
+        response = client.get(f"/person_picture/{encoded}")
         assert response.content != decoy
-        if placeholder is not None:
-            assert response.content == placeholder
 
 
 # Files in the library

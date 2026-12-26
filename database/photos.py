@@ -154,3 +154,15 @@ def sizes(paths):
     finally:
         conn.close()
     return found
+
+
+def may_be_seen(fingerprint):
+    """Whether something made from this content may be shown: it is in a photo
+    in view, or in none that the library knows."""
+    conn = db._connect()
+    try:
+        known = conn.execute("SELECT EXISTS (SELECT 1 FROM Media WHERE Fingerprint = ?1), "
+                             "EXISTS (SELECT 1 FROM ShownMedia WHERE Fingerprint = ?1)", (fingerprint,)).fetchone()
+        return known != (1, 0)
+    finally:
+        conn.close()

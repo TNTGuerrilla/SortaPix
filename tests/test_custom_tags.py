@@ -772,7 +772,7 @@ def test_process_file_scores_custom_tags_after_analysis(scratch_db, monkeypatch)
     path.write_bytes(b"x" * 2048)
 
     monkeypatch.setattr(categorize, "look_at_file",
-                        lambda file_path: categorize.Look({"objects": {}}, lambda rejected_faces: []))
+                        lambda file_path: categorize.Look({"objects": {}}, lambda rejected_faces, source: []))
     scored = []
     monkeypatch.setattr(custom_tags, "score_media", lambda media_id: scored.append(media_id) or 0)
     categorize.process_file(str(path))

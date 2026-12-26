@@ -38,7 +38,7 @@
         {% for name in people %}
         <div class="hidden-tile">
             <a class="hidden-picture" href="/people/{{ name | urlencode }}">
-                <img src="/api/person_avatar/{{ name | urlencode }}" alt="" loading="lazy" onerror="this.onerror=null; this.src='/static/placeholder.svg'">
+                <img src="/person_picture/{{ name | urlencode }}" alt="" loading="lazy" onerror="this.onerror=null; this.src='/static/placeholder.svg'">
             </a>
             <span class="hidden-name">{{ name }}</span>
             <button class="hidden-restore" onclick="restoreHidden(this, '/restore_person', { name: {{ name | tojson | forceescape }} })">Restore</button>

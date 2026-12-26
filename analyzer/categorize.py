@@ -30,7 +30,7 @@ from analyzer import video_faces
 from analyzer.faces import MATCH_THRESHOLD, MIN_RECOVERABLE_CROP_PX
 from analyzer.workers import WorkerPool
 from torchvision import models, transforms
-from utils import ocr_extractor, global_features, previews, tag_policy
+from utils import face_sources, ocr_extractor, global_features, previews, tag_policy
 from utils.fingerprint import describe
 from utils.download import download_if_missing
 from utils.image import (save_identity, save_identity_reference, iter_identity_crops,
@@ -148,6 +148,7 @@ def load_identities(models, registry):
             print(f"[FACE] Computed {recovered_count}/{len(pending)} identity embedding(s) so far...")
         try:
             write_embedding(embedding_path_for(crop_path), embedding)
+            face_sources.write(crop_path, embedding=face_sources.read(crop_path).get("picture"))
         except Exception as e:
             print(f"[FACE WARN] Could not persist the embedding for {label}: {e}")
 
@@ -201,13 +202,14 @@ PLACES_DIR.mkdir(exist_ok=True)
 PLACES_MODEL = PLACES_DIR / "resnet18_places365.pth.tar"
 PLACES_LABELS = PLACES_DIR / "categories_places365.txt"
 
-def learn_face(label, image, box):
+def learn_face(label, image, box, source=None):
     """Learn the face the user boxed in a photo as one more reference for label.
 
     image is the full photo and box its (x1, y1, x2, y2), already clamped to
     the photo. The embedding comes from the photo itself when the detector
     finds the face there, and from the padded crop otherwise. The crop is
-    saved with its embedding, so the correction survives a restart.
+    saved with its embedding, so the correction survives a restart. source is
+    the photo's fingerprint.
     """
     try:
         x1, y1, x2, y2 = box
@@ -228,7 +230,7 @@ def learn_face(label, image, box):
 
         identity_registry.add(label, embedding)
         # Written to disk as well, or the correction is lost on restart.
-        saved_path = save_identity_reference(label, crop, embedding=embedding)
+        saved_path = save_identity_reference(label, crop, embedding=embedding, source=source)
         if saved_path is None:
             # The in-memory learning still succeeded and the caller's correction
             # already persisted to the database; only the reference crop write
@@ -297,8 +299,8 @@ def get_scene():
 class Look:
     """Everything about one file that does not depend on other files."""
     metadata: dict
-    # Names the people in it: takes the boxes the user marked as not a face,
-    # and returns the face records.
+    # Names the people in it: takes the boxes the user marked as not a face and
+    # the fingerprint of the file, and returns the face records.
     name_people: Callable
     # The preview, when looking gave one.
     small: np.ndarray | None = None
@@ -360,13 +362,15 @@ def save_look(file_path, look):
     it was stored in the meantime. One file at a time, under _saving."""
     if db.has_been_processed(file_path):
         return {}
-    metadata = {**look.metadata, "faces": look.name_people(db.rejected_face_boxes(file_path))}
+    metadata = {**look.metadata, "faces": look.name_people(
+        db.rejected_face_boxes(file_path), look.metadata.get("file", {}).get("fingerprint"))}
     before = photos.content_at(file_path)
     media_id = db.insert_metadata(file_path, metadata)
     if media_id is None:
         return {}
     if before is not None and not photos.has_content(before):
         previews.forget(before, is_video_path(file_path))
+        face_sources.replace(before, photos.content_at(file_path))
     metadata["media_id"] = media_id
     return metadata
 
@@ -380,7 +384,7 @@ def analyze_image(image_path, rejected_faces=()):
     if look is None:
         return {}
     with _saving:
-        return {**look.metadata, "faces": look.name_people(rejected_faces)}
+        return {**look.metadata, "faces": look.name_people(rejected_faces, None)}
 
 def look_at_image(image_path):
     """The Look at one photo, or None when it cannot be read."""
@@ -505,7 +509,7 @@ def look_at_image(image_path):
         metadata["embeddings"] = embedding_record
     if perceptual_hash is not None:
         metadata["perceptual_hash"] = perceptual_hash
-    return Look(metadata, lambda rejected_faces: identify_photo_faces(found_faces, rejected_faces),
+    return Look(metadata, lambda rejected_faces, source: identify_photo_faces(found_faces, rejected_faces, source),
                 previews.shrink(image))
 
 def analyze_video(video_path, frame_interval=5):
@@ -513,7 +517,7 @@ def analyze_video(video_path, frame_interval=5):
     if look is None:
         return {}
     with _saving:
-        return {**look.metadata, "faces": look.name_people(())}
+        return {**look.metadata, "faces": look.name_people((), None)}
 
 def look_at_frame(sampled, tagger):
     """What one frame, given as (second, image), adds to its video."""
@@ -582,12 +586,12 @@ def look_at_video(video_path, frame_interval=5):
         }
         if embedded_frames and embeddings.image_model_if_ready() is not None:
             metadata["embeddings"] = {"model": tagger["image_model"]["name"], "frames": embedded_frames}
-        return Look(metadata, lambda rejected_faces: identify_video_faces(groups, frame_count))
+        return Look(metadata, lambda rejected_faces, source: identify_video_faces(groups, frame_count, source))
     except Exception as e:
         print(f"[ERROR] Video analysis failed: {e}")
         return None
 
-def identify_face(face_img, seen_labels=None, embedding=None):
+def identify_face(face_img, seen_labels=None, embedding=None, source=None):
     if embedding is None: return None
 
     # Best match across the whole registry, not the first one over the line.
@@ -603,31 +607,32 @@ def identify_face(face_img, seen_labels=None, embedding=None):
             if similarity > MATCH_THRESHOLD - 0.05:
                 return None
 
-    label = create_person(face_img, embedding)
+    label = create_person(face_img, embedding, source)
     if seen_labels is not None:
         seen_labels[label] = embedding
     return label
 
-def identify_photo_faces(found_faces, rejected_faces):
+def identify_photo_faces(found_faces, rejected_faces, source=None):
     """Face records for the faces of one photo, given as extract_faces does."""
     seen_labels = {}
     records = []
     for face_crop, embedding, face in found_faces:
         if any(db.boxes_overlap(face.box.tolist(), box) for box in rejected_faces):
             continue
-        identity = identify_face(face_crop, seen_labels, embedding)
+        identity = identify_face(face_crop, seen_labels, embedding, source)
         if identity:
             records.append(face_record(identity, face))
     return records
 
-def create_person(face_img, embedding):
-    """Start a new "Person N" known by this face, and return the label."""
+def create_person(face_img, embedding, source=None):
+    """Start a new "Person N" known by this face, and return the label. source
+    is the fingerprint of the photo or video it was found in."""
     label = next_unnamed_label()
     identity_registry.replace(label, [embedding])
-    save_identity(label, face_img, embedding=embedding)
+    save_identity(label, face_img, embedding=embedding, source=source)
     return label
 
-def identify_video_faces(groups, frame_count):
+def identify_video_faces(groups, frame_count, source=None):
     """Face records for the people in a video of frame_count sampled frames,
     one per person.
 
@@ -646,7 +651,7 @@ def identify_video_faces(groups, frame_count):
         if label is None:
             if len(group.seconds) < needed:
                 continue
-            label = create_person(best.crop, best.embedding)
+            label = create_person(best.crop, best.embedding, source)
         for second in group.seconds:
             present.setdefault(second, set()).add(label)
         if label not in records or best.face.score > records[label]["confidence"]:

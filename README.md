@@ -176,6 +176,7 @@ Save your settings. A change to the description search size takes effect after a
 - Click "Detect New Media" to analyze and categorize your files. New files are also picked up by an automatic scan every hour.
 - Use Search, Albums, People, Custom Tags, and Map to browse your media.
 - Use the options menu (three dots) on each photo or video to rename, view similar, hide, etc. Hiding never touches the file, and the Hidden page brings a photo back.
+- SortaPix keeps what it knows about the photos of folders you remove or untick, so that they can come back. To erase that for good, stop SortaPix and run `python main_web.py --erase` in the project folder. It shows what would go, asks first, and never touches the photos.
 
 ## Opening SortaPix from other places
 

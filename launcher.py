@@ -383,6 +383,11 @@ def main(arguments):
 
         reset_from_terminal()
         return 0
+    if "--erase" in arguments:
+        from backend.erase import run_from_terminal
+
+        run_from_terminal()
+        return 0
     if "--serve" in arguments:
         return serve()
     if "--trial" in arguments:
