@@ -223,13 +223,13 @@ def removed():
     return _listed(removed=True)
 
 
-def _key(name):
+def name_key(name):
     """What makes two names the same one."""
     return unicodedata.normalize("NFKC", name).casefold().strip()
 
 
 def same_name(one, other):
-    return _key(one) == _key(other)
+    return name_key(one) == name_key(other)
 
 
 def _named(state, name):

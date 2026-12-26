@@ -261,6 +261,43 @@ def test_five_wrong_passwords_start_a_growing_delay(visitor, locked, clock):
     assert sign_in(client, "wrong").status_code == 401
 
 
+def test_signing_in_as_oneself_does_not_help_to_guess_someone_elses_password(visitor, locked, clock):
+    from backend import users
+
+    users.add("Ben", PASSWORD)
+    client = visitor()
+    for _ in range(4):
+        assert sign_in(client, "wrong").status_code == 401
+        assert sign_in(client, name="BEN").status_code == 303
+    assert sign_in(client, "wrong").status_code == 401
+    assert sign_in(client, "wrong").status_code == 429
+    # Each further guess costs more, whatever succeeds in between.
+    for wait in (31, 61, 121):
+        clock.now += wait
+        assert sign_in(client, name="Ben").status_code == 303
+        assert sign_in(client, "wrong").status_code == 401
+        assert sign_in(client, "wrong").status_code == 429
+
+
+def test_guessing_many_names_counts_together(visitor, locked):
+    client = visitor()
+    assert [sign_in(client, name=f"Name {n}").status_code for n in range(6)] == [401] * 5 + [429]
+
+
+def test_changing_ones_own_password_does_not_clear_guesses_at_others(visitor, locked):
+    from backend import users
+
+    users.add("Ben", PASSWORD)
+    ben = visitor()
+    sign_in(ben, name="Ben")
+    for n in range(4):
+        sign_in(ben, "wrong")
+    same = {"current": PASSWORD, "password": PASSWORD, "repeat": PASSWORD}
+    assert ben.post("/password", data=same).status_code == 303
+    assert sign_in(ben, "wrong").status_code == 401
+    assert sign_in(ben, "wrong").status_code == 429
+
+
 def test_the_delay_does_not_lock_out_other_devices(visitor, locked):
     attacker = visitor("203.0.113.9")
     for _ in range(6):

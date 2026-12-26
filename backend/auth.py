@@ -56,7 +56,7 @@ class Attempts:
 
     def __init__(self):
         self._lock = threading.Lock()
-        self._seen = {}  # visitor -> (attempts, blocked until, last attempt)
+        self._seen = {}  # visitor -> ({name: attempts}, blocked until, last attempt)
 
     @staticmethod
     def _visitor(address):
@@ -67,25 +67,33 @@ class Attempts:
         # One IPv6 connection has a whole /64 of addresses to choose from.
         return str(ipaddress.ip_network((ip, 64), strict=False)) if ip.version == 6 else address
 
-    def begin(self, address):
+    def begin(self, address, name=""):
         """Seconds to wait first, or 0 when this attempt may go ahead. It is
         counted before the answer is known, so many at once do not slip by."""
-        visitor = self._visitor(address)
+        visitor, name = self._visitor(address), users.name_key(name)[:users.MAX_NAME + 1]
         with self._lock:
             now = _now()
             self._seen = {key: seen for key, seen in self._seen.items() if now - seen[2] < FORGET_ATTEMPTS_AFTER}
-            count, blocked_until, _ = self._seen.get(visitor, (0, 0, 0))
+            counts, blocked_until, _ = self._seen.get(visitor, ({}, 0, 0))
             if now < blocked_until:
                 return math.ceil(blocked_until - now)
-            count += 1
+            counts = {**counts, name: counts.get(name, 0) + 1}
+            count = sum(counts.values())
             if count >= FREE_ATTEMPTS:
                 blocked_until = now + min(LONGEST_DELAY, FIRST_DELAY * 2 ** min(count - FREE_ATTEMPTS, 20))
-            self._seen[visitor] = (count, blocked_until, now)
+            self._seen[visitor] = (counts, blocked_until, now)
             return 0
 
-    def succeeded(self, address):
+    def succeeded(self, address, name=""):
+        """Forget the attempts at this name. Those at others still count, or
+        someone with a name of their own could guess theirs in between."""
+        visitor, name = self._visitor(address), users.name_key(name)[:users.MAX_NAME + 1]
         with self._lock:
-            self._seen.pop(self._visitor(address), None)
+            counts, _blocked_until, last = self._seen.get(visitor, ({}, 0, 0))
+            counts = {other: count for other, count in counts.items() if other != name}
+            self._seen[visitor] = (counts, 0, last)
+            if not counts:
+                del self._seen[visitor]
 
     def clear(self):
         with self._lock:

@@ -25,14 +25,14 @@ def _check(request, name, password):
     """(the user, None), or (None, the status and what to tell a visitor who
     guessed wrong or has to wait)."""
     address = request.client.host if request.client else ""
-    wait = auth.attempts.begin(address)
+    wait = auth.attempts.begin(address, name)
     if wait:
         delay = f"{wait} seconds" if wait < 120 else f"{-(-wait // 60)} minutes"
         return None, (429, f"Too many attempts. Try again in {delay}.")
     user = users.check(name, password)
     if user is None:
         return None, (401, None)
-    auth.attempts.succeeded(address)
+    auth.attempts.succeeded(address, name)
     return user, None
 
 
