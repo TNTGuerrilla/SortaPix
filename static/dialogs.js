@@ -44,7 +44,9 @@ function showDialog(title, message, options = {}) {
         
         dialogModal.style.display = "flex";
         
+        const forget = backCloses(() => (options.hideCancel ? dialogConfirm : dialogCancel).click());
         const cleanup = () => {
+            forget();
             dialogModal.style.display = "none";
             dialogConfirm.onclick = null;
             dialogCancel.onclick = null;

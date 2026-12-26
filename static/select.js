@@ -3,6 +3,7 @@
     let active = false;
     let anchor = null;
     let bar = null;
+    let forget = () => {};
 
     function tiles() {
         return Array.from(document.querySelectorAll('.gallery .thumb[data-id]'));
@@ -52,6 +53,8 @@
     }
 
     function setActive(on) {
+        forget();
+        forget = on ? backCloses(() => setActive(false)) : () => {};
         active = on;
         anchor = null;
         document.body.classList.toggle('select-mode', on);
@@ -102,6 +105,14 @@
     }
 
     window.toggleSelectMode = () => setActive(!active);
+
+    // Start selecting with this tile, or add it to what is selected.
+    window.selectFrom = tile => {
+        if (!active) setActive(true);
+        tile.classList.add('selected');
+        anchor = tile;
+        update();
+    };
 
     document.addEventListener('DOMContentLoaded', () => {
         const button = document.getElementById('select-btn');

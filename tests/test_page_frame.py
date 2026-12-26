@@ -96,3 +96,43 @@ def test_a_new_password_leads_back_to_the_account(anna):
     assert "/account" in links(page)
     answer = anna.post("/password", data={"current": PASSWORD, "password": "a new password", "repeat": "a new password"})
     assert (answer.status_code, answer.headers["location"]) == (303, "/account")
+
+
+# On a phone
+
+def bottom_bar(html):
+    return inside(html, '<nav class="bottom-bar"', "nav")
+
+
+def more(html):
+    return html[html.index('id="more-sheet"'):html.index("<!-- Media Viewer")]
+
+
+@pytest.mark.parametrize("address", FRAMED)
+def test_a_phone_has_a_bar_at_the_bottom_and_a_sheet_with_the_rest(anna, address):
+    page = anna.get(address).text
+    assert links(bottom_bar(page)) == ["/", "/albums", "/people"]
+    button = next(attrs for _tag, attrs in parse(page).elements if attrs.get("id") == "more-btn")
+    assert (button["aria-expanded"], button["aria-controls"]) == ("false", "more-sheet")
+    assert links(more(page)) == ["/map", "/custom_tags", "/hidden", "/folders"] and "data-scan" in more(page)
+    assert "viewport-fit=cover" in page
+
+
+def test_without_a_login_the_sheet_has_settings(visitor):  # noqa: F811
+    assert links(more(visitor().get("/").text))[-1] == "/settings"
+
+
+@pytest.mark.parametrize("address", FRAMED)
+def test_the_menus_say_where_one_is(visitor, address):  # noqa: F811
+    page = visitor().get(address).text
+    for part in (side_bar(page), bottom_bar(page) + more(page)):
+        assert [attrs["href"] for tag, attrs in parse(part).elements if attrs.get("aria-current") == "page"] == [address]
+
+
+def test_an_opened_photo_has_its_own_bar_on_a_phone(anna):
+    page = anna.get("/").text
+    elements = {attrs.get("id"): attrs for _tag, attrs in parse(page).elements}
+    details = elements["viewer-details"]
+    assert (details["aria-expanded"], details["aria-controls"]) == ("false", "media-sidebar")
+    assert elements["viewer-close"]["aria-label"] and elements["viewer-options"]["aria-label"]
+    assert page.index('id="viewer-options"') < page.index('id="viewer-menu"')

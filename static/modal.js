@@ -3,6 +3,7 @@
 let currentCropper = null;
 let currentGallery = {
     tiles: [],
+    elements: [],   // the tiles on the page that `tiles` stands for
     shown: null,
     currentIndex: -1,
     options: {},
@@ -20,13 +21,57 @@ function tileMedia(tile) {
     return { id: Number(tile.dataset.id), name: tile.dataset.name, video: tile.dataset.video === "true", stack };
 }
 
+let forgetViewer = () => {};
+
+function readTiles() {
+    currentGallery.elements = Array.from(document.querySelectorAll('.thumb[data-id]'));
+    currentGallery.tiles = currentGallery.elements.map(tileMedia);
+}
+
 function showModal(id, isVideo, options = {}) {
     // Rebuilt on every open so lazily loaded tiles are included.
-    currentGallery.tiles = Array.from(document.querySelectorAll('.thumb[data-id]')).map(tileMedia);
+    readTiles();
     currentGallery.currentIndex = currentGallery.tiles.findIndex(t => t.id === id);
     currentGallery.options = options;
+    forgetViewer();
+    forgetViewer = backCloses(closeModal);
     // The map and other pages without tiles open a photo by its number alone.
     renderModalContent(currentGallery.tiles[currentGallery.currentIndex] || { id, name: "", video: isVideo }, options);
+}
+
+// These photos left the page. If one of them is open, go to the next one.
+function viewerMovesOn(ids) {
+    if (!currentGallery.shown || !ids.includes(currentGallery.shown.id)) return;
+    readTiles();
+    currentGallery.currentIndex = Math.min(currentGallery.currentIndex, currentGallery.tiles.length - 1);
+    const media = currentGallery.tiles[currentGallery.currentIndex];
+    if (media) renderModalContent(media, currentGallery.options);
+    else closeModal();
+}
+
+// A photo is on the page again. An open viewer shows it.
+function viewerGoesBackTo(id) {
+    if (!currentGallery.shown) return;
+    readTiles();
+    currentGallery.currentIndex = currentGallery.tiles.findIndex(t => t.id === id || t.stack.some(m => m.id === id));
+    const tile = currentGallery.tiles[currentGallery.currentIndex];
+    if (tile) renderModalContent([tile, ...tile.stack].find(m => m.id === id), currentGallery.options);
+}
+
+// On a phone, what is beside the photo on a computer opens over its lower part.
+let forgetDetails = () => {};
+function toggleDetails(open = !document.getElementById("media-modal").classList.contains("with-details")) {
+    document.getElementById("media-modal").classList.toggle("with-details", open);
+    document.getElementById("viewer-details").setAttribute("aria-expanded", String(open));
+    forgetDetails();
+    forgetDetails = open ? backCloses(() => toggleDetails(false)) : () => {};
+    window.dispatchEvent(new Event("resize")); // the photo has another size now
+}
+
+function toggleViewerMenu(button) {
+    fillMenu(document.getElementById("viewer-menu"), currentGallery.shown,
+        currentGallery.elements[currentGallery.currentIndex] || null);
+    toggleDropdown(button);
 }
 
 function renderModalContent(media, options) {
@@ -43,6 +88,7 @@ function renderModalContent(media, options) {
     }
 
     clearView(mediaContainer);
+    toggleDetails(false);
     const leaving = currentGallery.leaving = new AbortController();
     sidebarContainer.innerHTML = "<p style='color: var(--text-secondary);'>Loading details...</p>";
 
@@ -150,6 +196,8 @@ function renderModalContent(media, options) {
 // few requests at a time, so those for a drive that does not answer would hold
 // up the next photo.
 function clearView(container) {
+    if (currentCropper) currentCropper.destroy();
+    currentCropper = null;
     if (currentGallery.leaving) currentGallery.leaving.abort();
     if (currentGallery.photo) currentGallery.photo.removeAttribute("src");
     currentGallery.leaving = currentGallery.photo = null;
@@ -294,6 +342,7 @@ function fetchMetadata(media, container, options = {}) {
         }
         
         container.innerHTML = ""; // Clear loading text
+        media.name = media.name || data.filename;
 
         // Title
         const title = document.createElement("h2");
@@ -628,6 +677,8 @@ function enableManualSelection(media, mode = "face") {
         return;
     }
 
+    toggleDetails(false); // the whole photo, to mark something in it
+
     // Destroy any existing cropper
     if (currentCropper) currentCropper.destroy();
 
@@ -961,6 +1012,9 @@ function closeModal() {
         modal.style.display = "none";
     }
     document.body.style.overflow = "";
+    currentGallery.shown = null;
+    toggleDetails(false);
+    forgetViewer();
 }
 
 // Close modal on escape key or navigate
@@ -985,6 +1039,7 @@ function openCropModal(id, type, targetName) {
 // Let someone cut a square out of an image. `save` gets it as a JPEG, `done`
 // is called once the window closes, saved or not.
 let cropDone = null;
+let forgetCrop = () => {};
 function cropImage(address, save, done = null) {
     const image = document.getElementById("crop-image");
     closeCropModal();
@@ -1015,11 +1070,13 @@ function cropImage(address, save, done = null) {
     };
     image.src = address;
     document.getElementById("crop-modal").style.display = "flex";
+    forgetCrop = backCloses(closeCropModal);
 }
 
 function closeCropModal() {
     const image = document.getElementById("crop-image");
     document.getElementById("crop-modal").style.display = "none";
+    forgetCrop();
     if (currentCropper) {
         currentCropper.destroy();
         currentCropper = null;

@@ -1,10 +1,18 @@
 {% from "_avatar.html" import avatar with context -%}
+{#- A link of a menu, marked when it leads to the page one is on. -#}
+{% macro page_link(address, icon, label) -%}
+{% set here = request.path == address or (address != "/" and request.path.startswith(address + "/")) -%}
+<a href="{{ address }}" class="nav-item{{ " active" if here }}"{% if here %} aria-current="page"{% endif %}>
+                    <span class="material-symbols-outlined" aria-hidden="true">{{ icon }}</span>
+                    <span class="nav-label">{{ label }}</span>
+                </a>
+{%- endmacro -%}
 <!DOCTYPE html>
 <html lang="en">
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>{% block title %}SortaPix{% endblock %}</title>
 
     <!-- Nothing may come from another site: the pages also work without the internet. -->
@@ -48,47 +56,17 @@
                 <span class="logo-text">SortaPix</span>
             </div>
 
-            <nav class="nav-menu">
-                <a href="/" class="nav-item {% if request.path == '/' %}active{% endif %}">
-                    <span class="material-symbols-outlined">image</span>
-                    <span class="nav-label">Photos</span>
-                </a>
-                <a href="/map" class="nav-item {% if 'map' in request.path %}active{% endif %}">
-                    <span class="material-symbols-outlined">map</span>
-                    <span class="nav-label">Map</span>
-                </a>
-
+            <nav class="nav-menu" aria-label="Main">
+                {{ page_link("/", "image", "Photos") }}
+                {{ page_link("/map", "map", "Map") }}
                 <div class="nav-divider"></div>
-
-                <a href="/albums" class="nav-item {% if 'albums' in request.path %}active{% endif %}">
-                    <span class="material-symbols-outlined">photo_album</span>
-                    <span class="nav-label">Albums</span>
-                </a>
-                <a href="/people" class="nav-item {% if 'people' in request.path %}active{% endif %}">
-                    <span class="material-symbols-outlined">face</span>
-                    <span class="nav-label">People</span>
-                </a>
-                <a href="/custom_tags" class="nav-item {% if 'custom_tags' in request.path %}active{% endif %}">
-                    <span class="material-symbols-outlined">sell</span>
-                    <span class="nav-label">Custom Tags</span>
-                </a>
-                <a href="/hidden" class="nav-item {% if request.path == '/hidden' %}active{% endif %}">
-                    <span class="material-symbols-outlined">visibility_off</span>
-                    <span class="nav-label">Hidden</span>
-                </a>
-
+                {{ page_link("/albums", "photo_album", "Albums") }}
+                {{ page_link("/people", "face", "People") }}
+                {{ page_link("/custom_tags", "sell", "Custom Tags") }}
+                {{ page_link("/hidden", "visibility_off", "Hidden") }}
                 <div class="nav-divider"></div>
-
-                <a href="/folders" class="nav-item {% if request.path == '/folders' %}active{% endif %}">
-                    <span class="material-symbols-outlined">folder</span>
-                    <span class="nav-label">Folders</span>
-                </a>
-                {% if not user %}
-                <a href="/settings" class="nav-item {% if 'settings' in request.path %}active{% endif %}">
-                    <span class="material-symbols-outlined">settings</span>
-                    <span class="nav-label">Settings</span>
-                </a>
-                {% endif %}
+                {{ page_link("/folders", "folder", "Folders") }}
+                {% if not user %}{{ page_link("/settings", "settings", "Settings") }}{% endif %}
             </nav>
         </aside>
 
@@ -110,7 +88,7 @@
                     <button id="select-btn" class="icon-btn" title="Select photos" onclick="toggleSelectMode()" hidden>
                         <span class="material-symbols-outlined">check_box</span>
                     </button>
-                    <button id="scan-btn" class="icon-btn" title="Detect New Media">
+                    <button id="scan-btn" class="icon-btn" title="Detect New Media" data-scan>
                         <span class="material-symbols-outlined">sync</span>
                     </button>
                     {% if user %}
@@ -139,12 +117,45 @@
                 </div>
             </div>
         </main>
+
+        <!-- On a phone, in place of the sidebar -->
+        <nav class="bottom-bar" aria-label="Main">
+            {{ page_link("/", "image", "Photos") }}
+            {{ page_link("/albums", "photo_album", "Albums") }}
+            {{ page_link("/people", "face", "People") }}
+            <button id="more-btn" class="nav-item" type="button" aria-expanded="false" aria-controls="more-sheet">
+                <span class="material-symbols-outlined" aria-hidden="true">more_vert</span>
+                <span class="nav-label">More</span>
+            </button>
+        </nav>
+    </div>
+
+    <div id="more-sheet" hidden>
+        <nav class="sheet" aria-label="More">
+            {{ page_link("/map", "map", "Map") }}
+            {{ page_link("/custom_tags", "sell", "Custom Tags") }}
+            {{ page_link("/hidden", "visibility_off", "Hidden") }}
+            {{ page_link("/folders", "folder", "Folders") }}
+            {% if not user %}{{ page_link("/settings", "settings", "Settings") }}{% endif %}
+            <div class="nav-divider"></div>
+            <button class="nav-item" type="button" data-scan>
+                <span class="material-symbols-outlined" aria-hidden="true">sync</span>
+                <span class="nav-label">Detect New Media</span>
+            </button>
+        </nav>
     </div>
 
     <!-- Media Viewer Modal (Global) -->
     <div id="media-modal" class="modal" onclick="closeMedia()">
         <span class="material-symbols-outlined modal-close" onclick="closeMedia()">close</span>
         <div id="modal-container" class="modal-container" onclick="event.stopPropagation()">
+            <!-- On a phone -->
+            <div class="viewer-bar">
+                <button id="viewer-close" type="button" aria-label="Close" onclick="closeMedia()"><span class="material-symbols-outlined" aria-hidden="true">arrow_back</span></button>
+                <button id="viewer-details" type="button" aria-expanded="false" aria-controls="media-sidebar" onclick="toggleDetails()">Details</button>
+                <button id="viewer-options" class="options-btn" type="button" aria-label="More for this photo" onclick="toggleViewerMenu(this)"><span class="material-symbols-outlined" aria-hidden="true">more_vert</span></button>
+                <div id="viewer-menu" class="dropdown hidden"></div>
+            </div>
             <div id="media-view" class="media-view">
                 <!-- Media content injected via JS -->
             </div>
@@ -198,10 +209,12 @@
     </div>
 
     <script src="/static/dialogs.js"></script>
+    <script src="/static/back.js"></script>
     <script src="/static/modal.js"></script>
     <script src="/static/options.js"></script>
     <script src="/static/select.js"></script>
     <script src="/static/menus.js"></script>
+    <script src="/static/touch.js"></script>
     <script>
         // Drag and Drop Logic
         const dragOverlay = document.getElementById('drag-overlay');
@@ -421,8 +434,7 @@
     </script>
 
     <script>
-        const scanBtn = document.getElementById("scan-btn");
-        if (scanBtn) {
+        document.querySelectorAll("[data-scan]").forEach(scanBtn => {
             scanBtn.onclick = async () => {
                 scanBtn.classList.add("spinning");
                 try {
@@ -435,7 +447,7 @@
                     setTimeout(() => scanBtn.classList.remove("spinning"), 2000);
                 }
             };
-        }
+        });
 
         // A notice at the bottom, with a button if given: { label, action }.
         let toastTimer = null;

@@ -4,18 +4,26 @@
 function toggleDropdown(button) {
     const thumb = button.closest(".thumb") || button.closest(".album-card");
     const dropdown = button.nextElementSibling;
-    
-    // Close all other dropdowns and remove `.open` class from other elements
-    document.querySelectorAll(".dropdown").forEach(d => d.classList.add("hidden"));
-    document.querySelectorAll(".thumb, .album-card").forEach(t => t.classList.remove("open"));
-    
-    // Toggle this one
     const wasHidden = dropdown.classList.contains("hidden");
+    closeDropdowns();
     if (wasHidden) {
         dropdown.classList.remove("hidden");
         if (thumb) thumb.classList.add("open");
+        forgetDropdown = backCloses(closeDropdowns);
     }
 }
+
+let forgetDropdown = () => {};
+function closeDropdowns() {
+    forgetDropdown();
+    document.querySelectorAll(".dropdown").forEach(d => d.classList.add("hidden"));
+    document.querySelectorAll(".thumb, .album-card").forEach(t => t.classList.remove("open"));
+}
+
+// Choosing something in a menu closes it.
+document.addEventListener("click", e => {
+    if (e.target.closest(".dropdown button")) closeDropdowns();
+}, true);
 
 // The preview of one photo or video.
 function previewUrl(media) {
@@ -100,29 +108,30 @@ async function postJson(url, body) {
 // login both mean everyone. Of a stack only the photo on the tile is hidden, and
 // the next one takes its place.
 function hideMedia(media, tile) {
-    return hideTiles([tile]);
+    return hideTiles([tile], false, [media.id]);
 }
 
 function hideForEveryone(media, tile) {
-    return hideTiles([tile], true);
+    return hideTiles([tile], true, [media.id]);
 }
+
+const tileId = tile => Number(tile.dataset.id);
 
 function hiddenMessage(forEveryone) {
     return SIGNED_IN && !forEveryone ? "Hidden for you. Others still see it." : "Hidden for everyone.";
 }
 
-// Take tiles off the page, each replaced by the next photo of its stack if
-// there is one. Returns a function that puts them back.
-function takeAway(chosen) {
-    const groups = new Set(chosen.map(tile => tile.closest(".date-group")).filter(Boolean));
-    const swapped = chosen.map(tile => {
-        const [next, ...rest] = tileMedia(tile).stack;
+// Take photos off the page, each in one of these tiles. What is left of a stack
+// stays in its place. A photo opened from the map has no tile. Returns a
+// function that puts them back.
+function takeAway(chosen, ids) {
+    const groups = new Set(chosen.map(tile => tile?.closest(".date-group")).filter(Boolean));
+    const swapped = chosen.map((tile, i) => [tile, ids[i]]).filter(([tile]) => tile).map(([tile, id]) => {
+        const top = tileMedia(tile);
+        const [next, ...rest] = [top, ...top.stack].filter(media => media.id !== id);
         const instead = next
             ? buildThumb({ ...next, stack: rest }, JSON.parse(tile.dataset.options || "{}"))
             : document.createComment("hidden");
-        // Off the page, no click closes its menu.
-        tile.querySelector(".dropdown")?.classList.add("hidden");
-        tile.classList.remove("open");
         tile.replaceWith(instead);
         return [tile, instead];
     });
@@ -133,9 +142,11 @@ function takeAway(chosen) {
         window.dispatchEvent(new CustomEvent("tiles-changed", { detail: change }));
     };
     tidy(-gone);
+    viewerMovesOn(ids);
     return () => {
         swapped.forEach(([tile, instead]) => instead.replaceWith(tile));
         tidy(gone);
+        viewerGoesBackTo(ids[0]);
     };
 }
 
@@ -143,11 +154,10 @@ function stillShown(others) {
     return others === 1 ? " 1 similar photo is still shown." : others ? ` ${others} similar photos are still shown.` : "";
 }
 
-async function hideTiles(chosen, forEveryone = false) {
-    const ids = chosen.map(tile => Number(tile.dataset.id));
+async function hideTiles(chosen, forEveryone = false, ids = chosen.map(tileId)) {
     const data = await postJson("/hide", { ids, for_everyone: forEveryone });
     if (!data) return;
-    const putBack = takeAway(chosen);
+    const putBack = takeAway(chosen, ids);
     showToast(hiddenMessage(forEveryone) + stillShown(data.still_in_stack), {
         label: "Undo",
         action: async () => {
@@ -156,13 +166,13 @@ async function hideTiles(chosen, forEveryone = false) {
     });
 }
 
-// Move the files of photos to the trash. Like hiding, it takes the photo on the
-// tile and not the rest of its stack.
+// Move the files of photos to the trash. Like hiding, it takes one photo and
+// not the rest of its stack.
 function deleteFile(media, tile) {
-    return deleteTiles([tile]);
+    return deleteTiles([tile], [media.id]);
 }
 
-async function deleteTiles(chosen) {
+async function deleteTiles(chosen, ids = chosen.map(tileId)) {
     const one = chosen.length === 1;
     const sure = await showDialog(one ? "Delete this file?" : `Delete ${chosen.length} files?`,
         (one ? "The file moves to a trash folder next to your photos and is erased after 30 days. Until then, it can be "
@@ -170,12 +180,12 @@ async function deleteTiles(chosen) {
         + "restored on the Hidden page. This is for everyone. To only take photos out of view, use Hide.",
         { confirmText: "Delete", safe: true });
     if (!sure) return;
-    const data = await postJson("/delete", { ids: chosen.map(tile => Number(tile.dataset.id)) });
+    const data = await postJson("/delete", { ids });
     if (!data) return;
-    const gone = chosen.filter(tile => data.done.includes(Number(tile.dataset.id)));
+    const gone = chosen.filter((_tile, i) => data.done.includes(ids[i]));
     if (gone.length) {
-        const others = gone.reduce((sum, tile) => sum + tileMedia(tile).stack.length, 0);
-        const putBack = takeAway(gone);
+        const others = gone.reduce((sum, tile) => sum + (tile ? tileMedia(tile).stack.length : 0), 0);
+        const putBack = takeAway(gone, ids.filter(id => data.done.includes(id)));
         showToast((gone.length === 1 ? "File deleted." : `${gone.length} files deleted.`) + stillShown(others), {
             label: "Undo",
             action: async () => {
@@ -226,6 +236,20 @@ const THUMB_ACTIONS = [
     ["Rename", renameFile],
     ...(CAN_DELETE ? [["Delete file", deleteFile]] : []),
 ];
+
+// What can be done with a photo or video, which is in this tile of the page.
+function mediaActions(media, tile) {
+    return THUMB_ACTIONS.map(([label, action]) => ({ label, action: () => action(media, tile) }));
+}
+
+function fillMenu(menu, media, tile) {
+    menu.replaceChildren(...mediaActions(media, tile).map(({ label, action }) => {
+        const item = document.createElement("button");
+        item.textContent = label;
+        item.onclick = action;
+        return item;
+    }));
+}
 
 // A button in the menu of a tile that came with the page.
 function thumbAction(button, action) {
@@ -278,12 +302,7 @@ function buildThumb(media, options = {}) {
     const dropdown = document.createElement("div");
     dropdown.className = "dropdown hidden";
     dropdown.onclick = (event) => event.stopPropagation();
-    for (const [label, action] of THUMB_ACTIONS) {
-        const item = document.createElement("button");
-        item.textContent = label;
-        item.onclick = () => action(media, thumb);
-        dropdown.appendChild(item);
-    }
+    fillMenu(dropdown, media, thumb);
     thumb.appendChild(dropdown);
     return thumb;
 }
@@ -564,8 +583,5 @@ document.addEventListener("click", e => {
     const clickedDropdown = e.target.closest(".dropdown");
     const clickedButton = e.target.closest(".options-btn, .options-btn-mini, .icon-btn");
   
-    if (!clickedDropdown && !clickedButton) {
-      document.querySelectorAll(".dropdown").forEach(d => d.classList.add("hidden"));
-      document.querySelectorAll(".thumb, .album-card").forEach(t => t.classList.remove("open"));
-    }
+    if (!clickedDropdown && !clickedButton) closeDropdowns();
   });
