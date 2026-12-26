@@ -17,6 +17,9 @@ PROGRAM = os.path.abspath(launcher.ROOT)
 # Kept by a NAS or an operating system. Names with a dot in front are skipped too.
 HELPERS = {"@eadir", "#recycle", "@recycle", "#snapshot", "@recently-snapshot", "$recycle.bin",
            "system volume information", "lost+found"}
+# How long to find out which of the subfolders have subfolders themselves. After
+# that, the rest count as having some.
+LOOK_DEEPER_SEC = 1
 # Windows' marks for a file whose content is fetched only when it is opened.
 ONLY_ONLINE = 0x400000 | 0x40000
 
@@ -55,10 +58,9 @@ _COLUMNS = "ID, Path, Size, File_Date, Fingerprint, Missing_Since IS NOT NULL, C
 
 
 def _own_folders():
-    """Where SortaPix keeps previews, faces and uploads that are not in the
-    library yet. They hold pictures that are nobody's photos."""
+    """Where SortaPix keeps previews and faces, which are nobody's photos."""
     return {folders.key(os.path.abspath(os.path.join(PROGRAM, folder))) for folder in (
-        "data", "static", ".venv", ".venv-update", config.UPLOAD_DIR, config.THUMBNAIL_DIR, config.PEOPLE_DIR)
+        "data", "static", ".venv", ".venv-update", config.THUMBNAIL_DIR, config.PEOPLE_DIR)
         if folder}
 
 
@@ -66,6 +68,26 @@ def _is_link(entry, facts):
     # Files of a cloud service are marked in a similar way, but are no links.
     return entry.is_symlink() or getattr(facts, "st_reparse_tag", 0) == getattr(
         stat, "IO_REPARSE_TAG_MOUNT_POINT", object())
+
+
+def _entries(place, wanted):
+    """(entry, whether it is a folder, facts) for the folders in a place, and
+    the files whose name is wanted. Raises OSError."""
+    with os.scandir(place) as listing:
+        for entry in listing:
+            if entry.name.startswith(".") or entry.name.casefold() in HELPERS:
+                continue
+            is_folder = entry.is_dir()
+            if not is_folder and not wanted(entry.name):
+                continue
+            try:
+                entry.name.encode()
+            except UnicodeEncodeError:
+                print(f"[SCAN] Skipped a name that is not valid text: {entry.path!a}")
+                continue
+            facts = entry.stat(follow_symlinks=False)
+            if not _is_link(entry, facts):
+                yield entry, is_folder, facts
 
 
 def _walk(top, rules):
@@ -78,21 +100,12 @@ def _walk(top, rules):
         place = waiting.pop()
         found, inside, included = [], [], rules.included(place)
         try:
-            with os.scandir(place) as listing:
-                for entry in listing:
-                    if entry.name.startswith(".") or entry.name.casefold() in HELPERS:
-                        continue
-                    is_folder = entry.is_dir()
-                    if not is_folder and not (included and is_supported_media(entry.name)):
-                        continue
-                    facts = entry.stat(follow_symlinks=False)
-                    if _is_link(entry, facts):
-                        continue
-                    if not is_folder:
-                        online_only = bool(getattr(facts, "st_file_attributes", 0) & ONLY_ONLINE)
-                        found.append(_File(entry.path, facts.st_size, facts.st_mtime_ns, online_only))
-                    elif folders.key(entry.path) not in own and rules.any_included_under(entry.path):
-                        inside.append(entry.path)
+            for entry, is_folder, facts in _entries(place, lambda name: included and is_supported_media(name)):
+                if not is_folder:
+                    online_only = bool(getattr(facts, "st_file_attributes", 0) & ONLY_ONLINE)
+                    found.append(_File(entry.path, facts.st_size, facts.st_mtime_ns, online_only))
+                elif folders.key(entry.path) not in own and rules.any_included_under(entry.path):
+                    inside.append(entry.path)
         except OSError as e:
             print(f"[SCAN] Could not read {place}: {e}")
             unreadable.append(place)
@@ -100,6 +113,25 @@ def _walk(top, rules):
         files += sorted(found, key=lambda file: file.path)
         waiting += sorted(inside, reverse=True)
     return files, unreadable
+
+
+def subfolders(path):
+    """[(path, whether it has subfolders too)] by name, without those that a
+    scan skips. Raises OSError."""
+    own = _own_folders()
+    if own.intersection(folders.and_above(folders.key(path))):
+        return []
+    found = [entry.path for entry, is_folder, _facts in _entries(path, lambda name: False)
+             if is_folder and folders.key(entry.path) not in own]
+    until = time.monotonic() + LOOK_DEEPER_SEC
+    return [(place, time.monotonic() > until or _has_subfolders(place)) for place in sorted(found, key=str.casefold)]
+
+
+def _has_subfolders(path):
+    try:
+        return any(is_folder for _entry, is_folder, _facts in _entries(path, lambda name: False))
+    except OSError:
+        return False
 
 
 def look(folder):

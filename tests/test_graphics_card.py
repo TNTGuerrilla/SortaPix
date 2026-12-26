@@ -179,7 +179,7 @@ def test_the_settings_page_shows_and_changes_the_card(tmp_path, monkeypatch):
     file = tmp_path / "config.json"
     monkeypatch.setattr(config, "CONFIG_FILE", str(file))
     client = TestClient(api.app)
-    form = {"upload_dir": "u", "media_dir": "m", "thumb_dir": "t", "scan_dir": "s"}
+    form = {"tesseract_path": ""}
     before = dict(config.settings)
     try:
         client.post("/settings", data={**form, "use_gpu": "no"}, follow_redirects=False)

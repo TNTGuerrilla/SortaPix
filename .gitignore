@@ -1,6 +1,5 @@
 data/people/
 data/media/metadata.db
-data/uploads_temp/
 static/thumbs/
 media/
 *.pt

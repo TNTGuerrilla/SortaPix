@@ -566,3 +566,51 @@ body.select-mode .gallery .thumb .options-btn-mini { display: none; }
     .custom-tag-row { grid-template-columns: 1fr; }
     .ct-grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
 }
+
+/* On a phone the menu is a strip of icons, since it would cover most of the page. */
+@media (max-width: 600px) {
+    :root { --sidebar-width: 56px; }
+    .sidebar { padding-left: 4px; padding-right: 4px; }
+    .logo-area { padding: 12px 8px; }
+    .nav-item { padding: 12px; }
+    .logo-text, .nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .top-bar { padding: 0 12px; }
+    .top-actions { gap: 0; margin-left: 8px; }
+    .content-area { padding: 16px 12px; }
+}
+
+/* === Folders === */
+.folders-page { max-width: 1000px; }
+.folders-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 8px; }
+.folders-top h1 { font-family: 'Google Sans', sans-serif; font-weight: 500; font-size: 28px; }
+.folders-help { color: var(--text-muted); font-size: 14px; margin-bottom: 16px; overflow-wrap: anywhere; }
+.folders-button {
+    display: inline-block; border: 1px solid var(--wireframe); border-radius: 24px; padding: 10px 20px; cursor: pointer;
+    background: var(--bg-secondary); color: var(--text-primary); font: 500 14px/20px Roboto, sans-serif; text-decoration: none;
+}
+.folders-button:hover:not(:disabled) { border-color: var(--accent-primary); }
+.folders-button:disabled { opacity: 0.45; cursor: default; }
+.folders-button[aria-busy] { opacity: 0.6; }
+.folders-button.primary { background: var(--accent-primary); border-color: var(--accent-primary); color: #060F1F; }
+.folder-list { list-style: none; margin: 0 0 16px; padding: 0; border: 1px solid var(--wireframe); border-radius: 16px; overflow: hidden; background: var(--bg-secondary); }
+.folder-list:empty { display: none; }
+.folder-row { padding: 4px 16px 4px calc(8px + var(--depth) * 28px); }
+.folder-row + .folder-row { border-top: 1px solid var(--wireframe); }
+.folder-row.selected { background: color-mix(in srgb, var(--accent-primary) 18%, transparent); }
+.folder-line { display: flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; }
+.folder-open { flex: none; width: 32px; height: 32px; padding: 0; border: none; border-radius: 50%; background: none; color: var(--text-secondary); cursor: pointer; }
+.folder-line input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent-primary); cursor: pointer; }
+.folder-name { flex: 1; min-width: 0; padding: 6px 0; border: none; background: none; color: var(--text-primary); font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.folder-open:focus-visible, .folder-name:focus-visible, .folder-line input:focus-visible, .folders-button:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.folder-count, .folder-status { flex: none; font-size: 13px; color: var(--text-secondary); text-align: right; }
+.folder-count { min-width: 90px; }
+.folder-status { min-width: 130px; }
+.folder-note { margin: 0 0 8px 66px; font-size: 13px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.folder-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+@media (max-width: 600px) {
+    .folder-row { padding-left: calc(4px + var(--depth) * 16px); padding-right: 12px; }
+    .folder-line { flex-wrap: wrap; row-gap: 0; padding-bottom: 6px; }
+    .folder-name { flex-basis: calc(100% - 74px); }
+    .folder-count { min-width: 0; margin-left: 66px; }
+    .folder-status { min-width: 0; }
+}

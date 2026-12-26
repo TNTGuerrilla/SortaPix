@@ -105,6 +105,7 @@ class Rules:
         """folders: {path: listed}, choices: {path: included}"""
         self._listed = {key(path): listed for path, listed in folders.items()}
         self._choices = {key(path): included for path, included in choices.items()}
+        self._below = None  # {place: what is chosen below it}, once it is needed
 
     def included(self, path):
         """Whether the photo or folder at path is in the library."""
@@ -127,6 +128,16 @@ class Rules:
         if self._listed.get(owner):
             return next(place for place in and_above(key(path)) if self._choices.get(place) is False), "unticked"
         return owner, "removed"
+
+    def mixed(self, folder):
+        """Whether something below the folder has another checkbox than it."""
+        if self._below is None:
+            self._below = {}
+            for place in self._choices:
+                for around in and_above(place):
+                    if around != place:
+                        self._below.setdefault(around, set()).add(self.included(place))
+        return (not self.included(folder)) in self._below.get(key(folder), ())
 
     def any_included_under(self, folder):
         """Whether the folder, or anything below it, is in the library."""
@@ -475,6 +486,28 @@ def reachable():
         return "0", ()
     return (f"(Media.Excluded = 0 AND Media.Missing_Since IS NULL AND ({' OR '.join(sql for sql, _ in ranges)}))",
             tuple(value for _, values in ranges for value in values))
+
+
+def known_subfolders(path):
+    """[(path, whether it has subfolders too)] by name, as far as the library
+    knows. For a folder that is not connected."""
+    sql, values = under(path)
+    start = values[0]
+    conn = db._connect()
+    try:
+        # The way from here to it, and how many parts of that are no folder.
+        found = [(row[0][len(start):].split(os.sep), 1) for row in conn.execute(
+                     f"SELECT Path FROM Media WHERE {sql}", values)]
+        found += [(row[0][len(start):].split(os.sep), 0) for row in conn.execute(
+                      f"SELECT Path FROM FolderChoice WHERE {sql}", values)]
+    finally:
+        conn.close()
+    names = {}
+    for parts, files in found:
+        if len(parts) > files:
+            name, deeper = names.get(key(parts[0]), (parts[0], False))
+            names[key(parts[0])] = name, deeper or len(parts) > files + 1
+    return [(start + name, deeper) for name, deeper in sorted(names.values(), key=lambda one: one[0].casefold())]
 
 
 def counts(paths):

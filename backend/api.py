@@ -28,7 +28,7 @@ from utils.fingerprint import fingerprint
 from utils.image import (UNSTORABLE_CHARACTERS, bare_label, ensure_people_folder, path_inside,
                          read_identity_embedding, read_photo, safe_label, write_crop)
 import launcher
-from backend import auth, gallery, host_link, login, updates
+from backend import auth, folders as folders_page, gallery, host_link, login, updates
 from backend.hosts import KnownHostsOnly, parse_hosts
 from backend.pages import templates
 from backend import hidden, scanner
@@ -114,6 +114,7 @@ app.add_middleware(auth.LoginRequired)
 app.include_router(login.router)
 app.include_router(updates.router)
 app.include_router(hidden.router)
+app.include_router(folders_page.router)
 app.include_router(host_link.router)
 app.add_exception_handler(host_link.NotOnHost, host_link.refuse)
 
@@ -415,8 +416,6 @@ def get_settings(request: Request):
 @app.post("/settings")
 def update_settings(
     request: Request,
-    upload_dir: str = Form(...),
-    thumb_dir: str = Form(...),
     tesseract_path: str = Form(None),
     embedding_search: str = Form(None),
     use_gpu: str = Form(None),
@@ -424,8 +423,6 @@ def update_settings(
 ):
     new_settings = dict(settings)
     new_settings.update({
-        "UPLOAD_DIR": upload_dir,
-        "THUMBNAIL_DIR": thumb_dir,
         "TESSERACT_PATH": tesseract_path.strip() if tesseract_path and tesseract_path.strip() else None,
         "ALLOWED_HOSTS": parse_hosts(allowed_hosts),
     })
@@ -437,24 +434,10 @@ def update_settings(
     save_settings(new_settings)
     return RedirectResponse(url="/settings", status_code=303)
 
-def _pick(mode):
-    """Let whoever sits at this computer pick a file or folder."""
-    import tkinter as tk
-    from tkinter import filedialog
-
-    root = tk.Tk()
-    try:
-        root.withdraw()
-        root.attributes('-topmost', True)
-        return filedialog.askopenfilename() if mode == "file" else filedialog.askdirectory()
-    finally:
-        root.destroy()
-
-
 @app.post("/api/browse", dependencies=[Depends(host_link.only_on_host)])
-def browse_system(mode: str = "folder"):
+def browse_for_file():
     try:
-        return {"path": _pick(mode)}
+        return {"path": host_link.pick("file")}
     except Exception as e:
         print(f"[GUI ERROR] Failed to open picker: {e}")
         return {"error": str(e)}

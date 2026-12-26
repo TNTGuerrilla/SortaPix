@@ -106,6 +106,21 @@ def open_link(request: Request, key: str = ""):
     return response
 
 
+def pick(kind):
+    """Let whoever sits at this computer pick a "file" or "folder" in a window.
+    Returns "" when they cancel."""
+    import tkinter as tk
+    from tkinter import filedialog
+
+    root = tk.Tk()
+    try:
+        root.withdraw()
+        root.attributes('-topmost', True)
+        return (filedialog.askopenfilename() if kind == "file" else filedialog.askdirectory()) or ""
+    finally:
+        root.destroy()
+
+
 def open_browser():
     """Open SortaPix in this computer's browser."""
     address = f"http://localhost:{launcher.PORT}"

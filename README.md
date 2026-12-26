@@ -39,13 +39,15 @@ The web interface allows users to upload, search, organize, and manage media fil
 
 - Built in media viewer with downloads
 
-- File management actions per image (rename, show details (metadata), hide, view similar, add to album, show in folder)
+- Actions per photo or video (rename, show details, hide, view similar, add to album, show in folder). None of them changes the file
 
 - Metadata viewer with file properties, EXIF info, and location
 
 - Album and profile pages for browsing and organizing people and collections
 
-- Configurable media directories, description search model size, and your own web addresses via settings page
+- A library of any number of folders, also on a NAS or other computer, with a checkbox for each subfolder
+
+- Settings page for the description search model size, updates, the login, and your own web addresses
 
 - Toggleable light/dark theme persists between sessions/per device.
 
@@ -65,7 +67,6 @@ SortaPix/ # contains main files (main_web.py, main.py, config.py, requirements.t
 ├── backend/ # FastAPI app (api.py), scanner, search, gallery, and View Similar
 ├── database/ # SQLite schema and queries (db.py, stack_store.py)
 ├── data/
-│ ├── uploads_temp/ # Temporary uploaded files
 │ ├── people/ # Cropped facial thumbnails
 │ ├── media/ # Contains metadata.db
 │ ├── config.json # User-configurable settings
@@ -146,7 +147,7 @@ If the PC has an NVIDIA graphics card, run `pip install -r requirements-gpu.txt`
 
 There is nothing to download by hand. SortaPix fetches its models on the first start, which needs an internet connection and takes a few minutes: the YOLOv8 object detector (23 MB), SigLIP 2 for tags and description search (about 1.5 GB, or 4.5 GB for the "Large" size), the YuNet and SFace face models (about 39 MB), and Places365. Scans wait until they are ready. Model weights are not covered by the SortaPix license; see [Third-party models and licenses](#third-party-models-and-licenses).
 
-The `data/media`, `data/people`, and `data/uploads_temp` folders are created automatically on first start.
+The `data/media` and `data/people` folders are created automatically on first start.
 
 ### 10. Launch the Application
 
@@ -156,27 +157,41 @@ The `data/media`, `data/people`, and `data/uploads_temp` folders are created aut
 
 ### 11. Open the Web Interface
 
-- Open your web browser.
-- Visit `http://localhost:8000`, or `http://<this computer's IP address>:8000` from another device on your network.
+- SortaPix opens in your web browser by itself when you start it in a terminal. To open it again later, run `python main_web.py --open` in the project folder.
+- From another device on your network, visit `http://<this computer's IP address>:8000`.
 
 You should see the SortaPix homepage. To open it when you are away from home, see [Opening SortaPix from other places](#opening-sortapix-from-other-places).
 
-### 12. Configure Your Folders
+"Show in Folder" and the window for choosing a folder open on the computer that runs SortaPix, so they are only offered there, in the browser that SortaPix opened itself. If they are missing on that computer, run `python main_web.py --open`. Other devices offer "Copy Address" and a text field instead.
 
-- Add each folder with photos: `python main.py scan "D:/photos"`. Photos and videos stay where they are.
-- Click "Settings" in the web interface to choose:
-  - Upload Temp Folder (e.g., `./data/uploads_temp`)
-  - Description Search model size (larger is more accurate but slower and uses more memory; it can also be turned off, and tagging then uses the smallest size)
+### 12. Choose Your Folders
 
-Save your settings. A change to the description search size takes effect after a restart.
+- Open "Folders" and press "Add Folder". See [Folders](#folders).
+- "Settings" has the size of the description search model. A larger one is more accurate, but slower, and uses more memory. It can also be turned off, and tagging then uses the smallest size. A change takes effect after a restart.
 
 ### 13. Start Using the App
 
 - Put new photos and videos into one of your folders, or drag them onto the page to upload.
 - Click "Detect New Media" to analyze and categorize your files. New files are also picked up by an automatic scan every hour.
 - Use Search, Albums, People, Custom Tags, and Map to browse your media.
-- Use the options menu (three dots) on each photo or video to rename, view similar, hide, etc. Hiding never touches the file, and the Hidden page brings a photo back.
-- SortaPix keeps what it knows about the photos of folders you remove or untick, so that they can come back. To erase that for good, stop SortaPix and run `python main_web.py --erase` in the project folder. It shows what would go, asks first, and never touches the photos.
+- Use the options menu (three dots) on each photo or video to rename, view similar, hide, etc.
+
+## Folders
+
+SortaPix never moves, renames, changes or deletes the photos and videos in your folders. It only remembers where they are, and what it found out about them. The one thing it adds are the files you upload.
+
+- **Add Folder** works for folders on this computer, a USB drive, or a NAS or other computer (`\\NAS\Photos`, or its drive letter). It includes all subfolders. Keep the other computer on, or its photos cannot be opened.
+- **The checkboxes** say what is included. Unticking a subfolder hides its photos, and ticking it brings them back. To include only some subfolders, untick the folder itself, then tick those.
+- **Rescan** looks for new, changed and missing files in the chosen folder. All folders are scanned every hour, too.
+- **Use for uploads** sends new uploads to the chosen folder. Until you choose one, they go to a folder named "SortaPix" in your Pictures, or in your home folder if OneDrive copies your Pictures to the cloud.
+- **Remove** takes a folder off the list and hides its photos. Adding it again brings them back.
+- When a drive or NAS is not connected, its photos stay in the library, and SortaPix notices when it is back.
+
+`python main.py scan "D:/photos"` adds and scans a folder from the terminal.
+
+**Hiding:** "Hide" in the options menu takes a photo out of view for everyone, and "Hide" on a person's page takes them off the People page. The Hidden page brings both back. It also lists photos whose files are missing.
+
+**Erasing:** SortaPix keeps what it knows about the photos of folders you remove or untick, so that they can come back. To erase that for good, stop SortaPix and run `python main_web.py --erase` in the project folder. It shows what would go, asks first, and never touches the photos.
 
 ## Opening SortaPix from other places
 

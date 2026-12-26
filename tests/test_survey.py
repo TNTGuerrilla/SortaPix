@@ -350,7 +350,7 @@ def test_helper_folders_and_sortapix_itself_are_skipped(photo_library, folder, m
 
 
 def test_sortapix_keeps_out_of_its_own_folders_wherever_they_are(photo_library, folder, monkeypatch):
-    for setting in ("THUMBNAIL_DIR", "UPLOAD_DIR", "PEOPLE_DIR"):
+    for setting in ("THUMBNAIL_DIR", "PEOPLE_DIR"):
         monkeypatch.setattr(f"config.{setting}", str(photo_library.folder / setting))
         photo_library.write(f"{setting}/a.jpg")
     assert survey(folder).new == []

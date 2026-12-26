@@ -1,5 +1,4 @@
 {
-    "UPLOAD_DIR": "./data/uploads_temp",
     "THUMBNAIL_DIR": "./static/thumbs",
     "TESSERACT_PATH": "C:\\Program Files\\Tesseract-OCR\\tesseract.exe"
 }

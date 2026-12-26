@@ -199,7 +199,7 @@ def test_settings_form_saves_a_valid_choice_and_ignores_junk(monkeypatch):
     monkeypatch.setattr(api, "save_settings", lambda new: saved.append(new))
     monkeypatch.setattr(api, "settings", {"EMBEDDING_SEARCH": "standard"})
     client = TestClient(api.app)
-    form = {"upload_dir": "u", "media_dir": "m", "thumb_dir": "t", "scan_dir": "s"}
+    form = {"tesseract_path": ""}
 
     client.post("/settings", data={**form, "embedding_search": "light"}, follow_redirects=False)
     assert saved[-1]["EMBEDDING_SEARCH"] == "light"

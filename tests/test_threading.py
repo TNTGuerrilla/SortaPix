@@ -29,7 +29,7 @@ def test_negative_value_falls_back_to_auto():
 
 @pytest.mark.slow
 def test_saving_settings_preserves_keys_the_form_does_not_post(tmp_path, monkeypatch):
-    """The Settings form posts five fields. Rebuilding the dict from only those
+    """The Settings form posts a few fields. Rebuilding the dict from only those
     would drop ANALYSIS_THREADS every time a user pressed Save."""
     import json
 
@@ -38,8 +38,7 @@ def test_saving_settings_preserves_keys_the_form_does_not_post(tmp_path, monkeyp
 
     config_file = tmp_path / "config.json"
     config_file.write_text(json.dumps({
-        "UPLOAD_DIR": "./data/uploads_temp",
-        "THUMBNAIL_DIR": "./static/thumbs",
+        "THUMBNAIL_DIR": "./somewhere_else",
         "TESSERACT_PATH": None,
         "ANALYSIS_THREADS": 2,
     }))
@@ -50,14 +49,13 @@ def test_saving_settings_preserves_keys_the_form_does_not_post(tmp_path, monkeyp
 
     api.update_settings(
         request=None,
-        upload_dir="./data/uploads_temp",
-        thumb_dir="./somewhere_else",
-        tesseract_path=None,
+        tesseract_path="C:/tesseract.exe",
     )
 
     saved = json.loads(config_file.read_text())
     assert saved["ANALYSIS_THREADS"] == 2, "the form erased a key it does not post"
-    assert saved["THUMBNAIL_DIR"] == "./somewhere_else", "the posted change was lost"
+    assert saved["THUMBNAIL_DIR"] == "./somewhere_else"
+    assert saved["TESSERACT_PATH"] == "C:/tesseract.exe", "the posted change was lost"
 
 
 @pytest.mark.perf

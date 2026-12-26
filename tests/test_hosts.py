@@ -118,8 +118,7 @@ def test_a_broken_setting_allows_nothing_and_breaks_nothing(client, broken):
 
 
 def save(client, **extra):
-    return client.post("/settings", data={"upload_dir": "u", "media_dir": "m", "thumb_dir": "t",
-                                          "scan_dir": "s", **extra})
+    return client.post("/settings", data=extra)
 
 
 def test_the_settings_page_adds_and_removes_names_at_once(client):

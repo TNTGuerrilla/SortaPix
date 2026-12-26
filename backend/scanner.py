@@ -84,6 +84,11 @@ def now_scanning():
     return _folder_id
 
 
+def is_busy(folder_id):
+    """Whether a folder is being scanned, or waits for it."""
+    return folder_id == now_scanning() or any(waiting in (None, folder_id) for waiting, _start in list(_requests))
+
+
 async def stop():
     """End the running scan, and forget the ones that wait."""
     _requests.clear()
@@ -220,7 +225,7 @@ async def watch_folders(interval_sec=WATCH_INTERVAL_SEC):
 async def _check(folder):
     before = folder.state
     try:
-        looking = _in_own_thread(look, folder)
+        looking = in_own_thread(look, folder)
         done, _ = await asyncio.wait([looking], timeout=PATIENCE_SEC)
         if not done and before == folders.READY:
             # Every page would wait for it just as long.
@@ -238,7 +243,7 @@ async def _check(folder):
         print(f"[SCAN ERROR] Could not check {folder.path}: {e}")
 
 
-def _in_own_thread(function, *args):
+def in_own_thread(function, *args):
     """Like asyncio.to_thread, for something that may hang: it takes no thread
     from the website, and does not hold up the end of the program."""
     loop = asyncio.get_running_loop()

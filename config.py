@@ -55,7 +55,6 @@ def load_settings():
     tesseract_path = tesseract_default if os.path.exists(tesseract_default) else None
     
     default = {
-        "UPLOAD_DIR": "./data/uploads_temp",
         "THUMBNAIL_DIR": "./static/thumbs",
         "TESSERACT_PATH": tesseract_path,
         "ANALYSIS_THREADS": 0,
@@ -94,7 +93,6 @@ def save_settings(new_settings):
 # Load settings on startup
 settings = load_settings()
 
-UPLOAD_DIR = settings["UPLOAD_DIR"]
 THUMBNAIL_DIR = settings["THUMBNAIL_DIR"]
 TESSERACT_PATH = settings.get("TESSERACT_PATH")
 

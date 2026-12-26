@@ -364,7 +364,7 @@ def actions(monkeypatch):
     return done
 
 
-ACTING_ROUTES = [("scan", "/scan"), ("open", "/open_directory?id=1"), ("browse", "/api/browse?mode=folder")]
+ACTING_ROUTES = [("scan", "/scan"), ("open", "/open_directory?id=1"), ("browse", "/api/folders/browse")]
 
 
 @pytest.mark.parametrize("action, url", ACTING_ROUTES)

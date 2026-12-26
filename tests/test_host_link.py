@@ -11,7 +11,7 @@ import pytest
 import launcher
 from backend import auth, host_link
 
-ONLY_HERE = "/open_directory?id=1", "/api/browse"
+ONLY_HERE = "/open_directory?id=1", "/api/browse", "/api/folders/browse"
 
 
 @pytest.fixture
@@ -25,7 +25,7 @@ def visitor(photo_library, monkeypatch):
 
     photo_library.add("a.jpg")
     monkeypatch.setattr(subprocess, "Popen", lambda *args, **options: None)
-    monkeypatch.setattr(api, "_pick", lambda mode: "C:/photos")
+    monkeypatch.setattr(host_link, "pick", lambda kind: "C:/photos")
     return lambda address="127.0.0.1": TestClient(api.app, follow_redirects=False, client=(address, 5000))
 
 
