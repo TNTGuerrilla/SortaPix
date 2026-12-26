@@ -365,8 +365,17 @@ def trial():
     os._exit(0)
 
 
+def use_utf8_output():
+    """Let any file name be printed. Output that goes to a file otherwise uses
+    this PC's own alphabet, and the first other name would stop the work."""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(arguments):
     """What main_web.py does. Returns the exit code."""
+    use_utf8_output()
     # Everything is found relative to this folder, wherever the terminal is.
     os.chdir(ROOT)
     if "--reset-password" in arguments:

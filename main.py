@@ -2,8 +2,9 @@ import typer
 from analyzer import categorize
 from analyzer.registry import ANALYSIS_MODELS, models, scan_refusal_message
 from database import db
+from launcher import use_utf8_output
 from utils.logger import log
-from utils.image import get_media_paths, load_image
+from utils.image import get_media_paths, read_photo
 from analyzer.memory import can_process_image
 import mimetypes
 
@@ -34,7 +35,7 @@ def scan(directory: str):
     for media_path in get_media_paths(directory):
         mime_type, _ = mimetypes.guess_type(media_path)
         if mime_type and mime_type.startswith("image"):
-            img = load_image(media_path)
+            img = read_photo(media_path)
             if img is None:
                 log(f"Failed to load image: {media_path}")
                 continue
@@ -74,4 +75,5 @@ def search(query: str):
         print(result)
 
 if __name__ == "__main__":
+    use_utf8_output()
     app()

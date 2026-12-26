@@ -2,6 +2,7 @@
 import cv2
 import pytesseract
 from config import TESSERACT_PATH
+from utils.image import read_photo
 from utils.text_words import words
 
 # Configure Tesseract path if specified in config
@@ -36,7 +37,7 @@ def classify(image_path=None, image=None):
         if image is None:
             if image_path is None:
                 return []
-            image = cv2.imread(image_path)
+            image = read_photo(image_path)
             
         if image is None:
             return []

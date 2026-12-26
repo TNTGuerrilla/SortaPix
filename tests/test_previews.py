@@ -1,0 +1,101 @@
+"""Previews are kept by content, and work for any file name."""
+import os
+
+import cv2
+import numpy as np
+import pytest
+from PIL import Image
+
+from utils import previews
+from utils.fingerprint import fingerprint
+from utils.image import read_photo
+
+
+@pytest.fixture(autouse=True)
+def preview_folder(tmp_path, monkeypatch):
+    monkeypatch.setattr("config.THUMBNAIL_DIR", str(tmp_path / "previews"))
+    return tmp_path / "previews"
+
+
+def jpeg(path, size=(80, 60), orientation=None):
+    image = Image.new("RGB", size, "red")
+    image.paste("blue", (0, 0, size[0] // 2, size[1]))
+    exif = image.getexif()
+    if orientation:
+        exif[0x0112] = orientation
+    image.save(path, exif=exif)
+    return str(path)
+
+
+def video(path, frames, fps=10):
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (64, 48))
+    for _ in range(frames):
+        writer.write(np.full((48, 64, 3), 90, np.uint8))
+    writer.release()
+    return str(path)
+
+
+def test_a_preview_works_for_any_file_name(tmp_path, ascii_only_opencv):
+    path = jpeg(tmp_path / "José 東京.jpg")
+    made = previews.make(path, fingerprint(path), video=False)
+    assert os.path.getsize(made) > 0
+
+
+def test_a_video_preview_works_for_any_file_name(tmp_path, ascii_only_opencv):
+    path = str(tmp_path / "José 東京.mp4")
+    os.rename(video(tmp_path / "plain.mp4", 30), path)
+    made = previews.make(path, fingerprint(path), video=True)
+    assert read_photo(made).shape == (240, 320, 3)
+
+
+def test_a_video_shorter_than_two_seconds_has_a_preview(tmp_path):
+    path = video(tmp_path / "short.mp4", 5)
+    assert previews.make(path, fingerprint(path), video=True) is not None
+
+
+def test_previews_are_named_by_content(preview_folder):
+    print_ = bytes(range(32))
+    assert os.path.normpath(previews.location(print_, False)) == str(preview_folder / "images" / f"{print_.hex()}.jpg")
+    assert os.path.normpath(previews.location(print_, True)) == str(preview_folder / "videos" / f"{print_.hex()}.jpg")
+
+
+def test_making_one_returns_its_location_and_leaves_nothing_else(tmp_path, preview_folder):
+    path = jpeg(tmp_path / "a.jpg")
+    made = previews.make(path, fingerprint(path), video=False)
+    assert made == previews.location(fingerprint(path), False)
+    assert len(list((preview_folder / "images").iterdir())) == 1
+
+
+def test_a_photo_is_read_the_way_it_was_held(tmp_path, ascii_only_opencv):
+    assert read_photo(jpeg(tmp_path / "東京.jpg", orientation=6)).shape[:2] == (80, 60)
+
+
+@pytest.mark.parametrize("is_video", [False, True])
+def test_a_file_that_cannot_be_opened_has_no_preview(tmp_path, preview_folder, is_video):
+    (tmp_path / "broken").write_bytes(b"not media")
+    for path in (tmp_path / "broken", tmp_path / "missing"):
+        assert previews.make(str(path), bytes(32), video=is_video) is None
+    assert not [f for f in preview_folder.rglob("*") if f.is_file()]
+
+
+def test_a_changed_file_gets_a_new_preview(tmp_path):
+    """The gallery asks by number, so the preview must follow the content."""
+    from fastapi.testclient import TestClient
+
+    import backend.api as api
+    from database import db
+
+    folder = tmp_path / "photos"
+    folder.mkdir()
+    jpeg(folder / "a.jpg", (80, 60))
+    with pytest.MonkeyPatch.context() as patch:
+        for module in (api, db):
+            patch.setattr(module, "PERMANENT_MEDIA_DIR", str(folder))
+        conn = db._connect()
+        conn.execute("INSERT INTO Media (ID, Path, Modified, Size) VALUES (1, 'a.jpg', 0, 1)")
+        conn.commit()
+        conn.close()
+        client = TestClient(api.app)
+        first = client.get("/image_thumb?id=1").content
+        jpeg(folder / "a.jpg", (60, 80))
+        assert client.get("/image_thumb?id=1").content != first
