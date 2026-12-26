@@ -49,7 +49,7 @@ function notes(folder) {
         found.push(folder.uploads === folder.address ? "New uploads go here." : `New uploads go to ${folder.uploads}`);
     }
     if (folder.state === "away") {
-        found.push("Its photos stay in the library, and can be opened again once it is connected.");
+        found.push("Its photos stay in the library, and can be opened again once it is connected. If the folder was moved, use Change location.");
     }
     if (folder.network) {
         found.push("This folder is on another computer. Keep that computer on, or its photos cannot be opened.");
@@ -215,19 +215,80 @@ async function add(address) {
     await refresh(true);
 }
 
-async function addFolder() {
-    let address = null;
+// Let someone pick or type a folder. Null when they cancel.
+async function askForFolder(title, confirmText, current = "") {
+    const refusal = document.getElementById("add-folder").dataset.refusal;
+    if (refusal) {
+        await customAlert(refusal, title);
+        return null;
+    }
     if (ON_HOST) {
         const picked = await postJson("/api/folders/browse", {});
-        if (!picked || picked.path === "") return;
-        address = picked.path;
+        if (!picked || picked.path === "") return null;
+        if (picked.path !== null) return picked.path;
     }
-    if (address === null) {
-        address = await customPrompt("Type the address of the folder, as the computer that runs SortaPix knows it. Examples: D:\\Photos, \\\\NAS\\Photos or /mnt/photos", "", "Add Folder", { confirmText: "Add" });
-        if (!address || !address.trim()) return;
-    }
-    await add(address);
+    const address = await customPrompt("Type the address of the folder, as the computer that runs SortaPix knows it. Examples: D:\\Photos, \\\\NAS\\Photos or /mnt/photos", current, title, { confirmText });
+    return address && address.trim() ? address : null;
 }
+
+async function addFolder() {
+    const address = await askForFolder("Add Folder", "Add");
+    if (address !== null) await add(address);
+}
+
+// Change location: compare first, and change only after a look at the result.
+const movePanel = document.getElementById("move-folder");
+const moveText = document.getElementById("move-text");
+const moveUse = document.getElementById("move-use");
+let moving = null;  // the folder that is being compared
+
+const inWords = (number, one, many) => `${number.toLocaleString()} ${number === 1 ? one : many}`;
+
+function stopMoving() {
+    moving = null;
+    movePanel.hidden = true;
+}
+
+async function changeLocation(folder) {
+    const address = await askForFolder("Change location", "Compare", folder.address);
+    if (address === null || !(await postJson(`/api/folders/${folder.id}/compare`, { address }))) return;
+    const mine = moving = { folder };
+    moveUse.hidden = true;
+    movePanel.hidden = false;
+    moveText.textContent = "Looking through the new folder.";
+    while (moving === mine) {
+        let now;
+        try {
+            const res = await fetch(`/api/folders/${folder.id}/compare`);
+            now = await res.json();
+            if (!res.ok) now = { error: now.error };
+        } catch (error) {
+            now = { working: true };  // try again
+        }
+        if (moving !== mine) return;
+        if (now.error) {
+            moveText.textContent = now.error;
+            return;
+        }
+        if (!now.working) {
+            const all = now.recognized + now.not_found;
+            moveText.textContent = `${now.recognized.toLocaleString()} of ${inWords(all, "photo", "photos")} recognized, ${now.not_found.toLocaleString()} not found, ${now.new.toLocaleString()} new.`
+                + (now.not_found ? " Those not found are listed on the Hidden page until they turn up." : "");
+            moveUse.hidden = false;
+            return;
+        }
+        if (now.checked) moveText.textContent = `Compared ${inWords(now.checked, "file", "files")} so far.`;
+        await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+}
+
+moveUse.addEventListener("click", () => busy(moveUse, async () => {
+    if (!moving || !(await postJson(`/api/folders/${moving.folder.id}/move`, {}))) return;
+    stopMoving();
+    showToast("The folder has its new location.");
+    await refresh(true);
+}));
+document.getElementById("move-cancel").addEventListener("click", stopMoving);
 
 async function act(folder, action, body = {}) {
     const done = await postJson(`/api/folders/${folder.id}/${action}`, body);
@@ -237,6 +298,7 @@ async function act(folder, action, body = {}) {
 
 const actions = {
     rescan: ({ item, folder }) => act(folder, "rescan", item === folder ? {} : { path: item.address }),
+    move: ({ folder }) => changeLocation(folder),
     uploads: ({ folder }) => act(folder, "uploads"),
     async remove({ folder }) {
         if (!(await customConfirm("Take this folder off the list? Its photos are hidden, not deleted, and come back if you add it again.", "Remove"))) return;

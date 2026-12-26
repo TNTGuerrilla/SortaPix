@@ -22,12 +22,23 @@ def scans(monkeypatch):
 
 
 @pytest.fixture
-def client(photo_library, scans):
+def elsewhere(photo_library, scans):
+    """A browser on another device."""
     from fastapi.testclient import TestClient
 
     import backend.api as api
 
-    return TestClient(api.app)
+    return TestClient(api.app, client=("192.168.1.50", 5000))
+
+
+@pytest.fixture
+def client(elsewhere):
+    """The browser on the computer that runs SortaPix."""
+    from fastapi.testclient import TestClient
+
+    here = TestClient(elsewhere.app)
+    here.get(host_link.create())
+    return here
 
 
 @pytest.fixture
@@ -132,6 +143,37 @@ def test_an_address_that_does_not_answer_is_given_up(client, scans, tmp_path, mo
         answer.set()
     assert (response.status_code, response.json()) == (400, {"error": CANNOT_OPEN})
     assert len(folders.listed()) == 1
+
+
+def test_without_a_login_only_this_computer_names_new_places(client, elsewhere, scans, folder, tmp_path, monkeypatch):
+    """Anyone on the network could see every picture on the computer, or make
+    it sign in to a computer of theirs, otherwise."""
+    monkeypatch.setattr(folders, "opens", lambda path: pytest.fail("looked at it"))
+    place = {"address": str(tmp_path)}
+    for url in ("/api/folders", f"/api/folders/{folder.id}/compare"):
+        response = elsewhere.post(url, json=place)
+        assert response.status_code == 403 and "turn on the login" in response.json()["error"]
+    assert len(folders.listed()) == 1 and scans == []
+    assert "turn on the login" in elsewhere.get("/folders").text
+    assert "turn on the login" not in client.get("/folders").text
+
+
+def test_whoever_removes_a_folder_can_undo_it(elsewhere, folder):
+    elsewhere.post(f"/api/folders/{folder.id}/remove")
+    assert elsewhere.post("/api/folders", json={"address": folder.path}).status_code == 200
+    assert len(folders.listed()) == 1
+
+
+def test_with_a_login_other_devices_add_folders_too(elsewhere, scans, tmp_path):
+    from backend import auth
+
+    (tmp_path / "more").mkdir()
+    auth.set_password("correct horse")
+    place = {"address": str(tmp_path / "more")}
+    assert elsewhere.post("/api/folders", json=place).status_code == 401
+    elsewhere.post("/login", data={"password": "correct horse"})
+    assert elsewhere.post("/api/folders", json=place).status_code == 200 and len(scans) == 1
+    assert "turn on the login" not in elsewhere.get("/folders").text
 
 
 def test_subfolders_are_listed_one_level_at_a_time(client, photo_library, folder):
@@ -294,10 +336,9 @@ def test_a_folder_that_is_not_on_the_list(client, scans, action, number):
     assert scans == []
 
 
-def test_the_folder_window_opens_only_on_this_computer(client, monkeypatch):
+def test_the_folder_window_opens_only_on_this_computer(client, elsewhere, monkeypatch):
     monkeypatch.setattr(host_link, "pick", lambda kind: f"C:/{kind}")
-    assert client.post("/api/folders/browse").status_code == 403
-    client.get(host_link.create())
+    assert elsewhere.post("/api/folders/browse").status_code == 403
     assert client.post("/api/folders/browse").json() == {"path": "C:/folder"}
 
     def no_window(kind):

@@ -149,7 +149,7 @@ class Rules:
 
 
 @contextmanager
-def _changing():
+def changing():
     conn = db._connect()
     try:
         # From here on, no photo can be stored under the old rules.
@@ -177,6 +177,27 @@ def rules(conn=None):
         return _rules(conn)
     finally:
         conn.close()
+
+
+def moved(path, old, new):
+    """Where something in the folder `old` is once that has become `new`."""
+    way = path[len(old):].lstrip(os.sep)
+    return os.path.join(new, way) if way else new
+
+
+def choices(path):
+    """[(address, included)] for the checkboxes at and below a folder."""
+    conn = db._connect()
+    try:
+        return _choices(conn, path)
+    finally:
+        conn.close()
+
+
+def _choices(conn, path):
+    sql, values = under(path)
+    return conn.execute(f"SELECT Path, Included FROM FolderChoice WHERE Path = ? OR {sql} ORDER BY Path",
+                        (path, *values)).fetchall()
 
 
 def _forget_choices(conn, path):
@@ -237,7 +258,7 @@ def add(address):
     """List a folder. Returns {"id", "path", "ticked"}, where ticked means that
     it lies in a folder that is listed already, and was ticked there."""
     path = clean(address)
-    with _changing() as conn:
+    with changing() as conn:
         rows = {key(row[1]): row for row in _rows(conn)}
         now = _rules(conn)
         around = rows.get(now.owner(path))
@@ -278,7 +299,7 @@ def choose(path, included):
     """Tick or untick a folder. What is below it follows. Raises ValueError
     for a folder outside the listed ones, and UploadsHere."""
     path = clean(path)
-    with _changing() as conn:
+    with changing() as conn:
         now = _rules(conn)
         listed = {key(row[1]) for row in _rows(conn) if row[2]}
         if now.owner(path) not in listed:
@@ -293,13 +314,48 @@ def choose(path, included):
 def remove(folder_id):
     """Take a folder off the list. Its photos are no longer shown, and come
     back when it is added again. Raises UploadsHere."""
-    with _changing() as conn:
+    with changing() as conn:
         row = conn.execute("SELECT Path, Uploads FROM Folder WHERE ID = ? AND Listed = 1", (folder_id,)).fetchone()
         if row is not None:
             if row[1] is not None:
                 raise UploadsHere
             conn.execute("UPDATE Folder SET Listed = 0 WHERE ID = ?", (folder_id,))
             _apply(conn, row[0])
+
+
+def check_new_place(folder_id, path):
+    """Raises ValueError when a listed folder cannot be pointed at a place."""
+    conn = db._connect()
+    try:
+        rows = _rows(conn)
+        own = next((row[1] for row in rows if row[0] == folder_id and row[2]), None)
+        if own is None:
+            raise ValueError("This folder is not on the list.")
+        if key(own) == key(path):
+            raise ValueError("The folder is there already.")
+        if any(row[2] and row[0] != folder_id
+               and (key(path) in and_above(key(row[1])) or key(row[1]) in and_above(key(path))) for row in rows):
+            raise ValueError("This folder is on the list already, or shares photos with one that is.")
+        (sql, values), (own_sql, own_values) = under(path), under(own)
+        if conn.execute(f"SELECT 1 FROM Media WHERE {sql} AND NOT {own_sql} LIMIT 1", (*values, *own_values)).fetchone():
+            raise ValueError("SortaPix knows photos in this folder from before. Add it with Add Folder instead.")
+    finally:
+        conn.close()
+
+
+def move(conn, folder_id, new):
+    """Point a folder at another place, with its checkboxes. For after its
+    photos were moved, and check_new_place."""
+    old = conn.execute("SELECT Path FROM Folder WHERE ID = ?", (folder_id,)).fetchone()[0]
+    kept = [(moved(path, old, new), included) for path, included in _choices(conn, old)]
+    _forget_choices(conn, old)
+    _forget_choices(conn, new)
+    # Removed ones, of which nothing is stored.
+    sql, values = under(new)
+    conn.execute(f"DELETE FROM Folder WHERE ID != ? AND (Path = ? OR {sql})", (folder_id, new, *values))
+    conn.executemany("INSERT INTO FolderChoice (Path, Included) VALUES (?, ?)", kept)
+    conn.execute("UPDATE Folder SET Path = ?, State = ? WHERE ID = ?", (new, READY, folder_id))
+    _apply(conn, new)
 
 
 def _home():
@@ -350,7 +406,7 @@ def uploads_folder(create=False):
 
 
 def _mark_for_uploads(folder_id, place):
-    with _changing() as conn:
+    with changing() as conn:
         path = conn.execute("SELECT Path FROM Folder WHERE ID = ?", (folder_id,)).fetchone()[0]
         conn.execute("UPDATE Folder SET Uploads = NULL")
         conn.execute("UPDATE Folder SET Uploads = ? WHERE ID = ?", (_way_to(place, path), folder_id))
@@ -376,7 +432,7 @@ def use_for_uploads(folder_id):
 def forget_removed():
     """Drop the folders that are off the list, with their checkboxes. For when
     nothing is stored about their photos any more."""
-    with _changing() as conn:
+    with changing() as conn:
         now = _rules(conn)
         removed = {key(row[1]): row[0] for row in _rows(conn) if not row[2]}
         for path in [row[0] for row in conn.execute("SELECT Path FROM FolderChoice")]:
@@ -428,7 +484,7 @@ def set_state(folder_id, state):
 def accept_empty(folder_id):
     """Believe that the photos of an empty folder are gone for good. They are
     taken out of view, and come back if they are ever found again."""
-    with _changing() as conn:
+    with changing() as conn:
         row = conn.execute("SELECT Path FROM Folder WHERE ID = ? AND State = ?", (folder_id, EMPTY)).fetchone()
         if row is not None:
             sql, values = under(row[0])

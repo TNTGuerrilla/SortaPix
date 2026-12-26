@@ -5,14 +5,27 @@ import os
 from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from backend import host_link, scanner, survey
+from backend import auth, host_link, relocate, scanner, survey
 from backend.pages import templates
 from database import folders
 
 CANNOT_OPEN = "SortaPix cannot open this folder. Check the address, and that the computer it is on is turned on."
 NOT_LISTED = "This folder is not on the list."
+LOGIN_FIRST = "To add or move folders from another device, first turn on the login on the Settings page. Without it, " \
+              "anyone on your network could add any folder of the computer that runs SortaPix, and see the photos in it."
 
 router = APIRouter()
+
+
+def _may_name_places(request):
+    # With the login on, only those who signed in get this far.
+    return auth.is_on() or host_link.is_host(request)
+
+
+def only_trusted(request: Request):
+    """For routes that open any address they are given."""
+    if not _may_name_places(request):
+        raise host_link.NotOnHost(LOGIN_FIRST)
 
 
 def _refuse(message, status=400):
@@ -40,7 +53,8 @@ def _place(path):
 
 @router.get("/folders", response_class=HTMLResponse)
 def folders_page(request: Request):
-    return templates.TemplateResponse(request, "folders.html", {"request": request})
+    return templates.TemplateResponse(request, "folders.html", {
+        "request": request, "refusal": "" if _may_name_places(request) else LOGIN_FIRST})
 
 
 @router.get("/api/folders")
@@ -59,11 +73,13 @@ def overview():
 
 
 @router.post("/api/folders")
-async def add_folder(address: str = Body(embed=True)):
+async def add_folder(request: Request, address: str = Body(embed=True)):
     try:
         path = folders.clean(address)
     except ValueError:
         return _refuse(CANNOT_OPEN)
+    if folders.key(path) not in map(folders.key, await asyncio.to_thread(folders.known)):
+        only_trusted(request)  # anyone may bring back one that was on the list
     if not await _ask_disk(folders.opens, path):
         return _refuse(CANNOT_OPEN)
     added = await asyncio.to_thread(folders.add, path)
@@ -156,3 +172,37 @@ def use_for_uploads(folder_id: int):
 @router.post("/api/folders/{folder_id}/empty")
 def empty_on_purpose(folder_id: int):
     return _change(folder_id, folders.accept_empty)
+
+
+@router.post("/api/folders/{folder_id}/compare", dependencies=[Depends(only_trusted)])
+async def compare(folder_id: int, address: str = Body(embed=True)):
+    if await asyncio.to_thread(folders.get, folder_id) is None:
+        return _refuse(NOT_LISTED, 404)
+    try:
+        path = folders.clean(address)
+    except ValueError:
+        return _refuse(CANNOT_OPEN)
+    if not await _ask_disk(folders.opens, path):
+        return _refuse(CANNOT_OPEN)
+    try:
+        await asyncio.to_thread(relocate.start, folder_id, path)
+    except ValueError as e:
+        return _refuse(str(e))
+    return {"working": True}
+
+
+@router.get("/api/folders/{folder_id}/compare")
+def comparison(folder_id: int):
+    return relocate.progress(folder_id) or _refuse("Nothing has been compared yet.", 404)
+
+
+@router.post("/api/folders/{folder_id}/move")
+async def move(folder_id: int):
+    if scanner.is_busy(folder_id):
+        return _refuse("This folder is being scanned. Try again when that is done.")
+    try:
+        await asyncio.to_thread(relocate.move, folder_id)
+    except ValueError as e:
+        return _refuse(str(e))
+    scanner.request_scan(folder_id)
+    return {"done": True}

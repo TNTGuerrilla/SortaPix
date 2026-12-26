@@ -82,7 +82,11 @@ def is_host(connection):
 
 
 class NotOnHost(Exception):
-    """Someone on another device asked for something that opens a window here."""
+    """Someone on another device asked for something that only works here."""
+
+    def __init__(self, message="This only works on the computer that runs SortaPix, in the browser that SortaPix "
+                               "opened there. To open it, run: python main_web.py --open"):
+        super().__init__(message)
 
 
 def only_on_host(request: Request):
@@ -91,9 +95,8 @@ def only_on_host(request: Request):
         raise NotOnHost
 
 
-def refuse(_request, _error):
-    return JSONResponse({"error": "This only works on the computer that runs SortaPix, in the browser that SortaPix "
-                                  "opened there. To open it, run: python main_web.py --open"}, status_code=403)
+def refuse(_request, error):
+    return JSONResponse({"error": str(error)}, status_code=403)
 
 
 @router.get("/open")

@@ -180,11 +180,12 @@ You should see the SortaPix homepage. To open it when you are away from home, se
 
 SortaPix never moves, renames, changes or deletes the photos and videos in your folders. It only remembers where they are, and what it found out about them. The one thing it adds are the files you upload.
 
-- **Add Folder** works for folders on this computer, a USB drive, or a NAS or other computer (`\\NAS\Photos`, or its drive letter). It includes all subfolders. Keep the other computer on, or its photos cannot be opened.
+- **Add Folder** works for folders on this computer, a USB drive, or a NAS or other computer (`\\NAS\Photos`, or its drive letter). It includes all subfolders. Keep the other computer on, or its photos cannot be opened. From another device, adding a folder needs the [login](#login) to be on, since anyone on your network could look into any folder of your computer otherwise.
 - **The checkboxes** say what is included. Unticking a subfolder hides its photos, and ticking it brings them back. To include only some subfolders, untick the folder itself, then tick those.
 - **Rescan** looks for new, changed and missing files in the chosen folder. All folders are scanned every hour, too.
 - **Use for uploads** sends new uploads to the chosen folder. Until you choose one, they go to a folder named "SortaPix" in your Pictures, or in your home folder if OneDrive copies your Pictures to the cloud.
 - **Remove** takes a folder off the list and hides its photos. Adding it again brings them back.
+- **Change location** is for a new drive letter, a renamed NAS, or a folder that you moved. SortaPix compares the new place with what it knows, says how many photos it recognized, and changes nothing until you agree. Tags, people, albums and hidden photos stay as they are.
 - When a drive or NAS is not connected, its photos stay in the library, and SortaPix notices when it is back.
 
 `python main.py scan "D:/photos"` adds and scans a folder from the terminal.

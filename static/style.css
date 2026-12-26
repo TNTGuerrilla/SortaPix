@@ -606,6 +606,8 @@ body.select-mode .gallery .thumb .options-btn-mini { display: none; }
 .folder-count { min-width: 90px; }
 .folder-status { min-width: 130px; }
 .folder-note { margin: 0 0 8px 66px; font-size: 13px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.move-folder { margin-bottom: 16px; padding: 16px; border: 1px solid var(--accent-primary); border-radius: 16px; background: var(--bg-secondary); font-size: 14px; }
+.move-folder p { margin-bottom: 12px; overflow-wrap: anywhere; }
 .folder-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
 @media (max-width: 600px) {
     .folder-row { padding-left: calc(4px + var(--depth) * 16px); padding-right: 12px; }

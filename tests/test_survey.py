@@ -459,7 +459,7 @@ def test_a_subfolder_with_no_photo_left_is_not_a_lost_drive(photo_library, folde
 def test_photos_stored_while_a_folder_is_walked_are_left_alone(photo_library, folder, monkeypatch):
     """An upload can arrive meanwhile."""
     known(photo_library, "a.jpg")
-    real = surveying._walk
+    real = surveying.walk
     stored = []
 
     def walk(*args):
@@ -467,6 +467,6 @@ def test_photos_stored_while_a_folder_is_walked_are_left_alone(photo_library, fo
         stored.append(known(photo_library, "upload.jpg"))
         return found
 
-    monkeypatch.setattr(surveying, "_walk", walk)
+    monkeypatch.setattr(surveying, "walk", walk)
     assert survey(folder).missing == 0
     assert not photos.not_shown() & set(stored)

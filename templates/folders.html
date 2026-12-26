@@ -6,7 +6,7 @@
 <div class="folders-page">
     <div class="folders-top">
         <h1>Folders</h1>
-        <button type="button" class="folders-button primary" id="add-folder">Add Folder</button>
+        <button type="button" class="folders-button primary" id="add-folder" data-refusal="{{ refusal }}">Add Folder</button>
     </div>
     <p class="folders-help">SortaPix shows the photos and videos of these folders. It never moves, changes or deletes them. Ticked folders are included. To use one of the buttons below the list, first choose a folder by its name.</p>
 
@@ -15,9 +15,15 @@
 
     <div class="folder-actions" role="group" aria-label="What to do with the chosen folder">
         <button type="button" class="folders-button" data-action="rescan" disabled>Rescan</button>
+        <button type="button" class="folders-button" data-action="move" disabled>Change location</button>
         <button type="button" class="folders-button" data-action="uploads" disabled>Use for uploads</button>
         <button type="button" class="folders-button" data-action="remove" disabled>Remove</button>
     </div>
+    <section id="move-folder" class="move-folder" aria-label="Change location" hidden>
+        <p id="move-text" role="status"></p>
+        <button type="button" class="folders-button primary" id="move-use" hidden>Use this folder</button>
+        <button type="button" class="folders-button" id="move-cancel">Cancel</button>
+    </section>
     <p id="uploads-to" class="folders-help"></p>
 </div>
 {% endblock %}

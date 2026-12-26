@@ -5,7 +5,7 @@ import os
 import stat
 import time
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import config
 import launcher
@@ -52,9 +52,27 @@ class _Row:
     fingerprint: bytes
     missing: bool
     changed: bool
+    excluded: bool
+
+    def at(self, path):
+        return replace(self, path=path)
 
 
-_COLUMNS = "ID, Path, Size, File_Date, Fingerprint, Missing_Since IS NOT NULL, Changed"
+_COLUMNS = "ID, Path, Size, File_Date, Fingerprint, Missing_Since IS NOT NULL, Changed, Excluded"
+
+
+@dataclass
+class Places:
+    """Files, by what is at the place of a known photo: itself, itself with a
+    new date, something else, or a file that cannot be read now."""
+    same: list = field(default_factory=list)  # rows
+    dates: list = field(default_factory=list)  # (file, row)
+    differs: list = field(default_factory=list)  # (file, fingerprint, row)
+    unsure: list = field(default_factory=list)  # rows
+    unknown: list = field(default_factory=list)  # files at other places
+    online_only: int = 0  # files at other places that are not read
+    gone: list = field(default_factory=list)  # rows whose place is empty
+    unread: list = field(default_factory=list)  # rows in folders that could not be read
 
 
 def _own_folders():
@@ -90,7 +108,7 @@ def _entries(place, wanted):
                 yield entry, is_folder, facts
 
 
-def _walk(top, rules):
+def walk(top, rules):
     """(files, folders that could not be read) of everything included under top."""
     files, unreadable, own = [], [], _own_folders()
     if own.intersection(folders.and_above(folders.key(top))):
@@ -146,11 +164,11 @@ def look(folder):
     # Without a drive there is an empty folder in its place. Some photos are
     # enough to tell that it is back.
     sql, values = folders.under(folder.path)
-    known = _rows(f"{sql} AND Excluded = 0 AND Missing_Since IS NULL ORDER BY RANDOM() LIMIT 20", values)
+    known = find_rows(f"{sql} AND Excluded = 0 AND Missing_Since IS NULL ORDER BY RANDOM() LIMIT 20", values)
     return folders.READY if not known or any(os.path.lexists(row.path) for row in known) else folders.EMPTY
 
 
-def _rows(sql, values=()):
+def find_rows(sql, values=()):
     conn = db._connect()
     try:
         return [_Row(*row) for row in conn.execute(f"SELECT {_COLUMNS} FROM Media WHERE {sql}", values)]
@@ -162,7 +180,7 @@ def _rows_by_size(sizes):
     found, sizes = defaultdict(list), sorted(sizes)
     for i in range(0, len(sizes), db.ID_CHUNK):
         chunk = sizes[i:i + db.ID_CHUNK]
-        for row in _rows(f"Size IN ({','.join('?' * len(chunk))})", chunk):
+        for row in find_rows(f"Size IN ({','.join('?' * len(chunk))})", chunk):
             found[row.size].append(row)
     return found
 
@@ -178,7 +196,7 @@ def _is_gone(row, rules, reachable):
     return reachable[folder] and not os.path.lexists(row.path)
 
 
-def _content(file):
+def content_of(file):
     """The fingerprint of a file, or None when it cannot be read just now."""
     try:
         return fingerprint(file.path)
@@ -191,7 +209,7 @@ def _same_name(file, row):
     return folders.key(os.path.basename(file.path)) == folders.key(os.path.basename(row.path))
 
 
-def _match_moved(new, changed, gone):
+def match_moved(new, changed, gone):
     """{path of a file: the row whose photo is in it now}.
 
     new: [(file, content)], for files at places the library does not know.
@@ -233,6 +251,40 @@ def _match_moved(new, changed, gone):
             del displaced[path]
 
 
+def classify(files, unreadable, rows, step=lambda: None):
+    """Compare files with the photos that the library has at their places.
+    Calls `step` for each file that is settled by this."""
+    known, seen, places = {folders.key(row.path): row for row in rows}, set(), Places()
+    for file in files:
+        place = folders.key(file.path)
+        seen.add(place)
+        row = known.get(place)
+        if row is None and not file.online_only:
+            places.unknown.append(file)
+            continue
+        step()
+        if row is None:
+            places.online_only += 1
+        elif file.online_only:
+            places.unsure.append(row)
+        elif (row.size, row.date) == (file.size, file.date):
+            places.same.append(row)
+        else:
+            content = content_of(file)
+            if content is None:
+                places.unsure.append(row)
+            elif content == row.fingerprint:
+                places.dates.append((file, row))
+            else:
+                places.differs.append((file, content, row))
+
+    unread = {folders.key(place) for place in unreadable}
+    for place, row in known.items():
+        if place not in seen:
+            (places.gone if unread.isdisjoint(folders.and_above(place)) else places.unread).append(row)
+    return places
+
+
 def survey(folder, start=None):
     """Compare a listed folder with the library, or only the part below
     `start`, and store what does not need an analysis."""
@@ -241,72 +293,47 @@ def survey(folder, start=None):
         folders.set_state(folder.id, folders.AWAY)
         return Survey(state=folders.AWAY)
 
-    sql, values = folders.under(top)
     # Before the walk, so that a photo stored meanwhile is not taken for missing.
-    known = {folders.key(row.path): row for row in _rows(f"{sql} AND Excluded = 0", values)}
-    out_of_view = {folders.key(row.path): row for row in _rows(f"{sql} AND Excluded = 1", values)}
+    inside = find_rows(*folders.under(top))
     rules = folders.rules()
-    files, unreadable = _walk(top, rules)
+    files, unreadable = walk(top, rules)
 
     # A connection can fail at any moment. What was read before that is right,
     # but what was not found proves nothing.
     if not folders.opens(folder.path):
         folders.set_state(folder.id, folders.AWAY)
         return Survey(state=folders.AWAY)
-    if top == folder.path and not files and not unreadable and any(not row.missing for row in known.values()):
+    if top == folder.path and not files and not unreadable \
+            and any(not row.missing and not row.excluded for row in inside):
         folders.set_state(folder.id, folders.EMPTY)
         return Survey(state=folders.EMPTY)
 
-    result = Survey()
-    seen, unknown = set(), []
-    # What is at the place of a known photo: itself, itself with a new date,
-    # something else, or a file that cannot be read now.
-    same, dates, differs, unsure = [], [], [], []
-    for file in files:
-        place = folders.key(file.path)
-        seen.add(place)
-        row = known.get(place) or out_of_view.get(place)
-        if file.online_only:
-            if row is None:
-                result.online_only += 1
-            else:
-                unsure.append(row)
-        elif row is None:
-            unknown.append(file)
-        elif (row.size, row.date) == (file.size, file.date):
-            same.append(row)
-        else:
-            content = _content(file)
-            if content is None:
-                unsure.append(row)
-            elif content == row.fingerprint:
-                dates.append((file, row))
-            else:
-                differs.append((file, content, row))
-
-    unread = [folders.key(place) for place in unreadable]
-    gone = [row for place, row in known.items() if place not in seen
-            and not any(folder in folders.and_above(place) for folder in unread)]
+    at_place = classify(files, unreadable, inside)
+    same, dates, differs, unknown = at_place.same, at_place.dates, at_place.differs, at_place.unknown
+    # One in a folder that is not ticked was not looked for.
+    gone = [row for row in at_place.gone if not row.excluded]
+    known = {row.id for row in inside if not row.excluded}
     by_size, elsewhere, candidates = _rows_by_size({file.size for file in unknown}), {}, []
     for file in unknown:
         rows = by_size.get(file.size)
-        content = _content(file) if rows else None
+        content = content_of(file) if rows else None
         if content is None:
             continue
         candidates.append((file, content))
         for row in rows:
-            if row.fingerprint == content and folders.key(row.path) not in known:
+            if row.fingerprint == content and row.id not in known:
                 elsewhere[row.id] = row
     reachable = {}
     lost_elsewhere = [row for row in elsewhere.values() if _is_gone(row, rules, reachable)]
-    moved = _match_moved(candidates, differs, gone + lost_elsewhere)
+    moved = match_moved(candidates, differs, gone + lost_elsewhere)
 
+    result = Survey(online_only=at_place.online_only)
     result.new = [file.path for file in unknown if file.path not in moved]
     changed = [(file, row) for file, _content, row in differs if file.path not in moved]
     result.changed = [file.path for file, _row in changed]
     found_again = {row.id for row in moved.values()}
     missing = [row for row in gone if row.id not in found_again and not row.missing]
-    back = [row for row in [*same, *unsure, *(row for _file, row in [*dates, *changed])] if row.missing]
+    back = [row for row in [*same, *at_place.unsure, *(row for _file, row in [*dates, *changed])] if row.missing]
     result.moved, result.missing, result.back = len(moved), len(missing), len(back)
     at = {file.path: file for file in files}
     _store(folder, top == folder.path, [(at[path], row) for path, row in moved.items()], missing, back, dates,
