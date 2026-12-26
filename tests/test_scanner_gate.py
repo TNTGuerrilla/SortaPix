@@ -15,7 +15,8 @@ import pytest
 
 from analyzer.registry import models
 import backend.scanner as scanner
-from database import folders
+from backend.survey import Survey
+from database import db, folders, photos
 
 
 @pytest.fixture(autouse=True)
@@ -31,9 +32,9 @@ def _install_fake_app(monkeypatch, calls, results=None, announced=None):
             calls.append(path)
             yield path, *(results or {}).get(os.path.basename(path), ({}, None))
 
-    async def broadcast_new_media(path):
+    async def broadcast_new_media(media_id):
         if announced is not None:
-            announced.append(path)
+            announced.append(media_id)
 
     monkeypatch.setitem(sys.modules, "analyzer.categorize", types.SimpleNamespace(process_files=process_files))
     monkeypatch.setitem(sys.modules, "backend.api", types.SimpleNamespace(broadcast_new_media=broadcast_new_media))
@@ -144,7 +145,7 @@ def test_the_command_line_scan_waits_for_the_face_models_and_stops_if_they_faile
     monkeypatch.setattr(main.models, "get", get)
     monkeypatch.setattr(main.models, "failure",
                         lambda name: _only_faces_failed(name) if name in waited else None)
-    monkeypatch.setattr(main, "get_media_paths", lambda directory: walked.append(directory) or [])
+    monkeypatch.setattr(main, "survey", lambda *args: walked.append(args) or Survey())
     monkeypatch.setattr(main, "log", logged.append)
 
     with pytest.raises(typer.Exit) as stopped:
@@ -206,6 +207,7 @@ def test_an_upload_waits_while_the_models_download(monkeypatch):
 
 
 def test_a_scan_stops_waiting_once_a_model_has_failed(tmp_path, monkeypatch, capsys):
+    (tmp_path / "photo.jpg").write_bytes(b"fake")
     monkeypatch.setattr(models, "analysis_loading", lambda: ["tagger"])
     monkeypatch.setattr(models, "failure", lambda name: RuntimeError("offline") if name == "yolo" else None)
     asyncio.run(asyncio.wait_for(scanner.scan_unprocessed(), 5))
@@ -221,12 +223,12 @@ def test_a_scan_announces_only_what_it_added_and_survives_a_failure(tmp_path, mo
     monkeypatch.setattr(models, "failure", lambda name: None)
     _install_fake_app(monkeypatch, calls, announced=announced, results={
         "broken.jpg": ({}, ValueError("cannot read")),
-        "new.jpg": ({"indexed_path": "library/new.jpg"}, None)})
+        "new.jpg": ({"media_id": 7}, None)})
 
     asyncio.run(scanner.scan_unprocessed())
 
     assert len(calls) == 3
-    assert announced == ["library/new.jpg"]
+    assert announced == [7]
     out = capsys.readouterr().out
     assert "broken.jpg: cannot read" in out
     assert "3 files, 1 new" in out
@@ -236,9 +238,10 @@ def test_a_scan_does_not_hold_up_the_website(tmp_path, monkeypatch):
     """Neither walking the folders nor analyzing may run on the event loop."""
     (tmp_path / "photo.jpg").write_bytes(b"fake")
     walked_on = []
-    walk = os.walk
+    survey = scanner.survey
     monkeypatch.setattr(models, "failure", lambda name: None)
-    monkeypatch.setattr(scanner.os, "walk", lambda path: walked_on.append(threading.current_thread()) or walk(path))
+    monkeypatch.setattr(scanner, "survey",
+                        lambda *args: walked_on.append(threading.current_thread()) or survey(*args))
     _install_fake_app(monkeypatch, [])
 
     asyncio.run(scanner.scan_unprocessed())
@@ -265,3 +268,95 @@ def test_waiting_uploads_leave_the_website_its_threads(monkeypatch):
             await asyncio.gather(*uploads)
 
     assert asyncio.run(upload_many()) == "page"
+
+
+# Requests
+
+@pytest.fixture
+def surveys(tmp_path, monkeypatch):
+    """Two listed folders, "first" and "second", whose surveys are recorded."""
+    [outer] = folders.listed()
+    folders.remove(outer.id)
+    ids = {}
+    for name in ("first", "second"):
+        (tmp_path / name).mkdir()
+        ids[name] = folders.add(tmp_path / name)["id"]
+    monkeypatch.setattr(models, "failure", lambda name: None)
+    done = []
+
+    def survey(folder, start=None):
+        done.append((os.path.basename(folder.path), start, scanner.now_scanning()))
+        return Survey()
+
+    monkeypatch.setattr(scanner, "survey", survey)
+    _install_fake_app(monkeypatch, [])
+    return types.SimpleNamespace(done=done, ids=ids)
+
+
+def test_one_folder_or_a_part_of_it_can_be_scanned(surveys):
+    async def ask():
+        await scanner.request_scan(surveys.ids["second"], "D:/part")
+
+    asyncio.run(ask())
+    assert surveys.done == [("second", "D:/part", surveys.ids["second"])]
+    assert scanner.now_scanning() is None
+
+
+def test_scans_run_one_after_another_and_none_twice(surveys):
+    async def ask():
+        for name in ("first", "second", "first", "second"):
+            scan = scanner.request_scan(surveys.ids[name])
+        await scan
+
+    asyncio.run(ask())
+    assert [name for name, _start, _now in surveys.done] == ["first", "second"]
+
+
+def test_a_request_during_that_scan_starts_another(surveys, monkeypatch):
+    """The first one may already be past the photo that was just added."""
+    survey = scanner.survey
+
+    async def ask():
+        loop, asked = asyncio.get_running_loop(), []
+
+        def and_ask_again(*args):
+            if not asked:
+                asked.append(loop.call_soon_threadsafe(scanner.request_scan, surveys.ids["first"]))
+            return survey(*args)
+
+        monkeypatch.setattr(scanner, "survey", and_ask_again)
+        await scanner.request_scan(surveys.ids["first"])
+
+    asyncio.run(ask())
+    assert len(surveys.done) == 2
+
+
+def test_a_folder_that_cannot_be_compared_does_not_stop_the_others(surveys, monkeypatch, capsys):
+    survey = scanner.survey
+
+    def fail_first(folder, start=None):
+        if folder.path.endswith("first"):
+            raise OSError("a strange drive")
+        return survey(folder, start)
+
+    monkeypatch.setattr(scanner, "survey", fail_first)
+    asyncio.run(scanner.scan_unprocessed())
+    assert [name for name, _start, _now in surveys.done] == ["second"]
+    assert "a strange drive" in capsys.readouterr().out
+
+
+def test_a_removed_folder_is_not_scanned(surveys):
+    folders.remove(surveys.ids["first"])
+    asyncio.run(scanner.scan_unprocessed(surveys.ids["first"]))
+    assert surveys.done == []
+
+
+def test_missing_photos_are_noticed_without_the_models(tmp_path, monkeypatch):
+    for name in ("a.jpg", "b.jpg"):
+        (tmp_path / name).write_bytes(b"fake" * 600)
+        db.insert_metadata(tmp_path / name, {})
+    (tmp_path / "a.jpg").unlink()
+    monkeypatch.setattr(models, "failure", lambda name: RuntimeError("no detector"))
+    _install_fake_app(monkeypatch, [])
+    asyncio.run(scanner.scan_unprocessed())
+    assert len(photos.not_shown()) == 1

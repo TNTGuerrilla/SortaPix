@@ -466,8 +466,8 @@ def insert_metadata(file_path, metadata):
         conn.commit()
     finally:
         conn.close()
-    if (metadata.get("embeddings") or {}).get("frames"):
-        _bump_embedding_generation()
+    # Also when there is none, as a changed photo loses its old one.
+    _bump_embedding_generation()
     return media_id
 
 
@@ -476,13 +476,20 @@ def _store(cursor, path, file, excluded, metadata):
     modified = metadata.get("timestamp") or file["date"] / 1e9
 
     # Avoid inserting duplicates, but allow updates
-    cursor.execute("SELECT ID FROM Media WHERE Path = ?", (path,))
+    cursor.execute("SELECT ID, Changed FROM Media WHERE Path = ?", (path,))
     row = cursor.fetchone()
+    other_content = row is None or row[1] == 1
 
     if row:
         media_id = row[0]
+        if other_content:
+            # Measured on the old content. What users corrected is kept.
+            cursor.execute("DELETE FROM MediaEmbedding WHERE Media_ID_FKey = ?", (media_id,))
+            cursor.execute("UPDATE Media SET Perceptual_Hash = NULL WHERE ID = ?", (media_id,))
         cursor.execute("""
-            UPDATE Media SET Modified = ?, Size = ?, File_Date = ?, Fingerprint = ?, Excluded = ? WHERE ID = ?
+            UPDATE Media SET Modified = ?, Size = ?, File_Date = ?, Fingerprint = ?, Excluded = ?,
+                             Changed = 0, Missing_Since = NULL
+            WHERE ID = ?
         """, (modified, file["size"], file["date"], file["fingerprint"], excluded, media_id))
 
         # Identities the user corrected by hand outlive a re-analysis.
@@ -621,6 +628,14 @@ def _store(cursor, path, file, excluded, metadata):
     if metadata.get("perceptual_hash") is not None:
         cursor.execute("UPDATE Media SET Perceptual_Hash = ? WHERE ID = ?",
                        (int(metadata["perceptual_hash"]), media_id))
+
+    if other_content:
+        # A photo that was hidden does not come back as a copy.
+        cursor.execute("""
+            INSERT OR IGNORE INTO HiddenMedia (Media_ID_FKey, Hidden_For)
+            SELECT ?, H.Hidden_For FROM HiddenMedia H JOIN Media M ON M.ID = H.Media_ID_FKey
+            WHERE M.Fingerprint = ?
+        """, (media_id, file["fingerprint"]))
     return media_id
 
 
@@ -750,7 +765,13 @@ def ensure_data_folder_exists():
     os.makedirs(db_dir, exist_ok=True)
 
 def has_been_processed(image_path):
-    return media_id_for_path(image_path) is not None
+    """Whether this file is in the library as it is now."""
+    conn = _connect()
+    try:
+        return conn.execute("SELECT 1 FROM Media WHERE Path = ? AND Changed = 0",
+                            (full_path(image_path),)).fetchone() is not None
+    finally:
+        conn.close()
 
 def rename_tag(old_name, new_name):
     """Rename a person or object tag, merging into `new_name` if it exists.

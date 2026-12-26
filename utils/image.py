@@ -5,13 +5,6 @@ import cv2
 import numpy as np
 from config import PEOPLE_DIR
 
-def get_media_paths(directory):
-    supported = (".jpg", ".jpeg", ".png", ".mp4", ".mov", ".avi", ".mkv")
-    for root, _, files in os.walk(directory):
-        for file in files:
-            if file.lower().endswith(supported):
-                yield os.path.join(root, file)
-
 def ensure_people_folder():
     os.makedirs(PEOPLE_DIR, exist_ok=True)
 

@@ -49,3 +49,30 @@ def not_shown():
         return {row[0] for row in conn.execute("SELECT ID FROM Media WHERE ID NOT IN (SELECT ID FROM ShownMedia)")}
     finally:
         conn.close()
+
+
+def is_shown(media_id):
+    conn = db._connect()
+    try:
+        return conn.execute("SELECT 1 FROM ShownMedia WHERE ID = ?", (media_id,)).fetchone() is not None
+    finally:
+        conn.close()
+
+
+def content_at(path):
+    """The fingerprint stored for the file at path, or None."""
+    conn = db._connect()
+    try:
+        row = conn.execute("SELECT Fingerprint FROM Media WHERE Path = ?", (db.full_path(path),)).fetchone()
+        return row[0] if row else None
+    finally:
+        conn.close()
+
+
+def has_content(fingerprint):
+    """Whether any photo of the library has this fingerprint."""
+    conn = db._connect()
+    try:
+        return conn.execute("SELECT 1 FROM Media WHERE Fingerprint = ?", (fingerprint,)).fetchone() is not None
+    finally:
+        conn.close()

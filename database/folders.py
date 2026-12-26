@@ -57,23 +57,23 @@ def clean(address):
     return path.rstrip(os.sep)
 
 
-def _key(path):
+def key(path):
     """What two spellings of one place have in common. Has to agree with how
     the database compares, which knows no capitals beyond A to Z."""
     path = os.fspath(path)
     return path.replace("/", "\\").translate(_CAPITALS) if os.name == "nt" else path
 
 
-def _and_above(key):
-    """A place, then every folder around it, from the inside out."""
+def and_above(place):
+    """The key of a place, then of every folder around it, from the inside out."""
     while True:
-        yield key
-        above = os.path.dirname(key)
+        yield place
+        above = os.path.dirname(place)
         if above.startswith("\\\\"):
             above = above.rstrip("\\")  # the top of a network address
-        if above == key or not above:
+        if above == place or not above:
             return
-        key = above
+        place = above
 
 
 def under(folder, column="Path"):
@@ -90,13 +90,13 @@ class Rules:
 
     def __init__(self, folders, choices):
         """folders: {path: listed}, choices: {path: included}"""
-        self._listed = {_key(path): listed for path, listed in folders.items()}
-        self._choices = {_key(path): included for path, included in choices.items()}
+        self._listed = {key(path): listed for path, listed in folders.items()}
+        self._choices = {key(path): included for path, included in choices.items()}
 
     def included(self, path):
         """Whether the photo or folder at path is in the library."""
         choice = None
-        for place in _and_above(_key(path)):
+        for place in and_above(key(path)):
             if choice is None:
                 choice = self._choices.get(place)
             if place in self._listed:
@@ -105,14 +105,14 @@ class Rules:
 
     def owner(self, path):
         """The key of the innermost row around path, listed or removed."""
-        return next((place for place in _and_above(_key(path)) if place in self._listed), None)
+        return next((place for place in and_above(key(path)) if place in self._listed), None)
 
     def any_included_under(self, folder):
         """Whether the folder, or anything below it, is in the library."""
         if self.included(folder):
             return True
-        top = _key(folder)
-        return any(included and top in _and_above(place) and self.included(place)
+        top = key(folder)
+        return any(included and top in and_above(place) and self.included(place)
                    for places in (self._choices, self._listed) for place, included in places.items())
 
 
@@ -186,7 +186,7 @@ def _take_over(conn, path):
             # Its photos were taken out of view, which only its own checkbox
             # should undo.
             conn.executemany("DELETE FROM FolderChoice WHERE Path = ?",
-                             [(choice,) for choice in choices if before.owner(choice) == _key(place)])
+                             [(choice,) for choice in choices if before.owner(choice) == key(place)])
             conn.execute("INSERT INTO FolderChoice (Path, Included) VALUES (?, 0)", (place,))
     return [row[1] for row in inner if row[2]], any(row[3] for row in inner)
 
@@ -196,22 +196,22 @@ def add(address):
     it lies in a folder that is listed already, and was ticked there."""
     path = clean(address)
     with _changing() as conn:
-        rows = {_key(row[1]): row for row in _rows(conn)}
+        rows = {key(row[1]): row for row in _rows(conn)}
         now = _rules(conn)
         around = rows.get(now.owner(path))
         if around and around[2]:
             if not now.included(path):
                 _set_choice(conn, path, True)
                 _apply(conn, path)
-            return {"id": around[0], "path": around[1] if _key(path) == _key(around[1]) else path, "ticked": True}
+            return {"id": around[0], "path": around[1] if key(path) == key(around[1]) else path, "ticked": True}
 
-        known = rows.get(_key(path))
+        known = rows.get(key(path))
         choice = conn.execute("SELECT Included FROM FolderChoice WHERE Path = ?", (path,)).fetchone()
         if known is None and choice == (0,):
             # It was unticked in a folder that has been removed since.
             conn.executemany("DELETE FROM FolderChoice WHERE Path = ?", [
                 (row[0],) for row in conn.execute("SELECT Path FROM FolderChoice").fetchall()
-                if now.owner(row[0]) == now.owner(path) and _key(path) in _and_above(_key(row[0]))])
+                if now.owner(row[0]) == now.owner(path) and key(path) in and_above(key(row[0]))])
         listed_inside, uploads = _take_over(conn, path)
         if known:
             folder_id, path = known[0], known[1]
@@ -233,7 +233,7 @@ def choose(path, included):
     path = clean(path)
     with _changing() as conn:
         now = _rules(conn)
-        listed = {_key(row[1]) for row in _rows(conn) if row[2]}
+        listed = {key(row[1]) for row in _rows(conn) if row[2]}
         if now.owner(path) not in listed:
             raise ValueError(f"not in a listed folder: {path}")
         _set_choice(conn, path, bool(included))
@@ -277,7 +277,7 @@ def get(folder_id):
 def folder_for(path):
     """The listed folder that a place lies in, ticked or not, or None."""
     owner = rules().owner(path)
-    return next((folder for folder in listed() if _key(folder.path) == owner), None)
+    return next((folder for folder in listed() if key(folder.path) == owner), None)
 
 
 def set_state(folder_id, state):

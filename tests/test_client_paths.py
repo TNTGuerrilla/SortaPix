@@ -414,10 +414,7 @@ def actions(monkeypatch):
 
     done = []
 
-    async def scan():
-        done.append("scan")
-
-    monkeypatch.setattr(api, "scan_unprocessed", scan)
+    monkeypatch.setattr(api.scanner, "request_scan", lambda: done.append("scan"))
     monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: done.append("open"))
     monkeypatch.setattr(tkinter, "Tk", lambda: types.SimpleNamespace(
         withdraw=lambda: None, attributes=lambda *args: None, destroy=lambda: None))

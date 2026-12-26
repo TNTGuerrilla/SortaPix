@@ -21,7 +21,7 @@ def media_dir(tmp_path, monkeypatch):
     folders.add(tmp_path)
     conn = db._connect()
     conn.executemany("INSERT INTO Media (ID, Path, Modified, Size) VALUES (?, ?, 0, 1)", [
-        (1, at("photo.jpg")), (2, at("Sub Folder/photo.jpg")), (3, at("gone.jpg")), (4, at("clip.mp4"))])
+        (1, at("photo.jpg")), (2, at("Sub Folder/photo.jpg")), (4, at("clip.mp4"))])
     conn.commit()
     conn.close()
     return tmp_path
@@ -31,9 +31,9 @@ def media_dir(tmp_path, monkeypatch):
 def test_message_has_the_shape_the_client_parses(media_dir):
     from backend.api import build_media_message
 
-    message = build_media_message(os.path.join(media_dir, "photo.jpg"))
+    message = build_media_message(1)
     assert message == {"type": "new_media", "id": 1, "name": "photo.jpg", "video": False}
-    message = build_media_message(os.path.join(media_dir, "clip.mp4"))
+    message = build_media_message(4)
     assert message == {"type": "new_media", "id": 4, "name": "clip.mp4", "video": True}
 
 
@@ -41,29 +41,23 @@ def test_message_has_the_shape_the_client_parses(media_dir):
 def test_a_photo_in_a_subfolder_is_found(media_dir):
     from backend.api import build_media_message
 
-    message = build_media_message(os.path.join(media_dir, "Sub Folder", "photo.jpg"))
+    message = build_media_message(2)
     assert message == {"type": "new_media", "id": 2, "name": "photo.jpg", "video": False}
 
 
 @pytest.mark.slow
-def test_paths_outside_the_media_directory_are_refused():
+@pytest.mark.parametrize("change", ["INSERT INTO HiddenMedia (Media_ID_FKey) VALUES (1)",
+                                    "UPDATE Media SET Excluded = 1", "UPDATE Media SET Missing_Since = 1",
+                                    "DELETE FROM Media"])
+def test_a_photo_out_of_view_is_not_announced(media_dir, change):
     from backend.api import build_media_message
+    from database import db
 
-    assert build_media_message(os.path.abspath("README.md")) is None
-
-
-@pytest.mark.slow
-def test_missing_files_are_refused(media_dir):
-    from backend.api import build_media_message
-
-    assert build_media_message(os.path.join(media_dir, "gone.jpg")) is None
-
-
-@pytest.mark.slow
-def test_a_file_that_is_not_in_the_library_is_refused(media_dir):
-    from backend.api import build_media_message
-
-    assert build_media_message(os.path.join(media_dir, "unknown.jpg")) is None
+    conn = db._connect()
+    conn.execute(change)
+    conn.commit()
+    conn.close()
+    assert build_media_message(1) is None
 
 
 @pytest.mark.slow
@@ -85,7 +79,7 @@ def test_broadcast_sends_json_and_prunes_dead_connections(media_dir):
     saved = list(api.active_connections)
     api.active_connections[:] = [dead, live]
     try:
-        asyncio.run(api.broadcast_new_media(os.path.join(media_dir, "photo.jpg")))
+        asyncio.run(api.broadcast_new_media(1))
         assert dead not in api.active_connections, "dead connection was not pruned"
         assert live in api.active_connections
         assert json.loads(live.sent[0]) == {

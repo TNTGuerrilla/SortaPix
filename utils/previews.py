@@ -32,6 +32,16 @@ def shrink(image):
                       interpolation=cv2.INTER_AREA)
 
 
+def forget(fingerprint, video):
+    """Remove the preview of content that is no longer in the library."""
+    try:
+        os.remove(location(fingerprint, video))
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        print(f"[PREVIEW] Could not remove an old one: {e}")
+
+
 def collage(previews):
     """One square picture of up to four previews. Returns where it is kept, or
     None when none of them can be read."""

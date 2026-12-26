@@ -128,8 +128,8 @@ def test_live_updates_stop_once_a_device_is_signed_out(visitor, locked, monkeypa
     stays, leaves = Socket(auth.start_session()), Socket(auth.start_session())
     auth.end_session(leaves.cookies[auth.COOKIE])
     monkeypatch.setattr(api, "active_connections", [stays, leaves])
-    monkeypatch.setattr(api, "build_media_message", lambda path: {"type": "new_media", "id": 1, "name": "a.jpg"})
-    asyncio.run(api.broadcast_new_media("a.jpg"))
+    monkeypatch.setattr(api, "build_media_message", lambda media_id: {"type": "new_media", "id": 1, "name": "a.jpg"})
+    asyncio.run(api.broadcast_new_media(1))
 
     assert len(stays.sent) == 1 and not stays.closed
     assert leaves.sent == [] and leaves.closed

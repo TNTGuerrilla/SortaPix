@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Callable
 from PIL import Image
 from PIL.ExifTags import TAGS
-from database import db, folders
+from database import db, folders, photos
 from database.db import insert_metadata
 from pathlib import Path
 from analyzer.tag_scores import collect_detections, merge_scores
@@ -361,7 +361,14 @@ def save_look(file_path, look):
     if db.has_been_processed(file_path):
         return {}
     metadata = {**look.metadata, "faces": look.name_people(db.rejected_face_boxes(file_path))}
-    return metadata if db.insert_metadata(file_path, metadata) is not None else {}
+    before = photos.content_at(file_path)
+    media_id = db.insert_metadata(file_path, metadata)
+    if media_id is None:
+        return {}
+    if before is not None and not photos.has_content(before):
+        previews.forget(before, is_video_path(file_path))
+    metadata["media_id"] = media_id
+    return metadata
 
 from PIL import Image, ImageOps
 from database.db import insert_metadata, extract_gps
@@ -738,22 +745,17 @@ def _save_file(prepared):
         # must never cost the photo its analysis.
         try:
             from analyzer import custom_tags
-            media_id = db.media_id_for_path(path)
-            if media_id is not None:
-                custom_tags.score_media(media_id)
+            custom_tags.score_media(result["media_id"])
         except Exception as e:
             print(f"[CUSTOM TAG WARN] Could not apply custom tags to {os.path.basename(path)}: {e}")
 
         # Stacks. Best effort, like custom tags.
         try:
             from analyzer import stacking
-            media_id = db.media_id_for_path(path)
-            if media_id is not None:
-                stacking.link_media(media_id)
+            stacking.link_media(result["media_id"])
         except Exception as e:
             print(f"[STACK WARN] Could not link {os.path.basename(path)}: {e}")
 
-    result["indexed_path"] = path
     return result
 
 

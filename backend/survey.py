@@ -1,0 +1,297 @@
+"""Compare a folder with the library: which files are new, changed, moved or
+gone. Reads the listing of each folder, and opens only files it cannot tell
+from that. Needs no models, and never changes a file."""
+import os
+import stat
+import time
+from collections import defaultdict
+from dataclasses import dataclass, field
+
+import config
+import launcher
+from analyzer.media_frames import is_supported_media
+from database import db, folders
+from utils.fingerprint import fingerprint
+
+PROGRAM = os.path.abspath(launcher.ROOT)
+# Kept by a NAS or an operating system. Names with a dot in front are skipped too.
+HELPERS = {"@eadir", "#recycle", "@recycle", "#snapshot", "@recently-snapshot", "$recycle.bin",
+           "system volume information", "lost+found"}
+# Windows' marks for a file whose content is fetched only when it is opened.
+ONLY_ONLINE = 0x400000 | 0x40000
+
+
+@dataclass
+class Survey:
+    new: list = field(default_factory=list)  # paths
+    changed: list = field(default_factory=list)  # paths
+    moved: int = 0
+    back: int = 0
+    missing: int = 0
+    online_only: int = 0  # new ones, which are not read
+    state: str = folders.READY
+
+
+@dataclass
+class _File:
+    path: str
+    size: int
+    date: int
+    online_only: bool
+
+
+@dataclass
+class _Row:
+    id: int
+    path: str
+    size: int
+    date: int
+    fingerprint: bytes
+    missing: bool
+    changed: bool
+
+
+_COLUMNS = "ID, Path, Size, File_Date, Fingerprint, Missing_Since IS NOT NULL, Changed"
+
+
+def _own_folders():
+    """Where SortaPix keeps previews, faces and uploads that are not in the
+    library yet. They hold pictures that are nobody's photos."""
+    return {folders.key(os.path.join(PROGRAM, folder)) for folder in (
+        "data", "static", ".venv", ".venv-update", config.UPLOAD_DIR, config.THUMBNAIL_DIR, config.PEOPLE_DIR)
+        if folder}
+
+
+def _is_link(entry, facts):
+    # Files of a cloud service are marked in a similar way, but are no links.
+    return entry.is_symlink() or getattr(facts, "st_reparse_tag", 0) == getattr(
+        stat, "IO_REPARSE_TAG_MOUNT_POINT", object())
+
+
+def _walk(top, rules):
+    """(files, folders that could not be read) of everything included under top."""
+    files, unreadable, own = [], [], _own_folders()
+    waiting = [top]
+    while waiting:
+        place = waiting.pop()
+        found, inside, included = [], [], rules.included(place)
+        try:
+            with os.scandir(place) as listing:
+                for entry in listing:
+                    if entry.name.startswith(".") or entry.name.casefold() in HELPERS:
+                        continue
+                    is_folder = entry.is_dir()
+                    if not is_folder and not (included and is_supported_media(entry.name)):
+                        continue
+                    facts = entry.stat(follow_symlinks=False)
+                    if _is_link(entry, facts):
+                        continue
+                    if not is_folder:
+                        online_only = bool(getattr(facts, "st_file_attributes", 0) & ONLY_ONLINE)
+                        found.append(_File(entry.path, facts.st_size, facts.st_mtime_ns, online_only))
+                    elif folders.key(entry.path) not in own and rules.any_included_under(entry.path):
+                        inside.append(entry.path)
+        except OSError as e:
+            print(f"[SCAN] Could not read {place}: {e}")
+            unreadable.append(place)
+            continue
+        files += sorted(found, key=lambda file: file.path)
+        waiting += sorted(inside, reverse=True)
+    return files, unreadable
+
+
+def _opens(folder):
+    try:
+        with os.scandir(folder):
+            return True
+    except OSError:
+        return False
+
+
+def _rows(sql, values=()):
+    conn = db._connect()
+    try:
+        return [_Row(*row) for row in conn.execute(f"SELECT {_COLUMNS} FROM Media WHERE {sql}", values)]
+    finally:
+        conn.close()
+
+
+def _rows_by_size(sizes):
+    found, sizes = defaultdict(list), sorted(sizes)
+    for i in range(0, len(sizes), db.ID_CHUNK):
+        chunk = sizes[i:i + db.ID_CHUNK]
+        for row in _rows(f"Size IN ({','.join('?' * len(chunk))})", chunk):
+            found[row.size].append(row)
+    return found
+
+
+def _is_gone(row, rules, reachable):
+    """Whether a photo outside the surveyed folder has lost its file. Not when
+    its folder cannot be opened, as the file may still be there."""
+    folder = rules.owner(row.path)
+    if folder is None:
+        return False
+    if folder not in reachable:
+        reachable[folder] = _opens(folder)
+    return reachable[folder] and not os.path.lexists(row.path)
+
+
+def _content(file):
+    """The fingerprint of a file, or None when it cannot be read just now."""
+    try:
+        return fingerprint(file.path)
+    except OSError as e:
+        print(f"[SCAN] Could not read {file.path}: {e}")
+        return None
+
+
+def _same_name(file, row):
+    return folders.key(os.path.basename(file.path)) == folders.key(os.path.basename(row.path))
+
+
+def _match_moved(new, changed, gone):
+    """{path of a file: the row whose photo is in it now}.
+
+    new: [(file, content)], for files at places the library does not know.
+    changed: [(file, content, row at its place)], where the content differs.
+    gone: rows whose place is empty.
+
+    A changed file takes part when it holds another known photo, as after
+    renumbering. That goes only if the photo that was at its place is found
+    too, since two rows cannot have the same place.
+    """
+    displaced = {file.path: (file, content, row) for file, content, row in changed}
+    while True:
+        free = defaultdict(list)
+        for row in [*gone, *(row for _file, _content, row in displaced.values())]:
+            free[row.fingerprint].append(row)
+        moved, taken = {}, set()
+
+        def give(file, row):
+            moved[file.path] = row
+            taken.add(row.id)
+
+        looking = [(file, content) for file, content, _row in displaced.values()] + new
+        rest = []
+        for file, content in looking:
+            named = [row for row in free[content] if row.id not in taken and _same_name(file, row)]
+            if len(named) == 1:
+                give(file, named[0])
+            else:
+                rest.append((file, content))
+        for file, content in rest:
+            # Several lost copies are told apart by their names only.
+            if len(free[content]) == 1 and free[content][0].id not in taken:
+                give(file, free[content][0])
+        stuck = [path for path, (_file, _content, row) in displaced.items()
+                 if path not in moved or row.id not in taken]
+        if not stuck:
+            return moved
+        for path in stuck:
+            del displaced[path]
+
+
+def survey(folder, start=None):
+    """Compare a listed folder with the library, or only the part below
+    `start`, and store what does not need an analysis."""
+    top = os.fspath(start) if start else folder.path
+    if not _opens(folder.path):
+        folders.set_state(folder.id, folders.AWAY)
+        return Survey(state=folders.AWAY)
+
+    sql, values = folders.under(top)
+    # Before the walk, so that a photo stored meanwhile is not taken for missing.
+    known = {folders.key(row.path): row for row in _rows(f"{sql} AND Excluded = 0", values)}
+    out_of_view = {folders.key(row.path): row for row in _rows(f"{sql} AND Excluded = 1", values)}
+    rules = folders.rules()
+    files, unreadable = _walk(top, rules)
+
+    # A connection can fail at any moment. What was read before that is right,
+    # but what was not found proves nothing.
+    if not _opens(folder.path):
+        folders.set_state(folder.id, folders.AWAY)
+        return Survey(state=folders.AWAY)
+    if top == folder.path and not files and not unreadable and any(not row.missing for row in known.values()):
+        folders.set_state(folder.id, folders.EMPTY)
+        return Survey(state=folders.EMPTY)
+
+    result = Survey()
+    seen, unknown = set(), []
+    # What is at the place of a known photo: itself, itself with a new date,
+    # something else, or a file that cannot be read now.
+    same, dates, differs, unsure = [], [], [], []
+    for file in files:
+        place = folders.key(file.path)
+        seen.add(place)
+        row = known.get(place) or out_of_view.get(place)
+        if file.online_only:
+            if row is None:
+                result.online_only += 1
+            else:
+                unsure.append(row)
+        elif row is None:
+            unknown.append(file)
+        elif (row.size, row.date) == (file.size, file.date):
+            same.append(row)
+        else:
+            content = _content(file)
+            if content is None:
+                unsure.append(row)
+            elif content == row.fingerprint:
+                dates.append((file, row))
+            else:
+                differs.append((file, content, row))
+
+    unread = [folders.key(place) for place in unreadable]
+    gone = [row for place, row in known.items() if place not in seen
+            and not any(folder in folders.and_above(place) for folder in unread)]
+    by_size, elsewhere, candidates = _rows_by_size({file.size for file in unknown}), {}, []
+    for file in unknown:
+        rows = by_size.get(file.size)
+        content = _content(file) if rows else None
+        if content is None:
+            continue
+        candidates.append((file, content))
+        for row in rows:
+            if row.fingerprint == content and folders.key(row.path) not in known:
+                elsewhere[row.id] = row
+    reachable = {}
+    lost_elsewhere = [row for row in elsewhere.values() if _is_gone(row, rules, reachable)]
+    moved = _match_moved(candidates, differs, gone + lost_elsewhere)
+
+    result.new = [file.path for file in unknown if file.path not in moved]
+    changed = [(file, row) for file, _content, row in differs if file.path not in moved]
+    result.changed = [file.path for file, _row in changed]
+    found_again = {row.id for row in moved.values()}
+    missing = [row for row in gone if row.id not in found_again and not row.missing]
+    back = [row for row in [*same, *unsure, *(row for _file, row in [*dates, *changed])] if row.missing]
+    result.moved, result.missing, result.back = len(moved), len(missing), len(back)
+    at = {file.path: file for file in files}
+    _store(folder, top == folder.path, [(at[path], row) for path, row in moved.items()], missing, back, dates,
+           changed, [row for row in same if row.changed])
+    return result
+
+
+def _store(folder, whole, moved, missing, back, dates, changed, unchanged):
+    conn = db._connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        rules = folders.rules(conn)
+        # Two photos may have changed places, so all leave theirs first.
+        conn.executemany("UPDATE Media SET Path = '?' || ID WHERE ID = ?", [(row.id,) for _file, row in moved])
+        for file, row in moved:
+            conn.execute("""
+                UPDATE Media SET Path = ?, File_Date = ?, Missing_Since = NULL, Changed = 0, Excluded = ? WHERE ID = ?
+            """, (file.path, file.date, not rules.included(file.path), row.id))
+        conn.executemany("UPDATE Media SET File_Date = ?, Size = ?, Changed = 0 WHERE ID = ?",
+                         [(file.date, file.size, row.id) for file, row in dates])
+        conn.executemany("UPDATE Media SET Changed = 1 WHERE ID = ?", [(row.id,) for _file, row in changed])
+        conn.executemany("UPDATE Media SET Changed = 0 WHERE ID = ?", [(row.id,) for row in unchanged])
+        conn.executemany("UPDATE Media SET Missing_Since = NULL WHERE ID = ?", [(row.id,) for row in back])
+        conn.executemany("UPDATE Media SET Missing_Since = ? WHERE ID = ?", [(time.time(), row.id) for row in missing])
+        conn.execute("UPDATE Folder SET State = ? WHERE ID = ?", (folders.READY, folder.id))
+        if whole:
+            conn.execute("UPDATE Folder SET Last_Scan = ? WHERE ID = ?", (time.time(), folder.id))
+        conn.commit()
+    finally:
+        conn.close()

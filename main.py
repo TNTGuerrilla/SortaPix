@@ -1,10 +1,10 @@
 import typer
 from analyzer import categorize
 from analyzer.registry import ANALYSIS_MODELS, models, scan_refusal_message
+from backend.survey import survey
 from database import db, folders
 from launcher import use_utf8_output
 from utils.logger import log
-from utils.image import get_media_paths
 
 app = typer.Typer()
 
@@ -30,10 +30,12 @@ def scan(directory: str):
         log(scan_refusal_message(*failed))
         raise typer.Exit(code=1)
 
-    folder = folders.add(directory)["path"]
-    rules = folders.rules()
-    paths = (path for path in get_media_paths(folder) if rules.included(path))
-    for media_path, metadata, error in categorize.process_files(paths):
+    added = folders.add(directory)
+    found = survey(folders.get(added["id"]), added["path"])
+    if found.state != folders.READY:
+        log(f"{added['path']} cannot be opened, or is suddenly empty. Nothing was changed.")
+        raise typer.Exit(code=1)
+    for media_path, metadata, error in categorize.process_files(found.new + found.changed):
         if error is not None:
             log(f"Could not process {media_path}: {error}")
         elif metadata:

@@ -30,7 +30,8 @@ from utils.image import (UNSTORABLE_CHARACTERS, bare_label, ensure_people_folder
 import launcher
 from backend import auth, gallery, login, updates
 from backend.hosts import KnownHostsOnly, parse_hosts
-from backend.scanner import scan_unprocessed, periodic_scan, wait_for_models
+from backend import scanner
+from backend.scanner import periodic_scan, wait_for_models
 from analyzer.media_frames import is_supported_media
 from analyzer.registry import models, faces_failure_message
 
@@ -93,6 +94,7 @@ async def lifespan(app: FastAPI):
             pass
         except Exception as e:
             print(f"[SCAN ERROR] Background scan ended with an error: {e}")
+        await scanner.stop()
 
         indexer_task.cancel()
         try:
@@ -283,9 +285,7 @@ async def process_upload(filepath: str, move_to_permanent: bool = False, broadca
     # The result is empty for a file that was already indexed or is not media at
     # all, so there is nothing new to announce.
     if broadcast and result:
-        # The file may have been moved into the library, so announce where it
-        # actually landed rather than where it was staged.
-        await broadcast_new_media(result.get("indexed_path", filepath))
+        await broadcast_new_media(result.get("media_id"))
 
 BLACKLIST_PATH = "./data/blacklist.json"
 
@@ -355,7 +355,7 @@ def search_lazy(q: str = "", person: str = "", offset: int = 0, limit: int = 50)
 
 @app.post("/scan")
 async def trigger_manual_scan():
-    asyncio.create_task(scan_unprocessed())
+    scanner.request_scan()
     return {"status": "manual scan triggered"}
 
 @app.get("/api/embedding_status")
@@ -1253,23 +1253,17 @@ async def media_updates_socket(websocket: WebSocket):
         if websocket in active_connections:
             active_connections.remove(websocket)
 
-def build_media_message(path):
-    """Websocket payload for a newly available media file.
-
-    Returns None for a file that is gone or not in the library, so callers
-    never broadcast something a client cannot fetch.
-    """
-    if not os.path.exists(path):
-        return None
-
-    photo = photos.find(db.media_id_for_path(path))
-    if photo is None:
+def build_media_message(media_id):
+    """Websocket payload for a new photo or video, or None for one that pages
+    do not show."""
+    photo = photos.find(media_id)
+    if photo is None or not photos.is_shown(media_id):
         return None
     return {"type": "new_media", "id": photo.id, "name": photo.name, "video": photo.video}
 
 
-async def broadcast_new_media(path):
-    message = await asyncio.to_thread(build_media_message, path)
+async def broadcast_new_media(media_id):
+    message = await asyncio.to_thread(build_media_message, media_id)
     if message is None:
         return
 
