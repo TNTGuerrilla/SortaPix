@@ -57,7 +57,7 @@ _COLUMNS = "ID, Path, Size, File_Date, Fingerprint, Missing_Since IS NOT NULL, C
 def _own_folders():
     """Where SortaPix keeps previews, faces and uploads that are not in the
     library yet. They hold pictures that are nobody's photos."""
-    return {folders.key(os.path.join(PROGRAM, folder)) for folder in (
+    return {folders.key(os.path.abspath(os.path.join(PROGRAM, folder))) for folder in (
         "data", "static", ".venv", ".venv-update", config.UPLOAD_DIR, config.THUMBNAIL_DIR, config.PEOPLE_DIR)
         if folder}
 
@@ -71,6 +71,8 @@ def _is_link(entry, facts):
 def _walk(top, rules):
     """(files, folders that could not be read) of everything included under top."""
     files, unreadable, own = [], [], _own_folders()
+    if own.intersection(folders.and_above(folders.key(top))):
+        return files, unreadable
     waiting = [top]
     while waiting:
         place = waiting.pop()

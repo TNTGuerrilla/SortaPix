@@ -356,6 +356,15 @@ def test_sortapix_keeps_out_of_its_own_folders_wherever_they_are(photo_library, 
     assert survey(folder).new == []
 
 
+@pytest.mark.parametrize("setting", ["./thumbs", "thumbs/", "data/../thumbs"])
+def test_its_own_folders_are_known_however_the_settings_spell_them(photo_library, folder, monkeypatch, setting):
+    monkeypatch.setattr(surveying, "PROGRAM", str(photo_library.folder))
+    monkeypatch.setattr("config.THUMBNAIL_DIR", setting)
+    photo_library.write("thumbs/deeper/a.jpg")
+    assert survey(folder).new == []
+    assert survey(folder, photo_library.folder / "thumbs" / "deeper").new == []
+
+
 def test_links_are_not_followed(photo_library, folder, tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
