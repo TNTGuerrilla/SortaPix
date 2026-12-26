@@ -51,6 +51,9 @@ function notes(folder) {
     if (folder.state === "away") {
         found.push("Its photos stay in the library, and can be opened again once it is connected. If the folder was moved, use Change location.");
     }
+    if (folder.only_online) {
+        found.push(`${folder.only_online === 1 ? "1 photo is" : `${folder.only_online.toLocaleString()} photos are`} only in the cloud, so SortaPix left ${folder.only_online === 1 ? "it" : "them"} out. To add ${folder.only_online === 1 ? "it" : "them"}, open this folder on the computer, choose "Always keep on this device" there, and then Rescan here.`);
+    }
     if (folder.network) {
         found.push("This folder is on another computer. Keep that computer on, or its photos cannot be opened.");
     }

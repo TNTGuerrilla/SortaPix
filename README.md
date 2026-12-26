@@ -186,6 +186,7 @@ SortaPix never moves, renames, changes or deletes the photos and videos in your 
 - **Use for uploads** sends new uploads to the chosen folder. Until you choose one, they go to a folder named "SortaPix" in your Pictures, or in your home folder if OneDrive copies your Pictures to the cloud.
 - **Remove** takes a folder off the list and hides its photos. Adding it again brings them back.
 - **Change location** is for a new drive letter, a renamed NAS, or a folder that you moved. SortaPix compares the new place with what it knows, says how many photos it recognized, and changes nothing until you agree. Tags, people, albums and hidden photos stay as they are.
+- Photos that are only in the cloud (OneDrive and similar) are left out, so that SortaPix does not download your whole collection. The page says how many. Choose "Always keep on this device" for them in File Explorer, then Rescan.
 - When a drive or NAS is not connected, its photos stay in the library, and SortaPix notices when it is back.
 
 `python main.py scan "D:/photos"` adds and scans a folder from the terminal.

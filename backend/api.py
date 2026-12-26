@@ -1544,14 +1544,19 @@ def search_area(request: Request, lat: float = Query(...), lng: float = Query(..
 
 def _kept_preview(photo):
     """The path of a photo's preview, made now if there is none, or None when
-    its file cannot be read. When the file is not there now, one made earlier
-    is used."""
-    path = _file_of(photo) if photo is not None else None
+    its file cannot be read. The photo itself is left alone when there is one:
+    it may be on a drive that sleeps, or only in a cloud. When a changed file
+    is not there now, the preview from before is used."""
+    if photo is None:
+        return None
+    kept = previews.location(photo.fingerprint, photo.video) if photo.fingerprint is not None else None
+    if kept is not None and not os.path.exists(kept):
+        kept = None
+    if kept is not None and not photo.changed:
+        return kept
+    path = _file_of(photo)
     if path is None:
-        if photo is None or photo.fingerprint is None:
-            return None
-        kept = previews.location(photo.fingerprint, photo.video)
-        return kept if os.path.exists(kept) else None
+        return kept
     try:
         content = fingerprint(path)
     except OSError as e:

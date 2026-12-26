@@ -68,7 +68,7 @@ def overview():
     return {"uploads_to": folders.uploads_folder(), "folders": [{
         "id": folder.id, "address": folder.path, "name": folder.path, "network": folders.on_network(folder.path),
         "state": folder.state, "scanning": folder.id in busy, "photos": counts[folder.path],
-        "scanned": folder.last_scan, "uploads": folder.uploads, "included": rules.included(folder.path),
+        "scanned": folder.last_scan, "only_online": folder.only_online, "uploads": folder.uploads, "included": rules.included(folder.path),
         "mixed": rules.mixed(folder.path), "has_subfolders": True} for folder in listed]}
 
 

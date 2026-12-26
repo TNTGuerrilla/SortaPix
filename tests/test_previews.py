@@ -111,12 +111,46 @@ def client(tmp_path, monkeypatch):
     return TestClient(api.app)
 
 
+def analyzed(path):
+    """Note what is in the first photo's file now, as its analysis does."""
+    from database import db
+
+    conn = db._connect()
+    conn.execute("UPDATE Media SET Fingerprint = ?, Changed = 0 WHERE ID = 1", (fingerprint(path),))
+    conn.commit()
+    conn.close()
+
+
 def test_a_changed_file_gets_a_new_preview(client, tmp_path):
-    """The gallery asks by number, so the preview must follow the content."""
-    jpeg(tmp_path / "photos" / "a.jpg", (80, 60))
+    """The gallery asks by number, so the preview must follow the content, as
+    soon as a scan has noticed the change."""
+    from backend.survey import survey
+    from database import folders
+
+    photo = tmp_path / "photos" / "a.jpg"
+    jpeg(photo, (80, 60))
+    analyzed(photo)
     first = client.get("/image_thumb?id=1").content
-    jpeg(tmp_path / "photos" / "a.jpg", (60, 80))
-    assert client.get("/image_thumb?id=1").content != first
+    jpeg(photo, (60, 80))
+    assert survey(folders.listed()[0]).changed == [str(photo)]
+    second = client.get("/image_thumb?id=1").content
+    assert second != first
+    analyzed(photo)
+    assert client.get("/image_thumb?id=1").content == second
+
+
+def test_a_preview_that_exists_is_served_without_the_photo(client, tmp_path, monkeypatch):
+    """Else a page of photos wakes the drive, or waits for one that does not
+    answer, and OneDrive downloads every photo that is only in its cloud."""
+    import backend.api as api
+
+    photo = tmp_path / "photos" / "a.jpg"
+    jpeg(photo, (80, 60))
+    analyzed(photo)
+    first = client.get("/image_thumb?id=1").content
+    monkeypatch.setattr(api, "_file_of", lambda photo: pytest.fail("looked for the photo"))
+    monkeypatch.setattr(api, "fingerprint", lambda path: pytest.fail("read the photo"))
+    assert client.get("/image_thumb?id=1").content == first
 
 
 def test_a_video_is_never_read_whole_as_a_photo(client, tmp_path, monkeypatch):

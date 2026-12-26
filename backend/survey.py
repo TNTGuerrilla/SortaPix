@@ -357,11 +357,11 @@ def survey(folder, start=None):
     result.moved, result.missing, result.back = len(moved), len(missing), len(back)
     at = {file.path: file for file in files}
     _store(folder, top == folder.path, [(at[path], row) for path, row in moved.items()], missing, back, dates,
-           changed, [row for row in same if row.changed])
+           changed, [row for row in same if row.changed], result.online_only)
     return result
 
 
-def _store(folder, whole, moved, missing, back, dates, changed, unchanged):
+def _store(folder, whole, moved, missing, back, dates, changed, unchanged, online_only):
     conn = db._connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -380,7 +380,8 @@ def _store(folder, whole, moved, missing, back, dates, changed, unchanged):
         conn.executemany("UPDATE Media SET Missing_Since = ? WHERE ID = ?", [(time.time(), row.id) for row in missing])
         conn.execute("UPDATE Folder SET State = ? WHERE ID = ?", (folders.READY, folder.id))
         if whole:
-            conn.execute("UPDATE Folder SET Last_Scan = ? WHERE ID = ?", (time.time(), folder.id))
+            conn.execute("UPDATE Folder SET Last_Scan = ?, Only_Online = ? WHERE ID = ?",
+                         (time.time(), online_only, folder.id))
         conn.commit()
     finally:
         conn.close()

@@ -15,6 +15,7 @@ class Photo:
     video: bool
     modified: float
     fingerprint: bytes | None
+    changed: bool  # a scan found other content than `fingerprint`
 
 
 def shown_name(path, given=None):
@@ -29,12 +30,12 @@ def usable_id(value):
     return type(value) is int and 0 < value < 2 ** 63
 
 
-_COLUMNS = "Media.ID, Path, Modified, Fingerprint, Shown_Name"
+_COLUMNS = "Media.ID, Path, Modified, Fingerprint, Shown_Name, Changed"
 _HIDDEN = "Media.ID IN (SELECT Media_ID_FKey FROM HiddenMedia WHERE Hidden_For = 0)"
 
 
 def _photo(row):
-    return Photo(row[0], row[1], shown_name(row[1], row[4]), is_video_path(row[1]), row[2], row[3])
+    return Photo(row[0], row[1], shown_name(row[1], row[4]), is_video_path(row[1]), row[2], row[3], bool(row[5]))
 
 
 def find(media_id):

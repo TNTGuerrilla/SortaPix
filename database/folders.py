@@ -40,6 +40,7 @@ class Folder:
     uploads: str | None  # where uploads go, when they go to this folder or one in it
     state: str  # READY, AWAY when it cannot be opened, EMPTY when its photos are suddenly gone
     last_scan: float | None
+    only_online: int  # photos that the last scan skipped, since they are only in a cloud
 
 
 def clean(address):
@@ -445,9 +446,10 @@ def listed():
     """The listed folders, by address."""
     conn = db._connect()
     try:
-        return [Folder(row[0], row[1], None if row[2] is None else _inside(row[1], row[2]), row[3], row[4])
+        return [Folder(row[0], row[1], None if row[2] is None else _inside(row[1], row[2]), row[3], row[4], row[5])
                 for row in conn.execute(
-            "SELECT ID, Path, Uploads, State, Last_Scan FROM Folder WHERE Listed = 1 ORDER BY Path COLLATE NOCASE")]
+            "SELECT ID, Path, Uploads, State, Last_Scan, Only_Online FROM Folder WHERE Listed = 1 "
+            "ORDER BY Path COLLATE NOCASE")]
     finally:
         conn.close()
 

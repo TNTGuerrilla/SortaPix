@@ -89,7 +89,8 @@ def init_db():
             Listed INTEGER NOT NULL DEFAULT 1,
             Uploads TEXT,
             State TEXT NOT NULL DEFAULT 'ready',
-            Last_Scan REAL
+            Last_Scan REAL,
+            Only_Online INTEGER NOT NULL DEFAULT 0
         )
     """)
     cursor.execute(f"""

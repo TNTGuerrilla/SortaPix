@@ -67,7 +67,7 @@ def test_the_list_says_what_there_is_to_know(client, photo_library, folder, monk
     monkeypatch.setattr(page.scanner, "now_scanning", lambda: folder.id)
     [listed] = overview(client)["folders"]
     assert listed == {"id": folder.id, "address": folder.path, "name": folder.path, "network": True, "state": "ready",
-                      "scanning": True, "photos": 2, "scanned": None, "uploads": None, "included": True,
+                      "scanning": True, "photos": 2, "scanned": None, "only_online": 0, "uploads": None, "included": True,
                       "mixed": False, "has_subfolders": True}
     assert overview(client)["uploads_to"] == folders.default_uploads()
 

@@ -461,6 +461,19 @@ def test_photos_only_in_the_cloud_are_not_opened_or_missing(photo_library, folde
     assert media_id not in photos.not_shown()
 
 
+def test_the_folder_knows_how_many_photos_are_only_in_the_cloud(photo_library, folder, monkeypatch):
+    photo_library.write("a/new.jpg")
+    photo_library.write("b/new.jpg")
+    with monkeypatch.context() as patch:
+        cloud(patch, "new.jpg")
+        survey(folder, photo_library.folder / "a")
+        assert folders.listed()[0].only_online == 0, "only a scan of everything can tell"
+        survey(folder)
+        assert folders.listed()[0].only_online == 2
+    survey(folder)
+    assert folders.listed()[0].only_online == 0
+
+
 def test_a_cloud_folder_is_opened(photo_library, folder, monkeypatch):
     photo_library.write("OneDrive album/a.jpg")
     cloud(monkeypatch, "OneDrive album")
