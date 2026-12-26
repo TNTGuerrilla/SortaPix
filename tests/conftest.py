@@ -1,6 +1,7 @@
 """Shared fixtures. Model loading is session-scoped because loading every
 model through the registry costs several seconds."""
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -74,6 +75,28 @@ def login_files(monkeypatch, tmp_path_factory):
     auth.forget_everything()
     yield folder
     auth.forget_everything()
+
+
+@pytest.fixture(scope="session")
+def empty_library_file(tmp_path_factory):
+    """An empty library database, made once because creating one is slow."""
+    from database import db
+
+    path = tmp_path_factory.mktemp("library") / "metadata.db"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(db, "DB_PATH", str(path))
+        db.init_db()
+    return path
+
+
+@pytest.fixture(autouse=True)
+def scratch_library_file(monkeypatch, tmp_path_factory, empty_library_file):
+    """Keep every test away from this library's own database."""
+    from database import db
+
+    path = tmp_path_factory.mktemp("database") / "metadata.db"
+    shutil.copy(empty_library_file, path)
+    monkeypatch.setattr(db, "DB_PATH", str(path))
 
 
 @pytest.fixture
