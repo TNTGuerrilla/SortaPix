@@ -27,7 +27,7 @@ The web interface allows users to upload, search, organize, and manage media fil
 
 - Timeline view with date-grouped media organization (file system date/time metadata)
 
-- Map view of photos that have GPS location data
+- Map view of photos that have GPS location data. The map itself comes from [OpenFreeMap](https://openfreemap.org), so your browser asks that site for the areas you look at; your photos are not sent. Without the internet, only the pins are shown
 
 - Media scanning (automatically every hour, or manually via button)
 
@@ -55,7 +55,7 @@ The web interface allows users to upload, search, organize, and manage media fil
 
 - Backend: FastAPI (Python 3.11+), SQLite, OpenCV, PyTorch, Ultralytics, open_clip, Pytesseract
 
-- Frontend: HTML, CSS, JavaScript (vanilla), Jinja2 templates (custom), Leaflet (map)
+- Frontend: HTML, CSS, JavaScript (vanilla), Jinja2 templates (custom), Leaflet and MapLibre GL JS (map)
 
 - AI Models: YuNet and SFace (OpenCV Zoo), YOLOv8s (Open Images), SigLIP 2, ResNet18 (Places365), Tesseract OCR
 
@@ -284,6 +284,9 @@ Face embeddings from different recognizers cannot be compared. On the first star
 
 - Leaflet 1.9.4 (`static/leaflet.js`, `static/leaflet.css`, `static/images/`) - BSD-2-Clause, (c) 2010-2023 Vladimir Agafonkin, (c) 2010-2011 CloudMade
 - Leaflet.markercluster (`static/leaflet.markercluster.js`, `static/MarkerCluster*.css`) - MIT, (c) 2012 David Leaver
+- Leaflet.heat 0.2.0 (`static/leaflet-heat.js`) - BSD-2-Clause, (c) 2014 Vladimir Agafonkin (`static/licenses/leaflet-heat.txt`)
+- MapLibre GL JS 5.24.2 (`static/maplibre-gl.js`, `static/maplibre-gl.css`) - BSD-3-Clause, (c) 2023 MapLibre contributors, (c) 2020 Mapbox, with parts by others (`static/licenses/maplibre-gl.txt`)
+- MapLibre GL Leaflet 0.1.4 (`static/leaflet-maplibre-gl.js`) - ISC, (c) 2021 MapLibre contributors, (c) 2014 Mapbox (`static/licenses/leaflet-maplibre-gl.txt`)
 - Cropper.js 1.6.1 (`static/cropper.min.css`) - MIT, (c) 2015-present Chen Fengyuan
 - Open Images V7 class list (`tools/vocabulary/oidv7-class-descriptions-boxable.csv`), from which the detector vocabulary is derived - (c) Google LLC, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
 

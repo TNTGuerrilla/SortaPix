@@ -6,17 +6,44 @@
 <link rel="stylesheet" href="/static/leaflet.css" />
 <link rel="stylesheet" href="/static/MarkerCluster.css" />
 <link rel="stylesheet" href="/static/MarkerCluster.Default.css" />
+<link rel="stylesheet" href="/static/maplibre-gl.css" />
 <script src="/static/leaflet.js"></script>
 <script src="/static/leaflet.markercluster.js"></script>
-<script src="https://unpkg.com/leaflet.heat/dist/leaflet-heat.js"></script>
+<script src="/static/leaflet-heat.js"></script>
+<script src="/static/maplibre-gl.js" defer></script>
+<script src="/static/leaflet-maplibre-gl.js" defer></script>
 <script src="/static/theme.js" defer></script>
 <style>
     #map {
-        height: calc(100vh - 120px);
+        height: max(240px, calc(100vh - 200px));
         width: 100%;
         border-radius: 16px;
         z-index: 1;
         border: 1px solid var(--wireframe);
+        background: var(--bg-primary);
+    }
+    #map-note {
+        position: absolute;
+        top: 12px;
+        left: 56px;
+        right: 12px;
+        z-index: 1000;
+        width: fit-content;
+        margin: 0 auto;
+        padding: 8px 16px;
+        border: 1px solid var(--wireframe);
+        border-radius: 8px;
+        background: var(--bg-secondary);
+        color: var(--text-primary);
+        font: 14px/20px Roboto, sans-serif;
+    }
+    #map .leaflet-bar a, #map .leaflet-control-attribution {
+        background: var(--bg-secondary);
+        color: var(--text-secondary);
+        border-color: var(--wireframe);
+    }
+    #map .leaflet-control-attribution a {
+        color: var(--text-primary);
     }
     .leaflet-popup-content-wrapper, .leaflet-popup-tip {
         background-color: var(--bg-secondary) !important;
@@ -29,11 +56,13 @@
         height: 48px;
     }
     .pin-icon {
-        font-size: 48px;
-        color: var(--accent-primary);
+        display: block;
+        width: 48px;
+        height: 48px;
+        fill: var(--accent-primary);
         filter: drop-shadow(0 2px 4px rgba(0,0,0,0.5));
     }
-    .pin-thumb {
+    #map .pin-thumb {
         position: absolute;
         top: 6px;
         left: 12px;
@@ -52,17 +81,81 @@
     <p style="color: var(--text-muted);">Explore your photos by location</p>
 </div>
 
-<div id="map"></div>
+<div id="map"><p id="map-note" role="status" hidden></p></div>
 
 <script>
-    document.addEventListener('DOMContentLoaded', async () => {
-        const map = L.map('map').setView([0, 0], 2);
-        
-        L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
-            subdomains: 'abcd',
-            maxZoom: 20
+    const MAP_SOURCES = '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> '
+        + '<a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">&copy; OpenMapTiles</a> '
+        + 'Data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
+
+    function mapStyle() {
+        const name = document.documentElement.classList.contains('dark') ? 'dark' : 'positron';
+        return `https://tiles.openfreemap.org/styles/${name}`;
+    }
+
+    // MapLibre throws halfway through joining the map if it cannot draw.
+    function canDraw() {
+        if (!window.maplibregl || !L.maplibreGL) return false;
+        const canvas = document.createElement('canvas');
+        const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+        gl?.getExtension('WEBGL_lose_context')?.loseContext();
+        return Boolean(gl);
+    }
+
+    // The map under the pins, which comes from the internet. The pins do not
+    // wait for it, and stay when it is missing.
+    function drawGround(map) {
+        const note = document.getElementById('map-note');
+        const say = message => {
+            note.textContent = message;
+            note.hidden = !message;
+        };
+
+        if (!canDraw()) {
+            say('This browser cannot draw the map, so only the pins are shown.');
+            return;
+        }
+
+        const ground = L.maplibreGL({
+            style: mapStyle(),
+            minZoom: -1, // Leaflet counts zoom levels from one higher
+            attributionControl: { customAttribution: MAP_SOURCES }
         }).addTo(map);
+        const glMap = ground.getMaplibreMap();
+
+        // One missing piece is no reason for a message: only say something
+        // when nothing at all came since the map was last moved.
+        let arrived = false;
+        const missing = () => {
+            if (!arrived) say('The map could not be loaded, so only the pins are shown.');
+        };
+        // A blocked connection can stay silent for minutes.
+        const waiting = setTimeout(missing, 10000);
+        glMap.on('error', missing);
+        glMap.on('sourcedata', event => {
+            if (event.tile?.state !== 'loaded') return;
+            arrived = true;
+            clearTimeout(waiting);
+            say('');
+        });
+        map.on('moveend', () => { arrived = false; });
+
+        let shown = mapStyle();
+        new MutationObserver(() => {
+            if (mapStyle() === shown) return;
+            shown = mapStyle();
+            arrived = false;
+            glMap.setStyle(shown);
+        }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    }
+
+    document.addEventListener('DOMContentLoaded', async () => {
+        const map = L.map('map', { maxZoom: 20 }).setView([0, 0], 2);
+        // Leaflet focuses the map as the mouse goes down. If the page scrolled
+        // to it then, the click would end beside the pin.
+        const box = map.getContainer();
+        box.focus = () => HTMLElement.prototype.focus.call(box, { preventScroll: true });
+        drawGround(map);
 
         try {
             const res = await fetch('/map_data');
@@ -98,7 +191,7 @@
             data.forEach(item => {
                 const iconHtml = `
                     <div class="custom-pin">
-                        <span class="material-symbols-outlined pin-icon">location_on</span>
+                        <svg class="pin-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22C7 15.5 5 12 5 9a7 7 0 0 1 14 0c0 3-2 6.5-7 13z"/></svg>
                         <img src="/${item.video ? 'video_thumb' : 'image_thumb'}?id=${item.id}" class="pin-thumb" onerror="this.src='/static/placeholder.svg'">
                     </div>
                 `;
@@ -107,8 +200,8 @@
                     html: iconHtml,
                     className: '', // remove default
                     iconSize: [48, 48],
-                    iconAnchor: [24, 48], // Tip of the pin
-                    popupAnchor: [0, -48]
+                    iconAnchor: [24, 44], // Tip of the pin
+                    popupAnchor: [0, -44]
                 });
 
                 const marker = L.marker([item.lat, item.lng], { icon: customIcon });
