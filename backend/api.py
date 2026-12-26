@@ -155,7 +155,9 @@ class PublicFiles(StaticFiles):
 
     def lookup_path(self, path):
         found, facts = super().lookup_path(path)
-        if found and path_inside(os.path.realpath(config.THUMBNAIL_DIR), os.path.realpath(found)):
+        # The first is where they are by default. Changing that leaves the old ones.
+        if found and any(path_inside(os.path.realpath(folder), os.path.realpath(found))
+                         for folder in ("static/thumbs", config.THUMBNAIL_DIR)):
             return "", None
         return found, facts
 

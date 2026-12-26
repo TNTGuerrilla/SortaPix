@@ -294,14 +294,17 @@ def test_a_cropped_cover_is_shown_while_its_photo_is(client, photo_library, peop
     assert not kept.exists()
 
 
-def test_previews_are_not_public_files(client, monkeypatch):
-    """The default place for them is in the folder that is."""
+@pytest.mark.parametrize("now", ["./static/thumbs", "./elsewhere"])
+def test_previews_are_not_public_files(client, monkeypatch, now):
+    """The default place for them is in the folder that is. Some stay there
+    when another place is chosen."""
     from utils import previews
 
     monkeypatch.setattr("config.THUMBNAIL_DIR", "./static/thumbs")
     cover = previews.cover(999999999, 999999999)
     assert os.path.commonpath([os.path.abspath("static"), os.path.abspath(cover)]) == os.path.abspath("static")
     os.makedirs(os.path.dirname(cover), exist_ok=True)
+    monkeypatch.setattr("config.THUMBNAIL_DIR", now)
     try:
         with open(cover, "wb") as file:
             file.write(b"secret")
