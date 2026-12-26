@@ -25,6 +25,14 @@ def result(*boxes):
     return SimpleNamespace(names={0: "Person", 1: "Cat", 2: "Bed"}, boxes=list(boxes))
 
 
+@pytest.fixture(autouse=True)
+def scratch_people(monkeypatch, tmp_path):
+    """Analyzing a photo saves the faces in it, which are not for this library."""
+    import utils.image
+
+    monkeypatch.setattr(utils.image, "PEOPLE_DIR", str(tmp_path))
+
+
 def test_keeps_the_highest_confidence_per_tag():
     scores = collect_detections([result(box(1, 0.4), box(1, 0.7), box(2, 0.3))], LABELS)
     assert scores == {"cat": to_confidence("cat", 0.7), "bed": to_confidence("bed", 0.3)}

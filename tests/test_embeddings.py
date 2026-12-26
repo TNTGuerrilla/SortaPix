@@ -84,9 +84,7 @@ MODEL_NAMES = {value: spec[2] for value, spec in embeddings.MODEL_SPECS.items()}
 
 def test_text_tower_loads_in_the_background_without_blocking(slow_text_loader):
     import threading
-    import time
 
-    started = time.monotonic()
     assert embeddings.text_model() is None
     assert embeddings.text_model_loading()
     # Concurrent callers during the load neither block nor start a second load.
@@ -98,7 +96,8 @@ def test_text_tower_loads_in_the_background_without_blocking(slow_text_loader):
         caller.join(2)
     assert results == [None] * 4
     assert embeddings.embed_text("a dog") is None
-    assert time.monotonic() - started < 2
+    # It ends by itself after 10 seconds, so nobody waited for it.
+    assert embeddings.text_model_loading()
 
     slow_text_loader["release"].set()
     embeddings._text_thread.join(10)
