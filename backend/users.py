@@ -22,6 +22,9 @@ MIN_PASSWORD, MAX_PASSWORD = 8, 1024
 SCRYPT_COST = {"n": 2 ** 15, "r": 8, "p": 3}
 SCRYPT_MEMORY = 128 * 1024 * 1024
 
+# Behind the letter of someone without a picture. The letter is dark.
+COLORS = ("#19CFFF", "#7ED957", "#FFB74D", "#FF8A80", "#CE93D8", "#9FA8DA", "#4DD0B1", "#F48FB1", "#FFD54F", "#BCAAA4")
+
 REMEMBERED_SECONDS = 30 * 24 * 60 * 60
 SHORT_SECONDS = 8 * 60 * 60
 # How long to wait for another program that is changing the file.
@@ -40,6 +43,7 @@ class User:
     id: int
     name: str
     may_delete: bool
+    color: str
 
 
 def _now():
@@ -92,6 +96,11 @@ def save_private(path, value):
         # Or a power cut could leave the new name with nothing in it.
         handle.flush()
         os.fsync(handle.fileno())
+    put_in_place(temporary, path)
+
+
+def put_in_place(temporary, path):
+    """Replace a file by a complete new one."""
     for attempt in range(10):
         try:
             os.replace(temporary, path)
@@ -242,7 +251,10 @@ def start_over():
 # Users
 
 def _user(entry):
-    return User(entry["id"], entry["name"], entry["may_delete"])
+    # The numbers are random, so they are as good as a die for the first color.
+    color = entry.get("color")
+    return User(entry["id"], entry["name"], entry["may_delete"],
+                color if color in COLORS else COLORS[entry["id"] % len(COLORS)])
 
 
 def _listed(removed):
@@ -383,6 +395,13 @@ def bring_back(user_id, name=None):
 def allow_deleting(user_id, allowed):
     with _changing() as state:
         _numbered(state, user_id)["may_delete"] = bool(allowed)
+
+
+def set_color(user_id, color):
+    if color not in COLORS:
+        raise Problem("Choose one of the colors.")
+    with _changing() as state:
+        _numbered(state, user_id)["color"] = color
 
 
 def turn(on):

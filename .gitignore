@@ -16,6 +16,7 @@ data/yoloe-vocab-*.npz
 tests/samples/
 mobileclip*.ts
 data/auth.json*
+data/users/
 data/host-browsers.json*
 data/updates/
 .venv-update/

@@ -28,7 +28,7 @@ from utils.fingerprint import fingerprint
 from utils.image import (UNSTORABLE_CHARACTERS, bare_label, ensure_people_folder, path_inside,
                          read_identity_embedding, read_photo, safe_label, write_crop)
 import launcher
-from backend import auth, folders as folders_page, gallery, host_link, login, updates, users
+from backend import auth, folders as folders_page, gallery, host_link, login, profile, updates, users
 from backend.hosts import KnownHostsOnly, parse_hosts
 from backend.pages import templates
 from backend import hidden, scanner, trash
@@ -111,6 +111,7 @@ app = FastAPI(lifespan=lifespan)
 # Middleware added later runs earlier, so this is the last check of all.
 app.add_middleware(auth.LoginRequired)
 app.include_router(login.router)
+app.include_router(profile.router)
 app.include_router(updates.router)
 app.include_router(hidden.router)
 app.include_router(folders_page.router)
