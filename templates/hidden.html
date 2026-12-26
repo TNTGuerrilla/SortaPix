@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+
+{% block title %}SortaPix - Hidden{% endblock %}
+
+{% macro tiles(photos, count, can_restore) %}
+{% if photos | length < count %}
+<p class="hidden-note">The first {{ photos | length }} of {{ count }}.</p>
+{% endif %}
+<div class="hidden-grid">
+    {% for photo in photos %}
+    <div class="hidden-tile" data-id="{{ photo.id }}">
+        <button class="hidden-picture" onclick="openMedia({{ photo.id }}, {{ photo.video | tojson }})" title="{{ photo.name }}">
+            <img src="/image_thumb?id={{ photo.id }}" alt="{{ photo.name }}" loading="lazy" onerror="this.onerror=null; this.src='/static/placeholder.svg'">
+        </button>
+        <span class="hidden-name">{{ photo.name }}</span>
+        {% if can_restore %}
+        <button class="hidden-restore" onclick="restoreHidden(this, '/restore', { ids: [{{ photo.id }}] })">Restore</button>
+        {% endif %}
+    </div>
+    {% endfor %}
+</div>
+{% endmacro %}
+
+{% block content %}
+<h1 class="hidden-heading">Hidden</h1>
+
+{% if hidden or people %}
+<section class="hidden-section" data-section="hidden">
+    <h2>Hidden for everyone</h2>
+    <p class="hidden-note">These are left out of every other page. The files themselves have not been touched.</p>
+    {% if hidden %}
+    {{ tiles(hidden, hidden_count, true) }}
+    {% endif %}
+    {% if people %}
+    <h3>People</h3>
+    <p class="hidden-note">They are left out of the People page. Photos of them are still shown.</p>
+    <div class="hidden-grid">
+        {% for name in people %}
+        <div class="hidden-tile">
+            <a class="hidden-picture" href="/people/{{ name | urlencode }}">
+                <img src="/api/person_avatar/{{ name | urlencode }}" alt="" loading="lazy" onerror="this.onerror=null; this.src='/static/placeholder.svg'">
+            </a>
+            <span class="hidden-name">{{ name }}</span>
+            <button class="hidden-restore" onclick="restoreHidden(this, '/restore_person', { name: {{ name | tojson | forceescape }} })">Restore</button>
+        </div>
+        {% endfor %}
+    </div>
+    {% endif %}
+</section>
+{% endif %}
+
+{% if missing %}
+<section class="hidden-section" data-section="missing">
+    <h2>Missing</h2>
+    <p class="hidden-note">The files of these photos are no longer in their folder. They come back by themselves when the files do.</p>
+    {{ tiles(missing, missing_count, false) }}
+</section>
+{% endif %}
+
+{% if not (hidden or people or missing) %}
+<div class="hidden-nothing">
+    <span class="material-symbols-outlined" style="font-size: 64px;">visibility</span>
+    <p>Nothing is hidden, and no photo is missing.</p>
+</div>
+{% endif %}
+{% endblock %}

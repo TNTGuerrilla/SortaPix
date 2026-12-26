@@ -30,7 +30,7 @@ from utils.image import (UNSTORABLE_CHARACTERS, bare_label, ensure_people_folder
 import launcher
 from backend import auth, gallery, login, updates
 from backend.hosts import KnownHostsOnly, parse_hosts
-from backend import scanner
+from backend import hidden, scanner
 from backend.scanner import periodic_scan, wait_for_models
 from analyzer.media_frames import is_supported_media
 from analyzer.registry import models, faces_failure_message
@@ -112,6 +112,7 @@ app = FastAPI(lifespan=lifespan)
 app.add_middleware(auth.LoginRequired)
 app.include_router(login.router)
 app.include_router(updates.router)
+app.include_router(hidden.router)
 
 
 def _from_another_site(request):
@@ -289,22 +290,6 @@ async def process_upload(filepath: str, move_to_permanent: bool = False, broadca
     if broadcast and result:
         await broadcast_new_media(result.get("media_id"))
 
-BLACKLIST_PATH = "./data/blacklist.json"
-
-
-def _read_blacklist():
-    """Names of the people hidden from the People page."""
-    if not os.path.exists(BLACKLIST_PATH):
-        return []
-    with open(BLACKLIST_PATH, "r") as f:
-        return json.load(f)
-
-
-def _write_blacklist(names):
-    with open(BLACKLIST_PATH, "w") as f:
-        json.dump(names, f)
-
-
 def _file_of(photo):
     """The path of a photo or video, or None when its file is not there, or is
     not in a listed folder that is connected."""
@@ -318,12 +303,15 @@ def _file_of(photo):
     return None
 
 
-def _not_connected(photo):
-    """What to say about a photo whose folder is not connected, else None."""
-    folder = folders.folder_for(photo.path)
-    if folder is None or folder.state == folders.READY:
+def _why_unavailable(photo):
+    """What to say about a photo whose file cannot be opened, or None when it
+    is not in a listed folder."""
+    folder = folders.folder_for(photo.path) if db.full_path(photo.path) == photo.path else None
+    if folder is None:
         return None
-    return f"This photo's folder is not connected: {folder.path}"
+    if folder.state != folders.READY:
+        return f"This photo's folder is not connected: {folder.path}"
+    return f"This photo's file was not found: {photo.path}"
 
 
 def _photo_file(media_id):
@@ -331,7 +319,7 @@ def _photo_file(media_id):
     photo = photos.find(media_id)
     path = _file_of(photo) if photo is not None else None
     if path is None:
-        reason = _not_connected(photo) if photo is not None else None
+        reason = _why_unavailable(photo) if photo is not None else None
         raise HTTPException(status_code=404, detail=reason or "This photo is not in the library.")
     return photo, path
 
@@ -339,7 +327,7 @@ def _photo_file(media_id):
 def _file_to_learn_from(photo):
     path = _file_of(photo)
     if path is None:
-        raise FileNotFoundError(_not_connected(photo) or "Image not found on disk")
+        raise FileNotFoundError(_why_unavailable(photo) or "Image not found on disk")
     return path
 
 
@@ -483,13 +471,13 @@ def map_data():
 
 @app.get("/people", response_class=HTMLResponse, name="people_page")
 def people_page(request: Request):
-    blacklist = {*_read_blacklist(), *db.people_not_shown()}
+    not_shown = db.people_not_shown()
 
     people = []
     for filename in os.listdir(PEOPLE_DIR):
         if filename.lower().endswith((".jpg", ".jpeg", ".png")):
             label = os.path.splitext(filename)[0]
-            if label not in blacklist:
+            if label not in not_shown:
                 # Always use the file in PEOPLE_DIR as the source of truth
                 # This ensures cropped avatars are displayed correctly
                 thumb = f"/faces/{filename}"
@@ -504,13 +492,13 @@ def people_page(request: Request):
 
 @app.get("/api/people")
 def get_people_list():
-    blacklist = {*_read_blacklist(), *db.people_not_shown()}
+    not_shown = db.people_not_shown()
 
     people = []
     for filename in os.listdir(PEOPLE_DIR):
         if filename.lower().endswith((".jpg", ".jpeg", ".png")):
             label = os.path.splitext(filename)[0]
-            if label not in blacklist:
+            if label not in not_shown:
                 thumb = f"/faces/{filename}"
 
                 people.append({
@@ -529,7 +517,8 @@ def people_profile(request: Request, name: str):
     return templates.TemplateResponse(request, "profile.html", {
         "request": request,
         "grouped_results": grouped_results,
-        "person_name": name
+        "person_name": name,
+        "is_hidden": name in db.hidden_people()
     })
 
 @app.get("/search", response_class=HTMLResponse)
@@ -1050,10 +1039,6 @@ def _forget_person(name):
             if os.path.exists(path):
                 os.remove(path)
         shutil.rmtree(os.path.join(PEOPLE_DIR, name), ignore_errors=True)
-    # The name may be used again for someone new, who must not start out hidden.
-    blacklist = _read_blacklist()
-    if name in blacklist:
-        _write_blacklist([hidden for hidden in blacklist if hidden != name])
 
 
 @app.post("/not_a_face")
@@ -1111,7 +1096,7 @@ def safe_exif_value(value):
 def get_full_metadata(media_id: int):
     photo = photos.find(media_id)
     abs_path = _file_of(photo) if photo is not None else None
-    unavailable = _not_connected(photo) if photo is not None and abs_path is None else None
+    unavailable = _why_unavailable(photo) if photo is not None and abs_path is None else None
     if abs_path is None and unavailable is None:
         raise HTTPException(status_code=404, detail="This photo is not in the library.")
     try:
@@ -1183,14 +1168,6 @@ def get_full_metadata(media_id: int):
     except Exception as e:
         print(f"[METADATA CRITICAL] Unexpected error: {e}")
         return JSONResponse({"error": str(e)}, status_code=500)
-
-
-@app.delete("/delete/{media_id}")
-def delete_file(media_id: int):
-    photo, path = _photo_file(media_id)
-    os.remove(path)
-    db.delete_metadata(photo.path)
-    return JSONResponse({"message": f"{photo.name} deleted."})
 
 
 @app.post("/rename_file")
@@ -1313,22 +1290,6 @@ async def broadcast_new_media(media_id):
 
 print("[DEBUG] WebSocket route active: /ws/updates")
 
-
-@app.post("/blacklist_person")
-async def blacklist_person(request: Request):
-    data = await request.json()
-    name = data.get("name")
-    if not name:
-        return JSONResponse({"error": "No name provided"}, status_code=400)
-
-    os.makedirs("./data", exist_ok=True)
-    blacklist = _read_blacklist()
-
-    if name not in blacklist:
-        blacklist.append(name)
-        _write_blacklist(blacklist)
-
-    return JSONResponse({"message": f"{name} hidden from view"})
 
 @app.get("/person_details/{name}")
 def person_details(name: str):
@@ -1607,11 +1568,11 @@ def extract_exif_date(path):
 
 def _kept_preview(photo):
     """The path of a photo's preview, made now if there is none, or None when
-    its file cannot be read. One made earlier does while its folder is not
-    connected."""
+    its file cannot be read. When the file is not there now, one made earlier
+    is used."""
     path = _file_of(photo) if photo is not None else None
     if path is None:
-        if photo is None or photo.fingerprint is None or _not_connected(photo) is None:
+        if photo is None or photo.fingerprint is None:
             return None
         kept = previews.location(photo.fingerprint, photo.video)
         return kept if os.path.exists(kept) else None

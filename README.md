@@ -39,7 +39,7 @@ The web interface allows users to upload, search, organize, and manage media fil
 
 - Built in media viewer with downloads
 
-- File management actions per image (rename, show details (metadata), delete, view similar, add to album, show in folder)
+- File management actions per image (rename, show details (metadata), hide, view similar, add to album, show in folder)
 
 - Metadata viewer with file properties, EXIF info, and location
 
@@ -175,7 +175,7 @@ Save your settings. A change to the description search size takes effect after a
 - Put new photos and videos into one of your folders, or drag them onto the page to upload.
 - Click "Detect New Media" to analyze and categorize your files. New files are also picked up by an automatic scan every hour.
 - Use Search, Albums, People, Custom Tags, and Map to browse your media.
-- Use the options menu (three dots) on each photo or video to rename, view metadata, view similar, delete, etc.
+- Use the options menu (three dots) on each photo or video to rename, view similar, hide, etc. Hiding never touches the file, and the Hidden page brings a photo back.
 
 ## Opening SortaPix from other places
 
@@ -189,7 +189,7 @@ These addresses work without any setup:
 
 **With your own domain name,** for example through Cloudflare, open `http://localhost:8000/settings` on the computer that runs SortaPix, type the name (such as `photos.example.com`) under "Your Own Web Addresses", and save. It works right away. SortaPix refuses names it does not know, because a harmful website could otherwise pose as SortaPix and reach your photos. Entering `*` accepts every name and turns this protection off. The setting is stored as `ALLOWED_HOSTS` in `data/config.json`.
 
-**Warning:** The login is off until you turn it on. Without it, anyone who can open SortaPix's address can see, change, and delete your photos, so turn it on before you use a public address.
+**Warning:** The login is off until you turn it on. Without it, anyone who can open SortaPix's address can see your photos and change their tags, people, and albums, so turn it on before you use a public address.
 
 ## Login
 

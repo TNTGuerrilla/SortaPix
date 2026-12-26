@@ -112,7 +112,7 @@ def test_lazy_and_live_tiles_build_handlers_without_markup():
         assert not re.search(r'on\w+="[^"]*\$\{', source), name
         assert "addToAlbum('${" not in source, name
     options = (ROOT / "static/options.js").read_text(encoding="utf-8")
-    assert "item.onclick = () => action(media)" in options
+    assert "item.onclick = () => action(media, thumb)" in options
 
 
 def test_viewer_face_rename_is_not_shadowed():

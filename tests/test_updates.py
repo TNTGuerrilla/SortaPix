@@ -381,7 +381,7 @@ def test_a_built_release_can_be_installed_and_holds_nothing_of_the_user(app):
 
     repo = app.folder / "repo"
     for name, text in {"config.py": 'VERSION = "1.2.0"\n', "backend/api.py": "a\nb\n", "data/config.json": "mine",
-                       "data/blacklist.json": "[]", "data/tag_thresholds.json": "{}", "tests/test_x.py": "",
+                       "data/tag_thresholds.json": "{}", "tests/test_x.py": "",
                        "requirements.txt": "torch==1\n", "requirements-gpu.txt": "torch==1+cu126\n-r requirements.txt\n",
                        "untracked.txt": "private"}.items():
         (repo / name).parent.mkdir(parents=True, exist_ok=True)

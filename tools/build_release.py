@@ -17,7 +17,7 @@ REPO = Path(__file__).resolve().parents[1]
 PYTHON = "3.11"  # the oldest that works
 # The user's own files, which an update must not replace, and what only
 # development needs.
-LEFT_OUT = ("data/config.json", "data/blacklist.json", "tests", "pytest.ini", ".gitignore")
+LEFT_OUT = ("data/config.json", "tests", "pytest.ini", ".gitignore")
 
 
 def git(*arguments, repo=REPO):

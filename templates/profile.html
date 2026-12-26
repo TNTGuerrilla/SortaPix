@@ -30,6 +30,10 @@
                 <span class="material-symbols-outlined" style="font-size: 20px;">merge</span>
                 <span style="font-size: 14px; font-weight: 500;">Merge</span>
             </button>
+            <button class="icon-btn hide-person" data-hidden="{{ 'true' if is_hidden else 'false' }}" onclick="togglePersonHidden(this, {{ person_name | tojson | forceescape }})" title="Hide this person from the People page, or show them there again" style="width: auto; padding: 0 16px; border-radius: 8px; background: var(--bg-secondary); border: 1px solid var(--wireframe); gap: 8px;">
+                <span class="when-shown"><span class="material-symbols-outlined" style="font-size: 20px;">visibility_off</span>Hide</span>
+                <span class="when-hidden"><span class="material-symbols-outlined" style="font-size: 20px;">visibility</span>Restore</span>
+            </button>
             <button class="icon-btn" onclick="removePerson({{ person_name | tojson | forceescape }})" title="Remove this group because it is not a person" style="width: auto; padding: 0 16px; border-radius: 8px; background: var(--bg-secondary); border: 1px solid #ef4444; color: #ef4444; gap: 8px;">
                 <span class="material-symbols-outlined" style="font-size: 20px;">no_accounts</span>
                 <span style="font-size: 14px; font-weight: 500;">Not a Face</span>

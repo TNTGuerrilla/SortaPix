@@ -790,8 +790,15 @@ def rename_tag(old_name, new_name):
     person = cursor.fetchone()
     if person:
         cursor.execute("INSERT OR IGNORE INTO Person (Description) VALUES (?)", (new_name,))
+        is_new = cursor.rowcount > 0
         cursor.execute("SELECT ID FROM Person WHERE Description = ?", (new_name,))
         new_id = cursor.fetchone()[0]
+        if is_new:
+            # Someone who is merged into another person is as hidden as that one.
+            cursor.execute("""
+                INSERT INTO HiddenPerson (Person_ID_FKey, Hidden_For)
+                SELECT ?, Hidden_For FROM HiddenPerson WHERE Person_ID_FKey = ?
+            """, (new_id, person[0]))
 
         # Re-map all media links
         cursor.execute("""
@@ -1021,6 +1028,42 @@ def album_picture_ids(album_id):
             SELECT X.Media_ID_FKey FROM AlbumXREFMedia X JOIN ShownMedia S ON S.ID = X.Media_ID_FKey
             WHERE X.Album_ID_FKey = ? ORDER BY X.ID LIMIT 4
         """, (album_id,))]
+    finally:
+        conn.close()
+
+def hide_person(name, may_add=False):
+    """Take a person off the People page for everyone. With may_add, one who
+    has no photo in the library is noted too. Returns whether they are known."""
+    conn = _connect()
+    try:
+        if may_add:
+            conn.execute("INSERT OR IGNORE INTO Person (Description) VALUES (?)", (name,))
+        conn.execute("INSERT OR IGNORE INTO HiddenPerson (Person_ID_FKey) SELECT ID FROM Person WHERE Description = ?",
+                     (name,))
+        conn.commit()
+        return conn.execute("SELECT 1 FROM Person WHERE Description = ?", (name,)).fetchone() is not None
+    finally:
+        conn.close()
+
+def restore_person(name):
+    conn = _connect()
+    try:
+        conn.execute("""
+            DELETE FROM HiddenPerson WHERE Hidden_For = 0
+            AND Person_ID_FKey IN (SELECT ID FROM Person WHERE Description = ?)
+        """, (name,))
+        conn.commit()
+    finally:
+        conn.close()
+
+def hidden_people():
+    """Names of the people hidden for everyone."""
+    conn = _connect()
+    try:
+        return [row[0] for row in conn.execute("""
+            SELECT Description FROM Person WHERE ID IN (SELECT Person_ID_FKey FROM HiddenPerson WHERE Hidden_For = 0)
+            ORDER BY Description COLLATE NOCASE
+        """)]
     finally:
         conn.close()
 
@@ -1458,7 +1501,7 @@ def reject_person(name):
 def delete_unseen_person(name):
     """Delete a person, unless a face in some photo is still saved as them.
     Returns whether they are gone."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     try:
         deleted = conn.execute("""
             DELETE FROM Person WHERE Description = ?

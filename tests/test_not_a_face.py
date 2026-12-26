@@ -1,6 +1,5 @@
 """Removing one wrongly detected face must leave every other face alone, and
 must still hold when the photo is analyzed again."""
-import json
 import sqlite3
 
 import numpy as np
@@ -22,7 +21,7 @@ def library(tmp_path, monkeypatch):
     from analyzer.identities import IdentityRegistry
     from database import db, folders
 
-    media, people, blacklist = tmp_path / "media", tmp_path / "people", tmp_path / "blacklist.json"
+    media, people = tmp_path / "media", tmp_path / "people"
     media.mkdir()
     people.mkdir()
     for name in ("photo.jpg", "other.jpg"):
@@ -30,7 +29,6 @@ def library(tmp_path, monkeypatch):
     for name in ("Known Person", "Person 7"):
         (people / f"{name}.jpg").write_bytes(b"crop")
         (people / f"{name}.npy").write_bytes(b"embedding")
-    blacklist.write_text(json.dumps(["Person 7", "Hidden Person"]))
 
     registry = IdentityRegistry()
     registry.add("Known Person", np.ones(4))
@@ -38,10 +36,11 @@ def library(tmp_path, monkeypatch):
     monkeypatch.setattr(identities_module, "registry", registry)
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "metadata.db"))
     monkeypatch.setattr(api, "PEOPLE_DIR", str(people))
-    monkeypatch.setattr(api, "BLACKLIST_PATH", str(blacklist))
     db.init_db()
     folders.add(media)
     save(db, media / "photo.jpg", ("Known Person", FACE), ("Person 7", TIRE))
+    for name in ("Person 7", "Hidden Person"):
+        db.hide_person(name, may_add=True)
     return tmp_path
 
 
@@ -96,13 +95,14 @@ def test_a_face_the_user_named_can_be_removed_too(library, client):
 
 def test_an_unnamed_person_with_no_faces_left_is_removed(library, client):
     from analyzer import identities
+    from database import db
 
     reject(client)
 
     assert sorted(p.name for p in (library / "people").iterdir()) == ["Known Person.jpg", "Known Person.npy"]
     assert identities.registry.labels() == {"Known Person"}
     # The number is handed out again later, and must not start out hidden.
-    assert json.loads((library / "blacklist.json").read_text()) == ["Hidden Person"]
+    assert db.hidden_people() == ["Hidden Person"]
 
 
 def test_an_unnamed_person_seen_in_another_photo_is_kept(library, client):

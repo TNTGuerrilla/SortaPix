@@ -3,7 +3,7 @@
     escapes < > & and ') and forceescape (for "), so album and person names
     stay data inside the double-quoted onclick. -#}
 {% macro thumb(tile, options=None) -%}
-<div class="thumb" data-id="{{ tile.id }}" data-name="{{ tile.name }}" data-video="{{ tile.video | tojson }}" data-stack='{{ tile.stack | tojson }}' onclick="openMedia({{ tile.id }}, {{ tile.video | tojson }}, {{ (options or {}) | tojson | forceescape }})">
+<div class="thumb" data-id="{{ tile.id }}" data-name="{{ tile.name }}" data-video="{{ tile.video | tojson }}" data-stack='{{ tile.stack | tojson }}' data-options='{{ (options or {}) | tojson }}' onclick="openMedia({{ tile.id }}, {{ tile.video | tojson }}, {{ (options or {}) | tojson | forceescape }})">
     {% if tile.video %}
     <img src="/video_thumb?id={{ tile.id }}" alt="video" loading="lazy" onerror="this.src='/static/placeholder.svg'">
     <div class="video-badge">
@@ -25,7 +25,7 @@
         <button onclick="thumbAction(this, addToAlbum)">Add to Album</button>
         <button onclick="thumbAction(this, openDirectory)">Open Folder</button>
         <button onclick="thumbAction(this, handleViewSimilar)">View Similar</button>
-        <button onclick="thumbAction(this, deleteFile)">Delete</button>
+        <button onclick="thumbAction(this, hideMedia)">Hide</button>
         <button onclick="thumbAction(this, renameFile)">Rename</button>
     </div>
 </div>

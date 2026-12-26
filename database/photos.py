@@ -26,6 +26,14 @@ def usable_id(value):
     return type(value) is int and 0 < value < 2 ** 63
 
 
+_COLUMNS = "Media.ID, Path, Modified, Fingerprint"
+_HIDDEN = "Media.ID IN (SELECT Media_ID_FKey FROM HiddenMedia WHERE Hidden_For = 0)"
+
+
+def _photo(row):
+    return Photo(row[0], row[1], shown_name(row[1]), is_video_path(row[1]), row[2], row[3])
+
+
 def find(media_id):
     """The photo or video with this number, or None. Finds hidden ones and ones
     whose file is gone, but none in a folder that was unticked or removed."""
@@ -33,13 +41,69 @@ def find(media_id):
         return None
     conn = db._connect()
     try:
-        row = conn.execute("SELECT ID, Path, Modified, Fingerprint FROM Media WHERE ID = ? AND Excluded = 0",
-                           (media_id,)).fetchone()
+        row = conn.execute(f"SELECT {_COLUMNS} FROM Media WHERE ID = ? AND Excluded = 0", (media_id,)).fetchone()
     finally:
         conn.close()
-    if row is None:
-        return None
-    return Photo(row[0], row[1], shown_name(row[1]), is_video_path(row[1]), row[2], row[3])
+    return _photo(row) if row else None
+
+
+def hide(ids):
+    """Take photos out of view for everyone. Returns how many were not hidden
+    yet, and how many others of their stacks are still shown."""
+    chosen = [(media_id,) for media_id in dict.fromkeys(ids) if usable_id(media_id)]
+    conn = db._connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        before = conn.total_changes
+        conn.executemany("""
+            INSERT OR IGNORE INTO HiddenMedia (Media_ID_FKey) SELECT ID FROM Media WHERE ID = ? AND Excluded = 0
+        """, chosen)
+        hidden = conn.total_changes - before
+        others = set()
+        for one in chosen:
+            others.update(row[0] for row in conn.execute("""
+                SELECT ID FROM ShownMedia WHERE Stack_ID = (SELECT Stack_ID FROM Media WHERE ID = ?)
+            """, one))
+        conn.commit()
+        return hidden, len(others)
+    finally:
+        conn.close()
+
+
+def restore(ids):
+    """Undo hide. Returns how many were hidden."""
+    conn = db._connect()
+    try:
+        before = conn.total_changes
+        conn.executemany("DELETE FROM HiddenMedia WHERE Media_ID_FKey = ? AND Hidden_For = 0",
+                         [(media_id,) for media_id in ids if usable_id(media_id)])
+        conn.commit()
+        return conn.total_changes - before
+    finally:
+        conn.close()
+
+
+def _some(condition, order, limit):
+    conn = db._connect()
+    try:
+        rows = conn.execute(f"SELECT {_COLUMNS} FROM Media WHERE {condition} ORDER BY {order} LIMIT ?", (limit,))
+        return ([_photo(row) for row in rows],
+                conn.execute(f"SELECT COUNT(*) FROM Media WHERE {condition}").fetchone()[0])
+    finally:
+        conn.close()
+
+
+def hidden(limit):
+    """(photos hidden for everyone, the last hidden first, how many there are).
+    Not those in unticked folders, which come back by ticking the folder."""
+    return _some(f"Excluded = 0 AND {_HIDDEN}",
+                 "(SELECT rowid FROM HiddenMedia WHERE Media_ID_FKey = Media.ID AND Hidden_For = 0) DESC", limit)
+
+
+def missing(limit):
+    """The same for photos whose file is gone, without the hidden ones."""
+    return _some(f"Excluded = 0 AND Missing_Since IS NOT NULL AND NOT {_HIDDEN}",
+                 "Missing_Since DESC, Media.ID DESC", limit)
 
 
 def not_shown():

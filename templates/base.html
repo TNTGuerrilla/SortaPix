@@ -75,6 +75,10 @@
                     <span class="material-symbols-outlined">sell</span>
                     <span class="nav-label">Custom Tags</span>
                 </a>
+                <a href="/hidden" class="nav-item {% if request.path == '/hidden' %}active{% endif %}">
+                    <span class="material-symbols-outlined">visibility_off</span>
+                    <span class="nav-label">Hidden</span>
+                </a>
 
                 <div class="nav-divider"></div>
 
@@ -172,7 +176,7 @@
     </div>
 
     <!-- Snackbar -->
-    <div id="snackbar"></div>
+    <div id="snackbar" role="status"></div>
 
     <!-- Drag Drop Overlay -->
     <div id="drag-overlay">
@@ -282,6 +286,8 @@
             const startContainer = document.querySelector('.gallery-container');
             let offset = startContainer ? startContainer.querySelectorAll('.gallery .thumb').length : 0;
 
+            window.addEventListener('tiles-changed', e => { offset += e.detail; });
+
             const observer = new IntersectionObserver(async (entries) => {
                 if (entries[0].isIntersecting && !loading && hasMore) {
                     // Only run if there's a gallery-container and we're not on a page that shouldn't lazy load (like settings)
@@ -343,6 +349,7 @@
                     let gallery;
                     if (lastDate === group.date) {
                         gallery = lastGroup.querySelector('.gallery');
+                        lastGroup.classList.remove('hidden');
                     }
                     else {
                         const groupDiv = document.createElement('div');
@@ -403,11 +410,22 @@
             };
         }
 
-        function showToast(message) {
-            const x = document.getElementById("snackbar");
-            x.innerText = message;
-            x.className = "show";
-            setTimeout(function () { x.className = x.className.replace("show", ""); }, 3000);
+        // A notice at the bottom, with a button if given: { label, action }.
+        let toastTimer = null;
+        function showToast(message, button = null) {
+            const bar = document.getElementById("snackbar");
+            bar.textContent = message;
+            if (button) {
+                const press = document.createElement("button");
+                press.textContent = button.label;
+                press.onclick = () => { bar.className = ""; button.action(); };
+                bar.appendChild(press);
+            }
+            clearTimeout(toastTimer);
+            bar.className = "";
+            void bar.offsetWidth; // starts the animation again
+            bar.className = button ? "show with-button" : "show";
+            toastTimer = setTimeout(() => { bar.className = ""; }, button ? 8000 : 3000);
         }
     </script>
 </body>

@@ -59,17 +59,64 @@ function openDirectory(media) {
   }
   
   
-  // delete file
-  async function deleteFile(media) {
-      if (!(await customConfirm(`Are you sure you want to delete "${media.name}"?`))) return;
-      fetch(`/delete/${media.id}`, { method: "DELETE" })
-      .then(res => res.json())
-      .then(async data => {
-          await customAlert(data.message || "File deleted");
-          location.reload();
+// Post JSON. Returns the answer, or null after showing what went wrong.
+async function postJson(url, body) {
+    try {
+        const res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body)
         });
+        const data = await res.json();
+        if (res.ok) return data;
+        customAlert(typeof data.error === "string" ? data.error : "That did not work. Please try again.", "Error");
+    } catch (e) {
+        console.error(e);
+        customAlert("SortaPix could not be reached.", "Error");
     }
-    
+    return null;
+}
+
+// Take photos out of view for everyone. Of a stack only the photo on the tile
+// is hidden, and the next one takes its place.
+function hideMedia(media, tile) {
+    return hideTiles([tile]);
+}
+
+async function hideTiles(chosen) {
+    const ids = chosen.map(tile => Number(tile.dataset.id));
+    const data = await postJson("/hide", { ids });
+    if (!data) return;
+    const groups = new Set(chosen.map(tile => tile.closest(".date-group")).filter(Boolean));
+    const swapped = chosen.map(tile => {
+        const [next, ...rest] = tileMedia(tile).stack;
+        const instead = next
+            ? buildThumb({ ...next, stack: rest }, JSON.parse(tile.dataset.options || "{}"))
+            : document.createComment("hidden");
+        tile.replaceWith(instead);
+        return [tile, instead];
+    });
+    const gone = swapped.filter(([, instead]) => instead.nodeType === Node.COMMENT_NODE).length;
+    const tidy = (change) => {
+        groups.forEach(group => group.classList.toggle("hidden", !group.querySelector(".thumb")));
+        // The lazy loader counts tiles to know where to go on.
+        window.dispatchEvent(new CustomEvent("tiles-changed", { detail: change }));
+    };
+    tidy(-gone);
+
+    const others = data.still_in_stack;
+    const message = "Hidden for everyone."
+        + (others === 1 ? " 1 similar photo is still shown." : others ? ` ${others} similar photos are still shown.` : "");
+    showToast(message, {
+        label: "Undo",
+        action: async () => {
+            if (!(await postJson("/restore", { ids }))) return;
+            swapped.forEach(([tile, instead]) => instead.replaceWith(tile));
+            tidy(gone);
+        }
+    });
+}
+
     // rename file
     async function renameFile(media) {
         const newName = await customPrompt("Enter new filename (with extension):", media.name);
@@ -90,13 +137,14 @@ const THUMB_ACTIONS = [
     ["Add to Album", addToAlbum],
     ["Open Folder", openDirectory],
     ["View Similar", handleViewSimilar],
-    ["Delete", deleteFile],
+    ["Hide", hideMedia],
     ["Rename", renameFile],
 ];
 
 // A button in the menu of a tile that came with the page.
 function thumbAction(button, action) {
-    action(tileMedia(button.closest(".thumb")));
+    const tile = button.closest(".thumb");
+    action(tileMedia(tile), tile);
 }
 
 // One gallery tile. Built with DOM calls and closures, so a file name holding
@@ -109,6 +157,7 @@ function buildThumb(media, options = {}) {
     thumb.dataset.name = media.name;
     thumb.dataset.video = media.video;
     thumb.dataset.stack = JSON.stringify(stack);
+    thumb.dataset.options = JSON.stringify(options);
     thumb.onclick = () => openMedia(media.id, media.video, options);
 
     const img = document.createElement("img");
@@ -146,7 +195,7 @@ function buildThumb(media, options = {}) {
     for (const [label, action] of THUMB_ACTIONS) {
         const item = document.createElement("button");
         item.textContent = label;
-        item.onclick = () => action(media);
+        item.onclick = () => action(media, thumb);
         dropdown.appendChild(item);
     }
     thumb.appendChild(dropdown);
@@ -181,6 +230,7 @@ function materialIcon(name, size) {
                 gallery = groupDiv.querySelector('.gallery');
             } else {
                 gallery = firstGroup.querySelector('.gallery');
+                firstGroup.classList.remove("hidden");
             }
             
             gallery.prepend(buildThumb(data));
@@ -202,16 +252,25 @@ async function renamePerson(name) {
     window.location.href = `/people/${encodeURIComponent(newName.trim())}`;
 }
 
-async function hidePerson(name) {
-    if (!(await customConfirm(`Hide ${name} from the people view?`))) return;
-    fetch("/blacklist_person", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name })
-    }).then(res => res.json()).then(async data => {
-        await customAlert(data.message || "Person hidden.");
-        location.reload();
-    });
+// Hide a person from the People page for everyone, or show them there again.
+async function togglePersonHidden(button, name) {
+    const hide = button.dataset.hidden !== "true";
+    if (!(await postJson(hide ? "/hide_person" : "/restore_person", { name }))) return;
+    button.dataset.hidden = hide;
+    if (hide) {
+        showToast("Hidden for everyone.", { label: "Undo", action: () => togglePersonHidden(button, name) });
+    } else {
+        showToast(`${name} is on the People page again.`);
+    }
+}
+
+// A Restore button on the Hidden screen.
+async function restoreHidden(button, url, body) {
+    if (!(await postJson(url, body))) return;
+    const section = button.closest(".hidden-section");
+    button.closest(".hidden-tile").remove();
+    if (!section.querySelector(".hidden-tile")) return location.reload();
+    showToast("Restored.");
 }
 
 async function removePerson(name) {
