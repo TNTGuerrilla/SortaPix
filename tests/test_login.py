@@ -218,7 +218,7 @@ def test_other_accounts_on_the_computer_cannot_read_the_file(login_files, monkey
     monkeypatch.setattr(users.os, "open", watched_open)
     users.add("Anna", PASSWORD)
 
-    assert created == {"auth.json.tmp": (0o600, True)}
+    assert created == {"auth.json.tmp": (0o600, True), "auth.json.lock": (0o600, True)}
     if os.name != "nt":
         assert os.stat(login_files / "auth.json").st_mode & 0o777 == 0o600
 
