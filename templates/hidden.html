@@ -69,7 +69,27 @@
 </section>
 {% endif %}
 
-{% if not (has_mine or has_everyones or missing or private) %}
+{% if deleted %}
+<section class="hidden-section" data-section="deleted">
+    <h2>Deleted</h2>
+    <p class="hidden-note">These files are in a trash folder next to your photos, and are erased {{ days }} days after they were deleted. Only users who may delete files see them here.</p>
+    {% if deleted | length < deleted_count %}
+    <p class="hidden-note">The first {{ deleted | length }} of {{ deleted_count }}.</p>
+    {% endif %}
+    <div class="hidden-grid">
+        {% for photo in deleted %}
+        <div class="hidden-tile" data-id="{{ photo.id }}">
+            <span class="hidden-picture deleted"><img src="/deleted_picture/{{ photo.id }}" alt="" loading="lazy" onerror="this.onerror=null; this.src='/static/placeholder.svg'"></span>
+            <span class="hidden-name" title="{{ photo.name }}">{{ photo.name }}</span>
+            <span class="hidden-days">{{ days_left[photo.id] }} {{ "day" if days_left[photo.id] == 1 else "days" }} left</span>
+            <button class="hidden-restore" onclick="restoreHidden(this, '/undelete', { ids: [{{ photo.id }}] })">Restore</button>
+        </div>
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
+
+{% if not (has_mine or has_everyones or missing or private or deleted) %}
 <div class="hidden-nothing">
     <span class="material-symbols-outlined" style="font-size: 64px;">visibility</span>
     <p>Nothing is hidden, and no photo is missing.</p>

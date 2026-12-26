@@ -31,7 +31,7 @@ import launcher
 from backend import auth, folders as folders_page, gallery, host_link, login, updates, users
 from backend.hosts import KnownHostsOnly, parse_hosts
 from backend.pages import templates
-from backend import hidden, scanner
+from backend import hidden, scanner, trash
 from backend.scanner import periodic_scan, wait_for_models
 from analyzer.media_frames import is_supported_media
 from analyzer.registry import models, faces_failure_message
@@ -1602,6 +1602,15 @@ def _kept_preview(photo):
         return None
     kept = previews.location(content, photo.video)
     return kept if os.path.exists(kept) else previews.make(path, content, photo.video)
+
+@app.get("/deleted_picture/{media_id}")
+def deleted_picture(request: Request, media_id: int):
+    """The preview of a photo in the trash, which has no other address."""
+    if not hidden.may_delete(request):
+        return hidden.refuse_to_delete()
+    kept = _kept_preview(trash.find(media_id))
+    return CheckedFile(kept) if kept is not None else JSONResponse({"error": NOT_IN_LIBRARY}, status_code=404)
+
 
 @app.get("/image_thumb")
 @app.get("/video_thumb")

@@ -41,7 +41,7 @@ SUMS_UP_PHOTOS = {"/person_picture/{name}", "/albums", "/album_picture/{album_id
                   "/export_person/{name}", "/api/custom_tags"}
 # These open the one photo that is asked for.
 ONE_PHOTO = {"/media_proxy", "/download/{media_id}", "/metadata/{media_id}", "/file_details/{media_id}",
-             "/image_thumb", "/video_thumb"}
+             "/image_thumb", "/video_thumb", "/deleted_picture/{media_id}"}
 # This is where hidden ones are listed.
 FOR_HIDDEN = {"/hidden"}
 NO_PHOTOS = {"/api/embedding_status", "/settings", "/map", "/custom_tags", "/custom_tags/{tag_id}", "/api/tag_names",

@@ -12,11 +12,11 @@
         return tiles().filter(t => t.classList.contains('selected'));
     }
 
-    function hideButton(label, forEveryone) {
+    function actionButton(label, action) {
         const button = document.createElement('button');
-        button.className = 'select-hide';
+        button.className = 'select-action';
         button.textContent = label;
-        button.onclick = () => { const chosen = selected(); setActive(false); hideTiles(chosen, forEveryone); };
+        button.onclick = () => { const chosen = selected(); setActive(false); action(chosen); };
         return button;
     }
 
@@ -30,12 +30,14 @@
         stack.className = 'select-stack';
         stack.textContent = 'Stack these';
         stack.onclick = stackSelected;
-        const hide = hideButton('Hide', false);
-        const all = SIGNED_IN ? [hideButton('Hide for everyone', true)] : [];
+        const hide = actionButton('Hide', chosen => hideTiles(chosen));
+        const others = [];
+        if (SIGNED_IN) others.push(actionButton('Hide for everyone', chosen => hideTiles(chosen, true)));
+        if (CAN_DELETE) others.push(actionButton('Delete files', deleteTiles));
         const cancel = document.createElement('button');
         cancel.textContent = 'Cancel';
         cancel.onclick = () => setActive(false);
-        bar.append(count, stack, hide, ...all, cancel);
+        bar.append(count, stack, hide, ...others, cancel);
         document.body.appendChild(bar);
         return bar;
     }
@@ -45,7 +47,7 @@
         const n = selected().length;
         b.querySelector('.select-count').textContent = `${n} selected`;
         b.querySelector('.select-stack').disabled = n < 2;
-        b.querySelectorAll('.select-hide').forEach(button => { button.disabled = n < 1; });
+        b.querySelectorAll('.select-action').forEach(button => { button.disabled = n < 1; });
         b.classList.toggle('hidden', !active);
     }
 

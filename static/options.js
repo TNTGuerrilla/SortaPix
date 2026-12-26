@@ -111,10 +111,9 @@ function hiddenMessage(forEveryone) {
     return SIGNED_IN && !forEveryone ? "Hidden for you. Others still see it." : "Hidden for everyone.";
 }
 
-async function hideTiles(chosen, forEveryone = false) {
-    const ids = chosen.map(tile => Number(tile.dataset.id));
-    const data = await postJson("/hide", { ids, for_everyone: forEveryone });
-    if (!data) return;
+// Take tiles off the page, each replaced by the next photo of its stack if
+// there is one. Returns a function that puts them back.
+function takeAway(chosen) {
     const groups = new Set(chosen.map(tile => tile.closest(".date-group")).filter(Boolean));
     const swapped = chosen.map(tile => {
         const [next, ...rest] = tileMedia(tile).stack;
@@ -131,18 +130,71 @@ async function hideTiles(chosen, forEveryone = false) {
         window.dispatchEvent(new CustomEvent("tiles-changed", { detail: change }));
     };
     tidy(-gone);
+    return () => {
+        swapped.forEach(([tile, instead]) => instead.replaceWith(tile));
+        tidy(gone);
+    };
+}
 
-    const others = data.still_in_stack;
-    const message = hiddenMessage(forEveryone)
-        + (others === 1 ? " 1 similar photo is still shown." : others ? ` ${others} similar photos are still shown.` : "");
-    showToast(message, {
+function stillShown(others) {
+    return others === 1 ? " 1 similar photo is still shown." : others ? ` ${others} similar photos are still shown.` : "";
+}
+
+async function hideTiles(chosen, forEveryone = false) {
+    const ids = chosen.map(tile => Number(tile.dataset.id));
+    const data = await postJson("/hide", { ids, for_everyone: forEveryone });
+    if (!data) return;
+    const putBack = takeAway(chosen);
+    showToast(hiddenMessage(forEveryone) + stillShown(data.still_in_stack), {
         label: "Undo",
         action: async () => {
-            if (!(await postJson("/restore", { ids, for_everyone: forEveryone }))) return;
-            swapped.forEach(([tile, instead]) => instead.replaceWith(tile));
-            tidy(gone);
+            if (await postJson("/restore", { ids, for_everyone: forEveryone })) putBack();
         }
     });
+}
+
+// Move the files of photos to the trash. Like hiding, it takes the photo on the
+// tile and not the rest of its stack.
+function deleteFile(media, tile) {
+    return deleteTiles([tile]);
+}
+
+async function deleteTiles(chosen) {
+    const one = chosen.length === 1;
+    const sure = await showDialog(one ? "Delete this file?" : `Delete ${chosen.length} files?`,
+        (one ? "The file moves to a trash folder next to your photos and is erased after 30 days. Until then, it can be "
+            : "The files move to a trash folder next to your photos and are erased after 30 days. Until then, they can be ")
+        + "restored on the Hidden page. This is for everyone. To only take photos out of view, use Hide.",
+        { confirmText: "Delete", safe: true });
+    if (!sure) return;
+    const data = await postJson("/delete", { ids: chosen.map(tile => Number(tile.dataset.id)) });
+    if (!data) return;
+    const gone = chosen.filter(tile => data.done.includes(Number(tile.dataset.id)));
+    if (gone.length) {
+        const others = gone.reduce((sum, tile) => sum + tileMedia(tile).stack.length, 0);
+        const putBack = takeAway(gone);
+        showToast((gone.length === 1 ? "File deleted." : `${gone.length} files deleted.`) + stillShown(others), {
+            label: "Undo",
+            action: async () => {
+                const undone = await postJson("/undelete", { ids: data.done });
+                if (!undone) return;
+                if (undone.problems.length) {
+                    await showProblems(undone.problems, "Not restored");
+                    return location.reload();
+                }
+                putBack();
+            }
+        });
+    }
+    showProblems(data.problems, "Not deleted");
+}
+
+// What went wrong with some photos, each reason once.
+function showProblems(problems, title) {
+    if (!problems.length) return;
+    const reasons = [...new Set(problems.map(problem => problem.error))];
+    const more = reasons.length > 3 ? ` There are ${reasons.length - 3} more reasons.` : "";
+    return customAlert((problems.length > 1 ? `${problems.length} files: ` : "") + reasons.slice(0, 3).join(" ") + more, title);
 }
 
     // rename file
@@ -169,6 +221,7 @@ const THUMB_ACTIONS = [
     ["Hide", hideMedia],
     ...(SIGNED_IN ? [["Hide for everyone", hideForEveryone]] : []),
     ["Rename", renameFile],
+    ...(CAN_DELETE ? [["Delete file", deleteFile]] : []),
 ];
 
 // A button in the menu of a tile that came with the page.
@@ -302,7 +355,9 @@ async function restorePerson(button, name) {
 
 // A Restore button on the Hidden screen.
 async function restoreHidden(button, url, body) {
-    if (!(await postJson(url, body))) return;
+    const data = await postJson(url, body);
+    if (!data) return;
+    if (data.problems?.length) return showProblems(data.problems, "Not restored");
     const section = button.closest(".hidden-section");
     button.closest(".hidden-tile").remove();
     if (!section.querySelector(".hidden-tile")) return location.reload();

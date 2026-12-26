@@ -342,6 +342,8 @@ body.select-mode .gallery .thumb .options-btn-mini { display: none; }
 .hidden-picture { display: block; border: none; padding: 0; background: none; cursor: pointer; }
 .hidden-picture img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; display: block; background: var(--bg-secondary); }
 .hidden-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.hidden-picture.deleted { cursor: default; }
+.hidden-days { font-size: 13px; color: var(--text-muted); }
 .hidden-restore {
   border: 1px solid var(--wireframe); border-radius: 8px; padding: 6px; cursor: pointer;
   background: var(--bg-secondary); color: var(--text-primary);

@@ -24,6 +24,10 @@ function showDialog(title, message, options = {}) {
             dialogInputContainer.classList.remove("hidden");
             dialogInput.value = options.defaultValue || "";
             setTimeout(() => dialogInput.focus(), 100);
+        } else if (options.safe) {
+            // Enter then does nothing that was not chosen.
+            setTimeout(() => dialogCancel.focus(), 100);
+            dialogInputContainer.classList.add("hidden");
         } else {
             dialogInputContainer.classList.add("hidden");
         }

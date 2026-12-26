@@ -30,6 +30,9 @@
         <button onclick="thumbAction(this, hideForEveryone)">Hide for everyone</button>
         {% endif %}
         <button onclick="thumbAction(this, renameFile)">Rename</button>
+        {% if user and user.may_delete %}
+        <button onclick="thumbAction(this, deleteFile)">Delete file</button>
+        {% endif %}
     </div>
 </div>
 {%- endmacro %}
