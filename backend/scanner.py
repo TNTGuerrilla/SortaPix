@@ -1,9 +1,10 @@
 ### backend/scanner.py
 import asyncio
+import contextvars
 import datetime
 import threading
 from backend.survey import look, survey
-from database import folders
+from database import folders, viewer
 
 # How long to wait after startup before the first automatic sweep, and how
 # often to repeat it afterwards.
@@ -65,7 +66,9 @@ def request_scan(folder_id=None, start=None):
     if (folder_id, start) not in _requests:
         _requests.append((folder_id, start))
     if _worker is None or _worker.done():
-        _worker = asyncio.create_task(_work())
+        # A scan works for everyone, not for the one who asked for it.
+        with viewer.seeing(None):
+            _worker = asyncio.create_task(_work())
     return _worker
 
 
@@ -246,7 +249,7 @@ async def _check(folder):
 def in_own_thread(function, *args):
     """Like asyncio.to_thread, for something that may hang: it takes no thread
     from the website, and does not hold up the end of the program."""
-    loop = asyncio.get_running_loop()
+    loop, context = asyncio.get_running_loop(), contextvars.copy_context()
     future = loop.create_future()
 
     def finish(result, error):
@@ -255,7 +258,7 @@ def in_own_thread(function, *args):
 
     def run():
         try:
-            outcome = function(*args), None
+            outcome = context.run(function, *args), None
         except Exception as e:
             outcome = None, e
         try:

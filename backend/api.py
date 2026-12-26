@@ -19,7 +19,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, FileResponse, RedirectResponse, Response, JSONResponse
 from fastapi import FastAPI, File, UploadFile, Form, Request, WebSocket, WebSocketDisconnect, Query, HTTPException, Depends
 from starlette.background import BackgroundTasks
-from database import db, folders, photos
+from starlette.datastructures import Headers
+from database import db, folders, photos, viewer
 from utils import face_sources, previews, tag_policy
 import config
 from config import settings, save_settings, PEOPLE_DIR
@@ -392,10 +393,31 @@ async def _photo_named_in(data):
     return photo, None
 
 
+class CheckedFile(FileResponse):
+    """A file that the browser may keep, but has to ask about each time, since
+    a photo can be hidden at any moment, and the next person at the same browser
+    may see something else. One that has not changed is not sent again."""
+
+    def __init__(self, path):
+        super().__init__(path, headers={"cache-control": "no-cache"})
+
+    async def __call__(self, scope, receive, send):
+        try:
+            self.stat_result = await asyncio.to_thread(os.stat, self.path)
+        except OSError:
+            return await super().__call__(scope, receive, send)
+        self.set_stat_headers(self.stat_result)
+        etag = self.headers["etag"]
+        if Headers(scope=scope).get("if-none-match") == etag:
+            unchanged = Response(status_code=304, headers={"etag": etag, "cache-control": "no-cache"})
+            return await unchanged(scope, receive, send)
+        await super().__call__(scope, receive, send)
+
+
 @app.get("/media_proxy")
 async def serve_media_proxy(id: int):
     _photo, path = await _ask_drive(id, _file_of)
-    return FileResponse(path)
+    return CheckedFile(path)
 
 
 @app.get("/download/{media_id}")
@@ -481,11 +503,11 @@ def album_picture(album_id: int):
     if ids is None:
         return JSONResponse({"error": "There is no such album."}, status_code=404)
     if len(ids) == 1 and os.path.exists(previews.cover(album_id, ids[0])):
-        return FileResponse(previews.cover(album_id, ids[0]))
+        return CheckedFile(previews.cover(album_id, ids[0]))
     kept = [path for path in (_kept_preview(photos.find(media_id)) for media_id in ids) if path is not None]
     # One is the cover, or all there is.
     picture = kept[0] if len(kept) == 1 else previews.collage(kept) if kept else None
-    return FileResponse(picture or PLACEHOLDER)
+    return CheckedFile(picture or PLACEHOLDER)
 
 @app.get("/albums/{album_id}", response_class=HTMLResponse)
 def album_view(album_id: int, request: Request):
@@ -535,7 +557,7 @@ def people_profile(request: Request, name: str):
         "request": request,
         "grouped_results": grouped_results,
         "person_name": name,
-        "is_hidden": name in db.hidden_people()
+        "is_hidden": name in db.hidden_people() or name in db.hidden_people(for_everyone=True)
     })
 
 @app.get("/search", response_class=HTMLResponse)
@@ -1268,12 +1290,7 @@ def build_media_message(media_id):
 
 
 async def broadcast_new_media(media_id):
-    message = await asyncio.to_thread(build_media_message, media_id)
-    if message is None:
-        return
-
-    print(f"[BROADCAST] New file available: {message['name']}")
-    payload = json.dumps(message)
+    messages = {}  # one for each user, as not everyone may see the same
 
     for ws in list(active_connections):
         try:
@@ -1281,7 +1298,12 @@ async def broadcast_new_media(media_id):
                 active_connections.remove(ws)
                 await ws.close(code=1008)
                 continue
-            await ws.send_text(payload)
+            user = auth.viewer_of(ws)
+            if user not in messages:
+                with viewer.seeing(user):
+                    messages[user] = await asyncio.to_thread(build_media_message, media_id)
+            if messages[user] is not None:
+                await ws.send_text(json.dumps(messages[user]))
         except Exception as e:
             print(f"[WS ERROR] Failed to send to client, removing: {e}")
             if ws in active_connections:
@@ -1533,23 +1555,22 @@ def _cut_face(path, content, box):
 def person_picture(name: str):
     """The saved picture of a person, unless the photo it is from is out of
     view. Then their clearest face in another photo."""
-    # Asked for again each time, since a photo can be hidden at any moment.
-    headers = {"Cache-Control": "no-cache"}
     saved = os.path.join(PEOPLE_DIR, f"{name}.jpg")
     if _can_name_files(name) and os.path.exists(saved):
         source = face_sources.read(saved).get("picture")
         if source is None or photos.may_be_seen(source):
-            return FileResponse(saved, headers=headers)
+            return CheckedFile(saved)
     for media_id, box in db.clearest_faces(name):
         photo = photos.find(media_id)
         # A box in a video does not say in which second it was.
         if photo is None or photo.video or _file_of(photo) is None:
             continue
         try:
-            return Response(_cut_face(photo.path, photo.fingerprint, box), media_type="image/jpeg", headers=headers)
+            return Response(_cut_face(photo.path, photo.fingerprint, box), media_type="image/jpeg",
+                            headers={"cache-control": "no-cache"})
         except (ValueError, cv2.error):
             continue
-    return FileResponse(PLACEHOLDER, headers=headers)
+    return CheckedFile(PLACEHOLDER)
 
 @app.get("/search_area", response_class=HTMLResponse)
 def search_area(request: Request, lat: float = Query(...), lng: float = Query(...), radius: float = Query(5.0)):
@@ -1591,4 +1612,4 @@ def get_preview(id: int):
         if photo is None or _file_of(photo) is None:
             raise _no_file(photo)
         return JSONResponse({"error": "This photo could not be opened."}, status_code=500)
-    return FileResponse(kept)
+    return CheckedFile(kept)

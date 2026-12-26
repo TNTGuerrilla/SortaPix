@@ -14,6 +14,7 @@ from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse, RedirectResponse
 
 from backend import users
+from database import viewer
 
 COOKIE = "sortapix_session"
 
@@ -40,6 +41,12 @@ def user_of(connection):
 def allows(connection):
     """Whether this request or live-update connection may see the library."""
     return not users.is_on() or user_of(connection) is not None
+
+
+def viewer_of(connection):
+    """For whom this connection looks at the library, see database/viewer.py."""
+    user = user_of(connection)
+    return user.id if user is not None else None
 
 
 def sign_in(response, request, user_id, remember, automatic=False):
@@ -141,6 +148,10 @@ class LoginRequired:
             if not length.isdecimal() or int(length) > MAX_FORM_BYTES:
                 status = 413 if length.isdecimal() else 411
                 return await JSONResponse({"error": "This form is too large."}, status)(scope, receive, send)
+        with viewer.seeing(viewer_of(connection)):
+            await self._let_in(scope, receive, send)
+
+    async def _let_in(self, scope, receive, send):
         if scope["type"] == "websocket" or not users.is_on():
             return await self.app(scope, receive, send)
 
@@ -148,7 +159,10 @@ class LoginRequired:
             # Without this, Cloudflare and other shared caches keep photos and
             # hand them to visitors who are not signed in.
             if message["type"] == "http.response.start":
-                MutableHeaders(scope=message).setdefault("cache-control", "private")
+                headers = MutableHeaders(scope=message)
+                kept = headers.get("cache-control")
+                if kept is None or kept == "no-cache":
+                    headers["cache-control"] = f"private, {kept}" if kept else "private"
             await send(message)
 
         await self.app(scope, receive, send_privately)

@@ -4,6 +4,7 @@ import sqlite3
 import numpy as np
 from analyzer.media_frames import is_video_path
 from config import DB_PATH, PEOPLE_DIR
+from database import viewer
 from utils import tag_policy, text_words
 from utils.fingerprint import describe
 
@@ -52,9 +53,8 @@ def init_db():
     print("[DB DEBUG]: Database Initialized.")
     ensure_data_folder_exists()
     _set_older_library_aside()
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
-    cursor.execute("PRAGMA foreign_keys = ON;")
     # All or nothing, and much faster than writing each table to disk by itself.
     cursor.execute("BEGIN IMMEDIATE")
 
@@ -100,7 +100,7 @@ def init_db():
         )
     """)
 
-    # What was taken out of view by hand. Hidden_For 0 means for everyone.
+    # What was taken out of view by hand, for one user, or with 0 for everyone.
     for hidden, kept_in in (("HiddenMedia", "Media"), ("HiddenPerson", "Person")):
         cursor.execute(f"""
             CREATE TABLE IF NOT EXISTS {hidden} (
@@ -375,12 +375,12 @@ def init_db():
 
     # What pages show. Everything that lists or counts photos for someone reads
     # this instead of Media. Made again at each start, so that it has every
-    # column of Media.
+    # column of Media. It only works through _connect, which says who is looking.
     cursor.execute("DROP VIEW IF EXISTS ShownMedia")
-    cursor.execute("""
+    cursor.execute(f"""
         CREATE VIEW ShownMedia AS SELECT Media.* FROM Media
         WHERE Excluded = 0 AND Missing_Since IS NULL
-          AND NOT EXISTS (SELECT 1 FROM HiddenMedia H WHERE H.Media_ID_FKey = Media.ID AND H.Hidden_For = 0)
+          AND NOT EXISTS (SELECT 1 FROM HiddenMedia WHERE Media_ID_FKey = Media.ID AND {viewer.HIDDEN})
     """)
 
     # Tables from an earlier schema. Person plus MediaXREFPerson.Is_Confirmed
@@ -631,7 +631,7 @@ def _store(cursor, path, file, excluded, metadata):
                        (int(metadata["perceptual_hash"]), media_id))
 
     if other_content:
-        # A photo that was hidden does not come back as a copy.
+        # A photo that was hidden does not come back as a copy, for whom it was.
         cursor.execute("""
             INSERT OR IGNORE INTO HiddenMedia (Media_ID_FKey, Hidden_For)
             SELECT ?, H.Hidden_For FROM HiddenMedia H JOIN Media M ON M.ID = H.Media_ID_FKey
@@ -717,7 +717,7 @@ def ranked_matches_sql(tags):
 
 def _query_ranked(tags, select, extra_values=()):
     sql, values = _ranked_matches(tags)
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     try:
         return conn.execute(sql + select, values + list(extra_values)).fetchall()
     finally:
@@ -782,9 +782,8 @@ def rename_tag(old_name, new_name):
     left as it was, so the caller can warn the user. False otherwise.
     """
     custom_skipped = False
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
-    cursor.execute("PRAGMA foreign_keys = ON;")
 
     # Try renaming in Person table
     cursor.execute("SELECT ID FROM Person WHERE Description = ?", (old_name,))
@@ -888,7 +887,7 @@ def _media_exists(cursor, media_id):
 def get_metadata(media_id):
     """The tags and faces of one photo or video, or None when it is not in
     the library."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
 
     if not _media_exists(cursor, media_id):
@@ -983,7 +982,7 @@ def search_metadata_any(tags, limit=100, offset=0):
     return _ranked_search(tags, limit, offset)
 
 def create_album(name):
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute("INSERT OR IGNORE INTO Album (Name) VALUES (?)", (name,))
     conn.commit()
@@ -1027,27 +1026,35 @@ def album_picture_ids(album_id):
     finally:
         conn.close()
 
-def hide_person(name, may_add=False):
-    """Take a person off the People page for everyone. With may_add, one who
-    has no photo in the library is noted too. Returns whether they are known."""
+_RESTORE_PERSON = """
+    DELETE FROM HiddenPerson WHERE Hidden_For = ? AND Person_ID_FKey IN (SELECT ID FROM Person WHERE Description = ?)
+"""
+
+def hide_person(name, may_add=False, for_everyone=False):
+    """Take a person off the People page, for the viewer or for everyone. With
+    may_add, one who has no photo in the library is noted too. Returns whether
+    they are known."""
+    hidden_for = viewer.hiding_for(for_everyone)
     conn = _connect()
     try:
         if may_add:
             conn.execute("INSERT OR IGNORE INTO Person (Description) VALUES (?)", (name,))
-        conn.execute("INSERT OR IGNORE INTO HiddenPerson (Person_ID_FKey) SELECT ID FROM Person WHERE Description = ?",
-                     (name,))
+        conn.execute("""
+            INSERT OR IGNORE INTO HiddenPerson (Person_ID_FKey, Hidden_For) SELECT ID, ? FROM Person WHERE Description = ?
+        """, (hidden_for, name))
+        if hidden_for == viewer.EVERYONE:
+            # Or they would stay hidden for the viewer once restored.
+            conn.execute(_RESTORE_PERSON, (viewer.now(), name))
         conn.commit()
         return conn.execute("SELECT 1 FROM Person WHERE Description = ?", (name,)).fetchone() is not None
     finally:
         conn.close()
 
-def restore_person(name):
+def restore_person(name, for_everyone=False):
+    """Undo hide_person, of the same kind."""
     conn = _connect()
     try:
-        conn.execute("""
-            DELETE FROM HiddenPerson WHERE Hidden_For = 0
-            AND Person_ID_FKey IN (SELECT ID FROM Person WHERE Description = ?)
-        """, (name,))
+        conn.execute(_RESTORE_PERSON, (viewer.hiding_for(for_everyone), name))
         conn.commit()
     finally:
         conn.close()
@@ -1056,9 +1063,9 @@ def shown_people():
     """Names of the people with a photo in view, who are not hidden."""
     conn = _connect()
     try:
-        return [row[0] for row in conn.execute("""
+        return [row[0] for row in conn.execute(f"""
             SELECT Description FROM Person
-            WHERE ID NOT IN (SELECT Person_ID_FKey FROM HiddenPerson WHERE Hidden_For = 0)
+            WHERE ID NOT IN (SELECT Person_ID_FKey FROM HiddenPerson WHERE {viewer.HIDDEN})
               AND EXISTS (SELECT 1 FROM MediaXREFPerson X JOIN ShownMedia S ON S.ID = X.Media_ID_FKey
                           WHERE X.Person_ID_FKey = Person.ID)
         """)]
@@ -1078,14 +1085,16 @@ def clearest_faces(name, limit=20):
     finally:
         conn.close()
 
-def hidden_people():
-    """Names of the people hidden for everyone."""
+def hidden_people(for_everyone=False):
+    """Names of the people the viewer hid only for themselves, or of those
+    hidden for everyone. Without a viewer, none that someone hid for themselves."""
     conn = _connect()
     try:
         return [row[0] for row in conn.execute("""
-            SELECT Description FROM Person WHERE ID IN (SELECT Person_ID_FKey FROM HiddenPerson WHERE Hidden_For = 0)
+            SELECT Description FROM Person WHERE ID IN (SELECT Person_ID_FKey FROM HiddenPerson WHERE Hidden_For = ?)
+            AND (viewer() IS NOT NULL OR ID NOT IN (SELECT Person_ID_FKey FROM HiddenPerson WHERE Hidden_For != 0))
             ORDER BY Description COLLATE NOCASE
-        """)]
+        """, (viewer.hiding_for(for_everyone),))]
     finally:
         conn.close()
 
@@ -1093,9 +1102,9 @@ def people_not_shown():
     """Names of people who were hidden, or whose photos are all out of view."""
     conn = _connect()
     try:
-        return {row[0] for row in conn.execute("""
+        return {row[0] for row in conn.execute(f"""
             SELECT Description FROM Person
-            WHERE ID IN (SELECT Person_ID_FKey FROM HiddenPerson WHERE Hidden_For = 0)
+            WHERE ID IN (SELECT Person_ID_FKey FROM HiddenPerson WHERE {viewer.HIDDEN})
                OR (EXISTS (SELECT 1 FROM MediaXREFPerson X WHERE X.Person_ID_FKey = Person.ID)
                    AND NOT EXISTS (SELECT 1 FROM MediaXREFPerson X JOIN ShownMedia S ON S.ID = X.Media_ID_FKey
                                    WHERE X.Person_ID_FKey = Person.ID))
@@ -1129,7 +1138,7 @@ def set_person_profile_picture(person_name, media_id):
         conn.close()
 
 def get_all_gps_locations():
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
 
     cursor.execute("""
@@ -1238,7 +1247,7 @@ def gps_of(media_id):
 
 
 def search_by_location(lat, lng, radius_km=5.0):
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
 
     delta_deg = radius_km / 111.0
@@ -1272,7 +1281,7 @@ def search_by_location(lat, lng, radius_km=5.0):
 
 def get_common_objects_for_face(face_name, top_n=5):
     import collections
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
 
     # Get Person.ID
@@ -1305,16 +1314,15 @@ def get_common_objects_for_face(face_name, top_n=5):
     return [desc for desc, _ in counter.most_common(top_n)]
 
 def rename_album(album_id, new_name):
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     cursor.execute("UPDATE Album SET Name = ? WHERE ID = ?", (new_name, album_id))
     conn.commit()
     conn.close()
 
 def merge_albums(source_name, target_name):
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
-    cursor.execute("PRAGMA foreign_keys = ON;")
     
     # Get IDs
     cursor.execute("SELECT ID FROM Album WHERE Name = ?", (source_name,))
@@ -1341,7 +1349,7 @@ def merge_albums(source_name, target_name):
     conn.close()
 
 def combine_albums(album1_name, album2_name, new_album_name):
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
     
     # Create new album
@@ -1368,9 +1376,8 @@ def correct_face_tag(media_id, old_name, new_name, box):
     Updates the person assignment for a specific face in a media file.
     Creates the new person if they don't exist.
     """
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
-    cursor.execute("PRAGMA foreign_keys = ON;")
 
     if not _media_exists(cursor, media_id):
         conn.close()
@@ -1417,9 +1424,8 @@ def add_manual_face(media_id, name, box):
     Manually inserts a face record for a media file.
     Useful for pets or missed detections.
     """
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
-    cursor.execute("PRAGMA foreign_keys = ON;")
 
     if not _media_exists(cursor, media_id):
         conn.close()
@@ -1451,7 +1457,7 @@ def add_manual_face(media_id, name, box):
 
 def rejected_face_boxes(media_path):
     """The (x1, y1, x2, y2) boxes the user marked as not a face in one photo."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     try:
         return conn.execute("""
             SELECT R.Box_X1, R.Box_Y1, R.Box_X2, R.Box_Y2
@@ -1469,9 +1475,8 @@ def reject_face(media_id, box):
     Returns the names of the people it was saved as who have no face left in
     any photo, or None when the photo has no face at this box.
     """
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
-    cursor.execute("PRAGMA foreign_keys = ON;")
     try:
         faces = cursor.execute("""
             SELECT X.ID, X.Media_ID_FKey, P.ID, P.Description
@@ -1502,7 +1507,7 @@ def reject_person(name):
 
     Returns how many faces were removed, or None when there is no such person.
     """
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     try:
         person = conn.execute("SELECT ID FROM Person WHERE Description = ?", (name,)).fetchone()
         if person is None:
@@ -1569,9 +1574,8 @@ def set_object_tag(media_id, tag, action):
     if action not in TAG_ACTIONS:
         raise ValueError(f"unknown tag action: {action!r}")
 
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     cursor = conn.cursor()
-    cursor.execute("PRAGMA foreign_keys = ON;")
     try:
         if not _media_exists(cursor, media_id):
             return False
@@ -1647,9 +1651,8 @@ def store_embeddings_by_id(media_id, model, frames):
     Raises sqlite3.IntegrityError if the media was deleted meanwhile, rather
     than leaving orphan rows.
     """
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     try:
-        conn.execute("PRAGMA foreign_keys = ON;")
         _write_embeddings(conn.cursor(), media_id, model, frames)
         conn.commit()
     finally:
@@ -1659,7 +1662,7 @@ def store_embeddings_by_id(media_id, model, frames):
 
 def delete_embeddings_except(model):
     """Drop rows from any other model; None (search off) drops everything."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     try:
         if model is None:
             cursor = conn.execute("DELETE FROM MediaEmbedding")
@@ -1678,7 +1681,7 @@ def media_missing_embeddings(model, limit):
     from database import folders
 
     reachable, values = folders.reachable()
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     try:
         return conn.execute(f"""
             SELECT Media.ID, Media.Path FROM Media
@@ -1699,7 +1702,7 @@ def embedding_counts(model):
     from database import folders
 
     reachable, values = folders.reachable()
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     try:
         indexed = conn.execute("""
             SELECT COUNT(DISTINCT E.Media_ID_FKey) FROM MediaEmbedding E
@@ -1717,7 +1720,7 @@ def embedding_counts(model):
 
 def load_embedding_matrix(model):
     """All of one model's vectors, as (media ids, frame seconds, matrix)."""
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     try:
         rows = conn.execute("""
             SELECT Media_ID_FKey, Frame_Sec, Vector FROM MediaEmbedding
@@ -1742,7 +1745,7 @@ def media_paths_by_id(ids):
     ids = [int(i) for i in ids]
     if not ids:
         return {}
-    conn = sqlite3.connect(DB_PATH)
+    conn = _connect()
     try:
         paths = {}
         for start in range(0, len(ids), ID_CHUNK):
@@ -1766,7 +1769,11 @@ _CUSTOM_TAG_FIELDS = {
 
 
 def _connect():
+    """The one way to open the library. What is in view on this connection is
+    what is in view for whoever is looking now."""
     conn = sqlite3.connect(DB_PATH)
+    user = viewer.now()
+    conn.create_function("viewer", 0, lambda: user, deterministic=True)
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
 

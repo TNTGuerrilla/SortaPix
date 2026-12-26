@@ -3,7 +3,7 @@ import os
 from dataclasses import dataclass
 
 from analyzer.media_frames import is_video_path
-from database import db
+from database import db, viewer
 from utils.image import safe_label
 
 
@@ -31,7 +31,10 @@ def usable_id(value):
 
 
 _COLUMNS = "Media.ID, Path, Modified, Fingerprint, Shown_Name, Changed"
-_HIDDEN = "Media.ID IN (SELECT Media_ID_FKey FROM HiddenMedia WHERE Hidden_For = 0)"
+# Without a viewer, what someone hid only for themselves is not even found:
+# nobody knows whether it is them.
+_OPEN_TO_VIEWER = ("Excluded = 0 AND (viewer() IS NOT NULL OR NOT EXISTS "
+                   "(SELECT 1 FROM HiddenMedia WHERE Media_ID_FKey = Media.ID AND Hidden_For != 0))")
 
 
 def _photo(row):
@@ -40,12 +43,13 @@ def _photo(row):
 
 def find(media_id):
     """The photo or video with this number, or None. Finds hidden ones and ones
-    whose file is gone, but none in a folder that was unticked or removed."""
+    whose file is gone, but none in a folder that was unticked or removed, and
+    without a viewer none that someone hid only for themselves."""
     if not usable_id(media_id):
         return None
     conn = db._connect()
     try:
-        row = conn.execute(f"SELECT {_COLUMNS} FROM Media WHERE ID = ? AND Excluded = 0", (media_id,)).fetchone()
+        row = conn.execute(f"SELECT {_COLUMNS} FROM Media WHERE ID = ? AND {_OPEN_TO_VIEWER}", (media_id,)).fetchone()
     finally:
         conn.close()
     return _photo(row) if row else None
@@ -80,18 +84,24 @@ def _kind(name):
     return ".jpg" if ending == ".jpeg" else ending
 
 
-def hide(ids):
-    """Take photos out of view for everyone. Returns how many were not hidden
-    yet, and how many others of their stacks are still shown."""
+def hide(ids, for_everyone=False):
+    """Take photos out of view, for the viewer or for everyone. Returns how many
+    were not hidden that way yet, and how many others of their stacks are still
+    shown."""
+    hidden_for = viewer.hiding_for(for_everyone)
     chosen = [(media_id,) for media_id in dict.fromkeys(ids) if usable_id(media_id)]
     conn = db._connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
         before = conn.total_changes
-        conn.executemany("""
-            INSERT OR IGNORE INTO HiddenMedia (Media_ID_FKey) SELECT ID FROM Media WHERE ID = ? AND Excluded = 0
+        conn.executemany(f"""
+            INSERT OR IGNORE INTO HiddenMedia (Media_ID_FKey, Hidden_For)
+            SELECT ID, {hidden_for:d} FROM Media WHERE ID = ? AND Excluded = 0
         """, chosen)
         hidden = conn.total_changes - before
+        if hidden_for == viewer.EVERYONE:
+            # Or they would stay hidden for the viewer once restored.
+            conn.executemany("DELETE FROM HiddenMedia WHERE Media_ID_FKey = ? AND Hidden_For = viewer()", chosen)
         others = set()
         for one in chosen:
             others.update(row[0] for row in conn.execute("""
@@ -103,13 +113,14 @@ def hide(ids):
         conn.close()
 
 
-def restore(ids):
-    """Undo hide. Returns how many were hidden."""
+def restore(ids, for_everyone=False):
+    """Undo hide, of the same kind. Returns how many were hidden that way."""
+    hidden_for = viewer.hiding_for(for_everyone)
     conn = db._connect()
     try:
         before = conn.total_changes
-        conn.executemany("DELETE FROM HiddenMedia WHERE Media_ID_FKey = ? AND Hidden_For = 0",
-                         [(media_id,) for media_id in ids if usable_id(media_id)])
+        conn.executemany("DELETE FROM HiddenMedia WHERE Media_ID_FKey = ? AND Hidden_For = ?",
+                         [(media_id, hidden_for) for media_id in ids if usable_id(media_id)])
         conn.commit()
         return conn.total_changes - before
     finally:
@@ -126,16 +137,32 @@ def _some(condition, order, limit):
         conn.close()
 
 
-def hidden(limit):
-    """(photos hidden for everyone, the last hidden first, how many there are).
-    Not those in unticked folders, which come back by ticking the folder."""
-    return _some(f"Excluded = 0 AND {_HIDDEN}",
-                 "(SELECT rowid FROM HiddenMedia WHERE Media_ID_FKey = Media.ID AND Hidden_For = 0) DESC", limit)
+def hidden(limit, for_everyone=False):
+    """(photos the viewer hid only for themselves, or those hidden for everyone,
+    the last hidden first, how many there are). Not those in unticked folders,
+    which come back by ticking the folder."""
+    row = f"FROM HiddenMedia WHERE Media_ID_FKey = Media.ID AND Hidden_For = {viewer.hiding_for(for_everyone):d}"
+    return _some(f"{_OPEN_TO_VIEWER} AND EXISTS (SELECT 1 {row})", f"(SELECT rowid {row}) DESC", limit)
+
+
+def hidden_only_for_someone():
+    """(photos, people) that someone hid only for themselves, for a page that
+    may not say which."""
+    conn = db._connect()
+    try:
+        return conn.execute("""
+            SELECT (SELECT COUNT(DISTINCT Media_ID_FKey) FROM HiddenMedia JOIN Media ON Media.ID = Media_ID_FKey
+                    WHERE Hidden_For != 0 AND Excluded = 0),
+                   (SELECT COUNT(DISTINCT Person_ID_FKey) FROM HiddenPerson WHERE Hidden_For != 0)
+        """).fetchone()
+    finally:
+        conn.close()
 
 
 def missing(limit):
     """The same for photos whose file is gone, without the hidden ones."""
-    return _some(f"Excluded = 0 AND Missing_Since IS NOT NULL AND NOT {_HIDDEN}",
+    return _some("Excluded = 0 AND Missing_Since IS NOT NULL AND NOT EXISTS "
+                 f"(SELECT 1 FROM HiddenMedia WHERE Media_ID_FKey = Media.ID AND {viewer.HIDDEN})",
                  "Missing_Since DESC, Media.ID DESC", limit)
 
 
