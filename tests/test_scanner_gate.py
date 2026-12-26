@@ -331,6 +331,35 @@ def test_a_request_during_that_scan_starts_another(surveys, monkeypatch):
     assert len(surveys.done) == 2
 
 
+def test_stopping_leaves_a_finished_scan_alone(surveys):
+    """Its event loop may have closed since, and waiting for it would fail."""
+    async def ask():
+        await scanner.request_scan(surveys.ids["first"])
+
+    asyncio.run(ask())
+    asyncio.run(scanner.stop())
+    assert [name for name, _start, _now in surveys.done] == ["first"]
+
+
+def test_stopping_ends_the_running_scan_and_forgets_the_rest(surveys, monkeypatch):
+    async def ask():
+        started = asyncio.Event()
+
+        async def endless(*args):
+            started.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(scanner, "scan_unprocessed", endless)
+        scan = scanner.request_scan(surveys.ids["first"])
+        await started.wait()
+        scanner.request_scan(surveys.ids["second"])
+        await scanner.stop()
+        assert scan.cancelled()
+        assert not scanner.is_busy(surveys.ids["second"])
+
+    asyncio.run(ask())
+
+
 def test_a_folder_that_cannot_be_compared_does_not_stop_the_others(surveys, monkeypatch, capsys):
     survey = scanner.survey
 

@@ -95,7 +95,7 @@ def is_busy(folder_id):
 async def stop():
     """End the running scan, and forget the ones that wait."""
     _requests.clear()
-    if _worker is not None:
+    if _worker is not None and not _worker.done():
         _worker.cancel()
         await asyncio.gather(_worker, return_exceptions=True)
 
