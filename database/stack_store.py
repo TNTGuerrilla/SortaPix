@@ -373,8 +373,8 @@ def drop_burst_links_except(model):
         conn.close()
 
 
-def _member(media_id, path):
-    return {"id": media_id, "name": photos.shown_name(path), "video": is_video_path(path)}
+def _member(media_id, path, name):
+    return {"id": media_id, "name": photos.shown_name(path, name), "video": is_video_path(path)}
 
 
 def stack_members(media_id):
@@ -382,12 +382,12 @@ def stack_members(media_id):
     when it is not stacked, or out of view."""
     conn = db._connect()
     try:
-        row = conn.execute("SELECT Path, Stack_ID FROM Media WHERE ID = ?", (media_id,)).fetchone()
+        row = conn.execute("SELECT Path, Shown_Name, Stack_ID FROM Media WHERE ID = ?", (media_id,)).fetchone()
         if row is None:
             return []
         members = [_member(*r) for r in conn.execute(
-            "SELECT ID, Path FROM ShownMedia WHERE Stack_ID = ? ORDER BY Modified, ID", (row[1],))]
-        return members if any(m["id"] == media_id for m in members) else [_member(media_id, row[0])]
+            "SELECT ID, Path, Shown_Name FROM ShownMedia WHERE Stack_ID = ? ORDER BY Modified, ID", (row[2],))]
+        return members if any(m["id"] == media_id for m in members) else [_member(media_id, row[0], row[1])]
     finally:
         conn.close()
 
@@ -405,7 +405,7 @@ def _fold_sql(ctes, view_select):
     return head + f"""
         fold_view AS ({view_select}),
         fold_keyed AS (
-            SELECT fold_view.Media_ID, Media.Path, fold_view.Modified, fold_view.Score,
+            SELECT fold_view.Media_ID, Media.Path, Media.Shown_Name, fold_view.Modified, fold_view.Score,
                    COALESCE(Media.Stack_ID, -fold_view.Media_ID) AS K
             FROM fold_view JOIN ShownMedia AS Media ON Media.ID = fold_view.Media_ID
         ),
@@ -429,19 +429,21 @@ def fold_page(view_select, values, order="gallery", limit=-1, offset=0, ctes="")
     conn = db._connect()
     try:
         tiles = conn.execute(
-            base + f"SELECT K, Media_ID, Path, Modified FROM fold_ranked WHERE Rn = 1 ORDER BY {ORDERS[order]} LIMIT ? OFFSET ?",
+            base + f"SELECT K, Media_ID, Path, Shown_Name, Modified FROM fold_ranked WHERE Rn = 1 "
+                   f"ORDER BY {ORDERS[order]} LIMIT ? OFFSET ?",
             list(values) + [limit, offset]).fetchall()
         stacked = [tile[0] for tile in tiles if tile[0] > 0]
         others = {}
         for chunk in _chunks(stacked):
-            for k, media_id, path in conn.execute(
-                    base + f"SELECT K, Media_ID, Path FROM fold_ranked WHERE Rn > 1 AND K IN ({_marks(chunk)}) ORDER BY K, Rn",
+            for k, media_id, path, name in conn.execute(
+                    base + f"SELECT K, Media_ID, Path, Shown_Name FROM fold_ranked "
+                           f"WHERE Rn > 1 AND K IN ({_marks(chunk)}) ORDER BY K, Rn",
                     list(values) + chunk):
-                others.setdefault(k, []).append(_member(media_id, path))
+                others.setdefault(k, []).append(_member(media_id, path, name))
     finally:
         conn.close()
-    return [{**_member(media_id, path), "modified": modified, "stack": others.get(k, [])}
-            for k, media_id, path, modified in tiles]
+    return [{**_member(media_id, path, name), "modified": modified, "stack": others.get(k, [])}
+            for k, media_id, path, name, modified in tiles]
 
 
 def count_tiles(view_select, values, ctes=""):
@@ -461,16 +463,16 @@ def _rows_for(ids):
     try:
         rows = {}
         for chunk in _chunks(ids):
-            for media_id, path, modified, stack_id in conn.execute(
-                    f"SELECT ID, Path, Modified, Stack_ID FROM ShownMedia WHERE ID IN ({_marks(chunk)})", chunk):
-                rows[media_id] = (path, modified, stack_id)
+            for media_id, path, name, modified, stack_id in conn.execute(
+                    f"SELECT ID, Path, Shown_Name, Modified, Stack_ID FROM ShownMedia WHERE ID IN ({_marks(chunk)})", chunk):
+                rows[media_id] = (path, name, modified, stack_id)
         return rows
     finally:
         conn.close()
 
 
 def stack_keys(ids):
-    return {(sid if sid is not None else -i) for i, (_p, _m, sid) in _rows_for(ids).items()}
+    return {(sid if sid is not None else -i) for i, (_path, _name, _modified, sid) in _rows_for(ids).items()}
 
 
 def fold_ids(ids, exclude_keys=()):
@@ -482,18 +484,17 @@ def fold_ids(ids, exclude_keys=()):
     for media_id in ids:
         if media_id not in rows:
             continue
-        path, modified, stack_id = rows[media_id]
+        path, name, modified, stack_id = rows[media_id]
         key = stack_id if stack_id is not None else -media_id
         if key in excluded:
             continue
         if key not in members:
             members[key] = []
             order.append(key)
-        members[key].append((modified, media_id, path))
+        members[key].append((modified, media_id, path, name))
     tiles = []
     for key in order:
-        group = sorted(members[key])
-        modified, media_id, path = group[0]
-        tiles.append({**_member(media_id, path), "modified": modified,
-                      "stack": [_member(m[1], m[2]) for m in group[1:]]})
+        group = sorted(members[key], key=lambda member: member[:2])
+        tiles.append({**_member(*group[0][1:]), "modified": group[0][0],
+                      "stack": [_member(*member[1:]) for member in group[1:]]})
     return tiles

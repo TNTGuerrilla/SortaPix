@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from analyzer.media_frames import is_video_path
 from database import db
+from utils.image import safe_label
 
 
 @dataclass(frozen=True)
@@ -16,8 +17,10 @@ class Photo:
     fingerprint: bytes | None
 
 
-def shown_name(path):
-    return os.path.basename(path)
+def shown_name(path, given=None):
+    """What a photo is called on pages: the name given to it in SortaPix, or
+    that of its file."""
+    return given or os.path.basename(path)
 
 
 def usable_id(value):
@@ -26,12 +29,12 @@ def usable_id(value):
     return type(value) is int and 0 < value < 2 ** 63
 
 
-_COLUMNS = "Media.ID, Path, Modified, Fingerprint"
+_COLUMNS = "Media.ID, Path, Modified, Fingerprint, Shown_Name"
 _HIDDEN = "Media.ID IN (SELECT Media_ID_FKey FROM HiddenMedia WHERE Hidden_For = 0)"
 
 
 def _photo(row):
-    return Photo(row[0], row[1], shown_name(row[1]), is_video_path(row[1]), row[2], row[3])
+    return Photo(row[0], row[1], shown_name(row[1], row[4]), is_video_path(row[1]), row[2], row[3])
 
 
 def find(media_id):
@@ -45,6 +48,35 @@ def find(media_id):
     finally:
         conn.close()
     return _photo(row) if row else None
+
+
+def rename(photo, name):
+    """Call a photo something else, on pages and in downloads. Its file keeps
+    its name, which an empty one brings back. Returns the new name. Raises
+    ValueError for a name that no file could have."""
+    name = name.strip()
+    if name:
+        safe_label(name)
+        # Never another ending than the file's: a photo that contains a web
+        # page would otherwise be opened as one after the download.
+        kind = _kind(photo.path)
+        if _kind(name) != kind:
+            name = name.rstrip(". ") + os.path.splitext(photo.path)[1]
+        name = safe_label(name)
+    if name == os.path.basename(photo.path):
+        name = ""
+    conn = db._connect()
+    try:
+        conn.execute("UPDATE Media SET Shown_Name = ? WHERE ID = ?", (name or None, photo.id))
+        conn.commit()
+    finally:
+        conn.close()
+    return shown_name(photo.path, name)
+
+
+def _kind(name):
+    ending = os.path.splitext(name)[1].lower()
+    return ".jpg" if ending == ".jpeg" else ending
 
 
 def hide(ids):
@@ -142,15 +174,16 @@ def has_content(fingerprint):
         conn.close()
 
 
-def sizes(paths):
-    """How many bytes each of these files had when it was analyzed."""
-    paths, found = list(paths), []
+def facts(ids):
+    """[(whether it is a video, its size in bytes, when it was taken)] as known
+    since the analysis."""
+    ids, found = list(ids), []
     conn = db._connect()
     try:
-        for i in range(0, len(paths), db.ID_CHUNK):
-            chunk = paths[i:i + db.ID_CHUNK]
-            found += [row[0] for row in conn.execute(
-                f"SELECT Size FROM Media WHERE Path IN ({','.join('?' * len(chunk))})", chunk) if row[0]]
+        for i in range(0, len(ids), db.ID_CHUNK):
+            chunk = ids[i:i + db.ID_CHUNK]
+            found += [(is_video_path(path), size, modified) for path, size, modified in conn.execute(
+                f"SELECT Path, Size, Modified FROM Media WHERE ID IN ({','.join('?' * len(chunk))})", chunk)]
     finally:
         conn.close()
     return found

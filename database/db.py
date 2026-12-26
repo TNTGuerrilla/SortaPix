@@ -867,23 +867,18 @@ def rename_tag(old_name, new_name):
     return custom_skipped
 
 
-def search_faces_only(query, limit=100, offset=0):
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-
-    sql = """
-        SELECT DISTINCT Media.Path
-        FROM ShownMedia AS Media
-        JOIN MediaXREFPerson ON Media.ID = MediaXREFPerson.Media_ID_FKey
-        JOIN Person ON MediaXREFPerson.Person_ID_FKey = Person.ID
-        WHERE Person.Description = ?
-        LIMIT ? OFFSET ?
-    """
-
-    cursor.execute(sql, (query.strip(), limit, offset))
-    results = [row[0] for row in cursor.fetchall()]
-    conn.close()
-    return results
+def person_media(name):
+    """The numbers of all photos and videos of a person that are in view."""
+    conn = _connect()
+    try:
+        return [row[0] for row in conn.execute("""
+            SELECT ID FROM ShownMedia WHERE ID IN (
+                SELECT Media_ID_FKey FROM MediaXREFPerson X JOIN Person ON Person.ID = X.Person_ID_FKey
+                WHERE Person.Description = ?)
+            ORDER BY ID
+        """, (name.strip(),))]
+    finally:
+        conn.close()
 
 def _media_exists(cursor, media_id):
     return cursor.execute("SELECT 1 FROM Media WHERE ID = ?", (media_id,)).fetchone() is not None
@@ -993,15 +988,15 @@ def create_album(name):
     conn.commit()
     conn.close()
 
-def add_media_to_album(album, media_id):
+def add_media_to_album(album, *media_ids):
     conn = _connect()
     try:
-        conn.execute("""
+        conn.executemany("""
             INSERT INTO AlbumXREFMedia (Album_ID_FKey, Media_ID_FKey)
             SELECT Album.ID, Media.ID FROM Album, Media
             WHERE Album.Name = ? AND Media.ID = ? AND NOT EXISTS (
                 SELECT 1 FROM AlbumXREFMedia X WHERE X.Album_ID_FKey = Album.ID AND X.Media_ID_FKey = Media.ID)
-        """, (album, media_id))
+        """, [(album, media_id) for media_id in media_ids])
         conn.commit()
     finally:
         conn.close()

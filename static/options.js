@@ -119,15 +119,16 @@ async function hideTiles(chosen) {
 
     // rename file
     async function renameFile(media) {
-        const newName = await customPrompt("Enter new filename (with extension):", media.name);
-        if (!newName || newName === media.name) return;
+        const newName = await customPrompt(
+            "Enter a new name. The file itself keeps its name, and leaving this empty brings that back.", media.name);
+        if (newName === null || newName === media.name) return;
         fetch(`/rename_file`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ id: media.id, new_name: newName })
         }).then(res => res.json()).then(async data => {
             if (data.error) return customAlert(data.error, "Error");
-            await customAlert(data.message || "File renamed");
+            await customAlert(data.message || "Renamed.");
             location.reload();
         });
     }

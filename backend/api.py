@@ -6,14 +6,11 @@ import math
 import time
 import shutil
 import asyncio
-import datetime
 import tempfile
 import threading
 import mimetypes
 import cv2
 from PIL import Image
-from PIL.ExifTags import TAGS
-from datetime import datetime
 from functools import lru_cache
 from urllib.parse import quote, urlsplit
 from concurrent.futures import ThreadPoolExecutor
@@ -1180,32 +1177,14 @@ async def rename_file(request: Request):
     if error:
         return error
     new_name = data.get("new_name")
-    if not isinstance(new_name, str) or not new_name:
+    if not isinstance(new_name, str):
         return JSONResponse({"error": "Missing parameters"}, status_code=400)
-
-    old_path = await asyncio.to_thread(_file_of, photo)
-    if old_path is None:
-        return JSONResponse({"error": "Original file not found"}, status_code=404)
-    folder = os.path.dirname(old_path)
-    new_path = path_inside(folder, new_name)
-    if new_path is None or os.path.dirname(new_path) != folder:
-        return JSONResponse({"error": "Invalid path"}, status_code=400)
-
-    # Otherwise a web page uploaded as a photo could be turned back into one.
-    same_kind = os.path.splitext(old_path)[1].lower() == os.path.splitext(new_path)[1].lower()
-    if not same_kind and not is_supported_media(new_path):
-        return JSONResponse({"error": "The new name must end like a photo or video, such as .jpg."}, status_code=400)
-    if os.path.exists(new_path):
-        return JSONResponse({"error": "Target name already exists"}, status_code=400)
-
-    os.rename(old_path, new_path)
-    conn = db._connect()
     try:
-        conn.execute("UPDATE Media SET Path = ? WHERE ID = ?", (db.full_path(new_path), photo.id))
-        conn.commit()
-    finally:
-        conn.close()
-    return JSONResponse({"message": f"{photo.name} renamed to {os.path.basename(new_path)}"})
+        name = await asyncio.to_thread(photos.rename, photo, new_name)
+    except ValueError:
+        return JSONResponse({"error": "This name cannot be used. Leave out characters like / and ?, and keep it "
+                                      "under 200 letters."}, status_code=400)
+    return JSONResponse({"message": f"{photo.name} is now called {name}."})
 
 @app.post("/open_directory")
 def open_directory(id: int):
@@ -1296,34 +1275,26 @@ print("[DEBUG] WebSocket route active: /ws/updates")
 
 @app.get("/person_details/{name}")
 def person_details(name: str):
-    paths = db.search_faces_only(name)
-    if not paths:
+    known = photos.facts(db.person_media(name))
+    if not known:
         return JSONResponse({"error": f"No media for {name}"}, status_code=404)
-
-    images = [p for p in paths if not p.lower().endswith(('.mp4', '.mov', '.avi', '.mkv'))]
-    videos = [p for p in paths if p not in images]
-
-    sizes = photos.sizes(paths)
-    timestamps = []
-
-    for abs_path in folders.connected(paths):
-        if os.path.exists(abs_path):
-            ts = extract_exif_date(abs_path)
-            if ts:
-                timestamps.append(ts)
-
-    common_objects = db.get_common_objects_for_face(name)
-
+    videos = sum(video for video, _size, _taken in known)
+    sizes = [size for _video, size, _taken in known]
+    dates = [taken for _video, _size, taken in known]
     return JSONResponse({
-    "total": len(paths),
-    "images": len(images),
-    "videos": len(videos),
-    "min_size": min(sizes) if sizes else 0,
-    "max_size": max(sizes) if sizes else 0,
-    "first_seen": min(timestamps) if timestamps else None,
-    "last_seen": max(timestamps) if timestamps else None,
-    "objects": common_objects or []
-})
+        "total": len(known),
+        "images": len(known) - videos,
+        "videos": videos,
+        "min_size": min(sizes),
+        "max_size": max(sizes),
+        "first_seen": min(dates),
+        "last_seen": max(dates),
+        "objects": db.get_common_objects_for_face(name) or []
+    })
+
+# The zip is made in memory.
+EXPORT_LIMIT = 100
+
 
 @app.get("/export_person/{name}")
 def export_person(name: str):
@@ -1331,30 +1302,30 @@ def export_person(name: str):
     from io import BytesIO
     from fastapi.responses import StreamingResponse
 
-    paths = db.search_faces_only(name)
-    if not paths:
+    chosen = [photo for photo in map(photos.find, db.person_media(name)[:EXPORT_LIMIT]) if photo is not None]
+    if not chosen:
         return JSONResponse({"error": f"No media found for {name}"}, status_code=404)
-    paths = folders.connected(paths)
+    paths = set(folders.connected([photo.path for photo in chosen]))
     if not paths:
         return JSONResponse({"error": f"The folders with photos of {name} are not connected."}, status_code=404)
 
     buffer = BytesIO()
     taken = set()
     with zipfile.ZipFile(buffer, "w") as zipf:
-        for path in paths:
-            if not os.path.exists(path):
+        for photo in chosen:
+            if photo.path not in paths or not os.path.exists(photo.path):
                 continue
             # Photos from different folders can have the same name.
-            stem, ending = os.path.splitext(photos.shown_name(path))
-            name, number = f"{stem}{ending}", 2
-            while name.casefold() in taken:
-                name, number = f"{stem} ({number}){ending}", number + 1
-            taken.add(name.casefold())
-            zipf.write(path, arcname=name)
+            stem, ending = os.path.splitext(photo.name)
+            inside, number = photo.name, 2
+            while inside.casefold() in taken:
+                inside, number = f"{stem} ({number}){ending}", number + 1
+            taken.add(inside.casefold())
+            zipf.write(photo.path, arcname=inside)
 
     buffer.seek(0)
     return StreamingResponse(buffer, media_type="application/zip", headers={
-        "Content-Disposition": f"attachment; filename={name}_collection.zip"
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(f'{name}_collection.zip', safe='')}"
     })
 
 
@@ -1370,8 +1341,7 @@ async def create_album_from_person(request: Request):
         return _unusable_name(name)
 
     db.create_album(name)
-    for path in db.search_faces_only(name):
-        db.add_media_to_album(name, db.media_id_for_path(path))
+    db.add_media_to_album(name, *db.person_media(name))
 
     return JSONResponse({"message": f"Album created: {name}"})
 
@@ -1571,21 +1541,6 @@ def search_area(request: Request, lat: float = Query(...), lng: float = Query(..
         "request": request,
         "grouped_results": grouped
     })
-
-def extract_exif_date(path):
-    try:
-        if not path.lower().endswith((".jpg", ".jpeg", ".png")):
-            return None
-        image = Image.open(path)
-        exif_data = image._getexif()
-        if not exif_data:
-            return None
-        for tag, value in exif_data.items():
-            if TAGS.get(tag) == "DateTimeOriginal":
-                return datetime.strptime(value, "%Y:%m:%d %H:%M:%S").timestamp()
-    except Exception as e:
-        print(f"[EXIF WARN] Failed EXIF timestamp for {path}: {e}")
-    return None
 
 def _kept_preview(photo):
     """The path of a photo's preview, made now if there is none, or None when
