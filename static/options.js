@@ -96,15 +96,24 @@ async function postJson(url, body) {
     return null;
 }
 
-// Take photos out of view for everyone. Of a stack only the photo on the tile
-// is hidden, and the next one takes its place.
+// Take photos out of view: for whoever is signed in, or for everyone. Without a
+// login both mean everyone. Of a stack only the photo on the tile is hidden, and
+// the next one takes its place.
 function hideMedia(media, tile) {
     return hideTiles([tile]);
 }
 
-async function hideTiles(chosen) {
+function hideForEveryone(media, tile) {
+    return hideTiles([tile], true);
+}
+
+function hiddenMessage(forEveryone) {
+    return SIGNED_IN && !forEveryone ? "Hidden for you. Others still see it." : "Hidden for everyone.";
+}
+
+async function hideTiles(chosen, forEveryone = false) {
     const ids = chosen.map(tile => Number(tile.dataset.id));
-    const data = await postJson("/hide", { ids });
+    const data = await postJson("/hide", { ids, for_everyone: forEveryone });
     if (!data) return;
     const groups = new Set(chosen.map(tile => tile.closest(".date-group")).filter(Boolean));
     const swapped = chosen.map(tile => {
@@ -124,12 +133,12 @@ async function hideTiles(chosen) {
     tidy(-gone);
 
     const others = data.still_in_stack;
-    const message = "Hidden for everyone."
+    const message = hiddenMessage(forEveryone)
         + (others === 1 ? " 1 similar photo is still shown." : others ? ` ${others} similar photos are still shown.` : "");
     showToast(message, {
         label: "Undo",
         action: async () => {
-            if (!(await postJson("/restore", { ids }))) return;
+            if (!(await postJson("/restore", { ids, for_everyone: forEveryone }))) return;
             swapped.forEach(([tile, instead]) => instead.replaceWith(tile));
             tidy(gone);
         }
@@ -158,6 +167,7 @@ const THUMB_ACTIONS = [
     ON_HOST ? ["Show in Folder", openDirectory] : ["Copy Address", copyAddress],
     ["View Similar", handleViewSimilar],
     ["Hide", hideMedia],
+    ...(SIGNED_IN ? [["Hide for everyone", hideForEveryone]] : []),
     ["Rename", renameFile],
 ];
 
@@ -272,16 +282,22 @@ async function renamePerson(name) {
     window.location.href = `/people/${encodeURIComponent(newName.trim())}`;
 }
 
-// Hide a person from the People page for everyone, or show them there again.
-async function togglePersonHidden(button, name) {
-    const hide = button.dataset.hidden !== "true";
-    if (!(await postJson(hide ? "/hide_person" : "/restore_person", { name }))) return;
-    button.dataset.hidden = hide;
-    if (hide) {
-        showToast("Hidden for everyone.", { label: "Undo", action: () => togglePersonHidden(button, name) });
-    } else {
-        showToast(`${name} is on the People page again.`);
-    }
+// Hide a person from the People page, or show them there again. The answer says
+// for whom they are hidden now: "everyone", "me" or "no".
+async function hidePerson(button, name, forEveryone) {
+    const data = await postJson("/hide_person", { name, for_everyone: forEveryone });
+    if (!data) return;
+    button.closest(".hide-person").dataset.hidden = data.hidden;
+    showToast(hiddenMessage(forEveryone), { label: "Undo", action: () => restorePerson(button, name) });
+}
+
+async function restorePerson(button, name) {
+    const place = button.closest(".hide-person");
+    const data = await postJson("/restore_person", { name, for_everyone: place.dataset.hidden === "everyone" });
+    if (!data) return;
+    place.dataset.hidden = data.hidden;
+    showToast(data.hidden === "me" ? "Restored for everyone else. You hid them for yourself too."
+        : `${name} is on the People page again.`);
 }
 
 // A Restore button on the Hidden screen.

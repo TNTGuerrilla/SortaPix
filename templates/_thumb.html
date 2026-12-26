@@ -26,6 +26,9 @@
         <button onclick="thumbAction(this, {{ 'openDirectory' if on_host else 'copyAddress' }})">{{ "Show in Folder" if on_host else "Copy Address" }}</button>
         <button onclick="thumbAction(this, handleViewSimilar)">View Similar</button>
         <button onclick="thumbAction(this, hideMedia)">Hide</button>
+        {% if user %}
+        <button onclick="thumbAction(this, hideForEveryone)">Hide for everyone</button>
+        {% endif %}
         <button onclick="thumbAction(this, renameFile)">Rename</button>
     </div>
 </div>

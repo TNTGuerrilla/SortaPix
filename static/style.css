@@ -182,7 +182,8 @@ body.select-mode .gallery .thumb .options-btn-mini { display: none; }
 #select-btn[hidden] { display: none; }
 .select-bar {
   position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
-  display: flex; gap: 12px; align-items: center; z-index: 900;
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 12px; align-items: center; z-index: 900;
+  width: max-content; max-width: calc(100vw - 32px);
   background: var(--bg-secondary); border: 1px solid var(--wireframe);
   border-radius: 12px; padding: 8px 16px; box-shadow: 0 4px 16px rgba(0,0,0,0.3);
 }
@@ -347,8 +348,8 @@ body.select-mode .gallery .thumb .options-btn-mini { display: none; }
 }
 .hidden-restore:hover { border-color: var(--accent-primary); }
 .hidden-nothing { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; height: 50vh; color: var(--text-muted); }
-.hide-person > span { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; }
-.hide-person[data-hidden="true"] .when-shown, .hide-person[data-hidden="false"] .when-hidden { display: none; }
+.hide-person { display: contents; }
+.hide-person:not([data-hidden="no"]) .when-shown, .hide-person[data-hidden="no"] .when-hidden { display: none; }
 
 /* === People Page Layout === */
 .people-grid {

@@ -8,7 +8,7 @@ from pydantic import StrictBool, StrictInt
 
 import utils.image
 from backend.pages import templates
-from database import db, photos
+from database import db, photos, viewer
 from utils.image import bare_label
 
 router = APIRouter()
@@ -37,19 +37,41 @@ def _has_picture(name):
 def hide_person(name: str = Body(embed=True), for_everyone: StrictBool = Body(False, embed=True)):
     if not db.hide_person(name, may_add=_has_picture(name), for_everyone=for_everyone):
         return JSONResponse({"error": "This person no longer exists."}, status_code=404)
-    return {"hidden": name}
+    return {"hidden": person_hidden_for(name)}
 
 
 @router.post("/restore_person")
 def restore_person(name: str = Body(embed=True), for_everyone: StrictBool = Body(False, embed=True)):
     db.restore_person(name, for_everyone)
-    return {"restored": name}
+    return {"hidden": person_hidden_for(name)}
+
+
+def person_hidden_for(name):
+    """"everyone", "me" for only the viewer, or "no"."""
+    if name in db.hidden_people(for_everyone=True):
+        return "everyone"
+    return "me" if name in db.hidden_people() else "no"
 
 
 @router.get("/hidden", response_class=HTMLResponse)
 def hidden_screen(request: Request):
-    hidden, hidden_count = photos.hidden(AT_MOST)
+    def kind(for_everyone):
+        some, count = photos.hidden(AT_MOST, for_everyone)
+        return {"photos": some, "count": count, "people": db.hidden_people(for_everyone)}
+
+    has_viewer = viewer.now() is not None
     missing, missing_count = photos.missing(AT_MOST)
     return templates.TemplateResponse(request, "hidden.html", {
-        "hidden": hidden, "hidden_count": hidden_count, "people": db.hidden_people(),
+        "mine": kind(False) if has_viewer else None, "everyones": kind(True),
+        "private": None if has_viewer else _how_many(*photos.hidden_only_for_someone()),
         "missing": missing, "missing_count": missing_count})
+
+
+def _how_many(photo_count, person_count):
+    """What stays hidden while nobody can say that it is theirs, or None."""
+    counts = [f"{count} {one if count == 1 else many}" for count, one, many in
+              ((photo_count, "photo", "photos"), (person_count, "person", "people")) if count]
+    if not counts:
+        return None
+    stay = "stays" if photo_count + person_count == 1 else "stay"
+    return f"{' and '.join(counts)} that someone hid only for themselves {stay} hidden while the login is off."

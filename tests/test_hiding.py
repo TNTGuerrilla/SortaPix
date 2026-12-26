@@ -1,4 +1,5 @@
-"""Hiding photos and people for everyone, and getting them back."""
+"""Hiding photos and people, and getting them back. Who sees what is in
+test_viewer.py."""
 import re
 
 import pytest
@@ -112,7 +113,7 @@ def test_a_person_can_be_hidden_and_restored(client, photo_library):
     assert client.post("/hide_person", json={"name": "Anna"}).status_code == 200
     assert people(client) == {"Ben"}
     assert tiles(client) == [media_id], "the photos of a hidden person stay"
-    assert "Anna" in section(client, "hidden")
+    assert "Anna" in section(client, "everyone")
     assert client.post("/restore_person", json={"name": "Anna"}).status_code == 200
     assert people(client) == {"Anna", "Ben"}
     assert "Anna" not in client.get("/hidden").text
@@ -130,7 +131,7 @@ def test_a_hidden_person_stays_hidden_when_renamed(client, photo_library):
     person(photo_library, "Person 7", photo_library.add("a.jpg"))
     client.post("/hide_person", json={"name": "Person 7"})
     client.post("/rename_person", data={"original": "Person 7", "new_name": "Anna"}, follow_redirects=False)
-    assert people(client) == set() and "Anna" in section(client, "hidden")
+    assert people(client) == set() and "Anna" in section(client, "everyone")
 
 
 @pytest.mark.parametrize("hidden, shown_after", [("source", {"target"}), ("target", set())])
@@ -145,9 +146,9 @@ def test_a_merged_person_is_as_hidden_as_the_one_they_became(client, photo_libra
 
 def test_a_person_page_offers_what_can_be_done(client, photo_library):
     person(photo_library, "Anna", photo_library.add("a.jpg"))
-    assert 'data-hidden="false"' in client.get("/people/Anna").text
+    assert 'data-hidden="no"' in client.get("/people/Anna").text
     client.post("/hide_person", json={"name": "Anna"})
-    assert 'data-hidden="true"' in client.get("/people/Anna").text
+    assert 'data-hidden="everyone"' in client.get("/people/Anna").text
 
 
 # The Hidden screen
@@ -164,8 +165,8 @@ def test_the_hidden_screen_lists_hidden_photos_people_and_missing_photos(client,
     conn.close()
     folders.choose(photo_library.folder / "out", False)
 
-    assert photos_in(section(client, "hidden")) == {hidden, both}
-    assert "Anna" in section(client, "hidden")
+    assert photos_in(section(client, "everyone")) == {hidden, both}
+    assert "Anna" in section(client, "everyone")
     assert photos_in(section(client, "missing")) == {missing}
 
 
@@ -190,8 +191,98 @@ def test_a_long_list_is_cut_off(client, photo_library, monkeypatch):
     monkeypatch.setattr("backend.hidden.AT_MOST", 2)
     ids = [photo_library.add(f"{number}.jpg") for number in range(3)]
     client.post("/hide", json={"ids": ids})
-    part = section(client, "hidden")
+    part = section(client, "everyone")
     assert len(photos_in(part)) == 2 and "2 of 3" in part
+
+
+# With a login
+
+@pytest.fixture
+def signed_in(client):
+    """Makes a browser in which someone with this name is signed in."""
+    from fastapi.testclient import TestClient
+
+    from backend import auth, users
+
+    def make(name):
+        browser = TestClient(client.app)
+        browser.cookies.set(auth.COOKIE, users.start_session(users.add(name, "correct horse").id, True)[0])
+        return browser
+    return make
+
+
+def offers(page):
+    return re.findall(r">\s*(Hide(?: for everyone)?)\s*</", page)
+
+
+def test_whom_to_hide_for_is_only_a_question_with_a_login(client, photo_library, signed_in):
+    person(photo_library, "Anna", photo_library.add("a.jpg"))
+    for address in ("/", "/people/Anna"):
+        assert set(offers(client.get(address).text)) == {"Hide"}
+    anna = signed_in("Anna")
+    for address in ("/", "/people/Anna"):
+        assert set(offers(anna.get(address).text)) == {"Hide", "Hide for everyone"}
+    assert "SIGNED_IN = true" in anna.get("/").text
+
+
+def test_the_hidden_screen_tells_mine_from_everyones(client, photo_library, signed_in):
+    mine, everyones, both = (photo_library.add(f"{name}.jpg") for name in "abc")
+    person(photo_library, "Cleo", photo_library.add("d.jpg"))
+    person(photo_library, "Dora", photo_library.add("e.jpg"))
+    anna, ben = signed_in("Anna"), signed_in("Ben")
+    anna.post("/hide", json={"ids": [mine, both]})
+    anna.post("/hide_person", json={"name": "Cleo"})
+    ben.post("/hide", json={"ids": [everyones, both], "for_everyone": True})
+    ben.post("/hide_person", json={"name": "Dora", "for_everyone": True})
+
+    assert photos_in(section(anna, "mine")) == {mine, both} and "Cleo" in section(anna, "mine")
+    for browser in (anna, ben):
+        shared = section(browser, "everyone")
+        assert photos_in(shared) == {everyones, both} and "Dora" in shared and "Cleo" not in shared
+    page = ben.get("/hidden").text
+    assert 'data-section="mine"' not in page and "Cleo" not in page and "only for themselves" not in page
+    # Each Restore button undoes the kind of hiding it is listed under.
+    assert "for_everyone: true" in shared and "for_everyone: false" not in shared
+    assert "for_everyone: true" not in section(anna, "mine")
+
+
+def test_without_a_login_the_hidden_screen_only_says_how_many(client, photo_library, signed_in):
+    from backend import users
+
+    first, second = photo_library.add("a.jpg"), photo_library.add("b.jpg")
+    person(photo_library, "Cleo", photo_library.add("c.jpg"))
+    anna = signed_in("Anna")
+    anna.post("/hide", json={"ids": [first]})
+    users.turn(False)
+    page = client.get("/hidden").text
+    assert "1 photo that someone hid only for themselves stays hidden while the login is off." in page
+    assert "Nothing is hidden" not in page and "data-section" not in page
+    users.turn(True)
+    ben = signed_in("Ben")
+    assert ben.post("/hide", json={"ids": [first, second]}).json()["hidden"] == 2
+    ben.post("/hide_person", json={"name": "Cleo"})
+    users.turn(False)
+    page = client.get("/hidden").text
+    assert "2 photos and 1 person that someone hid only for themselves stay hidden while the login is off." in page
+    assert not photos_in(page) and "a.jpg" not in page and "Cleo" not in page
+
+
+def test_a_person_page_knows_for_whom_they_are_hidden(client, photo_library, signed_in):
+    person(photo_library, "Cleo", photo_library.add("a.jpg"))
+    anna, ben = signed_in("Anna"), signed_in("Ben")
+
+    def seen(browser):
+        return re.search(r'data-hidden="(\w+)"', browser.get("/people/Cleo").text)[1]
+
+    everyone = {"name": "Cleo", "for_everyone": True}
+    assert anna.post("/hide_person", json={"name": "Cleo"}).json() == {"hidden": "me"}
+    assert (seen(anna), seen(ben)) == ("me", "no")
+    assert ben.post("/hide_person", json=everyone).json() == {"hidden": "everyone"}
+    assert (seen(anna), seen(ben)) == ("everyone", "everyone")
+    # What Anna chose for herself is still there after that.
+    assert anna.post("/restore_person", json=everyone).json() == {"hidden": "me"}
+    assert anna.post("/restore_person", json={"name": "Cleo"}).json() == {"hidden": "no"}
+    assert (seen(anna), seen(ben)) == ("no", "no")
 
 
 # What is gone

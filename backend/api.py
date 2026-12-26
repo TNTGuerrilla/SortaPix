@@ -557,7 +557,7 @@ def people_profile(request: Request, name: str):
         "request": request,
         "grouped_results": grouped_results,
         "person_name": name,
-        "is_hidden": name in db.hidden_people() or name in db.hidden_people(for_everyone=True)
+        "hidden_for": hidden.person_hidden_for(name)
     })
 
 @app.get("/search", response_class=HTMLResponse)
