@@ -10,6 +10,15 @@
     </div>
     <p class="folders-help">SortaPix shows the photos and videos of these folders. It never moves, changes or deletes them. Ticked folders are included. To use one of the buttons below the list, first choose a folder by its name.</p>
 
+    <section id="new-folder" class="folder-panel" aria-labelledby="new-folder-title" hidden>
+        <h2 id="new-folder-title" tabindex="-1">Add this folder?</h2>
+        <p id="new-folder-text"></p>
+        <p id="new-folder-part" hidden></p>
+        <ul id="new-folder-list" class="folder-list" aria-label="Subfolders"></ul>
+        <button type="button" class="folders-button primary" id="new-folder-add">Add</button>
+        <button type="button" class="folders-button" id="new-folder-cancel">Cancel</button>
+    </section>
+
     <ul id="folder-list" class="folder-list" aria-label="Folders"></ul>
     <p id="no-folders" class="folders-help" hidden>No folder has been added yet.</p>
 
@@ -19,7 +28,7 @@
         <button type="button" class="folders-button" data-action="uploads" disabled>Use for uploads</button>
         <button type="button" class="folders-button" data-action="remove" disabled>Remove</button>
     </div>
-    <section id="move-folder" class="move-folder" aria-label="Change location" hidden>
+    <section id="move-folder" class="folder-panel" aria-label="Change location" hidden>
         <p id="move-text" role="status"></p>
         <button type="button" class="folders-button primary" id="move-use" hidden>Use this folder</button>
         <button type="button" class="folders-button" id="move-cancel">Cancel</button>

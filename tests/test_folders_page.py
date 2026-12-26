@@ -133,12 +133,13 @@ def test_an_address_that_cannot_be_opened_is_not_added(client, scans, photo_libr
     assert len(folders.listed()) == 1 and scans == []
 
 
-def test_an_address_that_does_not_answer_is_given_up(client, scans, tmp_path, monkeypatch):
+@pytest.mark.parametrize("url", ["/api/folders", "/api/folders/look"])
+def test_an_address_that_does_not_answer_is_given_up(client, scans, tmp_path, monkeypatch, url):
     answer = threading.Event()
     monkeypatch.setattr(page.scanner, "PATIENCE_SEC", 0.1)
     monkeypatch.setattr(folders, "opens", lambda path: answer.wait(20))
     try:
-        response = client.post("/api/folders", json={"address": str(tmp_path)})
+        response = client.post(url, json={"address": str(tmp_path)})
     finally:
         answer.set()
     assert (response.status_code, response.json()) == (400, {"error": CANNOT_OPEN})
@@ -150,12 +151,97 @@ def test_without_a_login_only_this_computer_names_new_places(client, elsewhere, 
     it sign in to a computer of theirs, otherwise."""
     monkeypatch.setattr(folders, "opens", lambda path: pytest.fail("looked at it"))
     place = {"address": str(tmp_path)}
-    for url in ("/api/folders", f"/api/folders/{folder.id}/compare"):
+    for url in ("/api/folders", "/api/folders/look", f"/api/folders/{folder.id}/compare"):
         response = elsewhere.post(url, json=place)
         assert response.status_code == 403 and "turn on the login" in response.json()["error"]
     assert len(folders.listed()) == 1 and scans == []
     assert "turn on the login" in elsewhere.get("/folders").text
     assert "turn on the login" not in client.get("/folders").text
+
+
+# Before a folder is added
+
+def look(client, address, path=None):
+    return client.post("/api/folders/look", json={"address": str(address), "path": path and str(path)})
+
+
+def looked_at(client, address, path=None):
+    response = look(client, address, path)
+    assert response.status_code == 200, response.text
+    return {item["name"]: (item["included"], item["mixed"], item["has_subfolders"])
+            for item in response.json()["subfolders"]}
+
+
+@pytest.fixture
+def new(tmp_path):
+    """A folder that was never on the list, with some subfolders."""
+    for name in ("a/deeper", "b", ".hidden"):
+        (tmp_path / "new" / name).mkdir(parents=True)
+    return tmp_path / "new"
+
+
+def test_the_subfolders_are_shown_before_a_folder_is_added(client, scans, new):
+    response = look(client, f' "{new}" ').json()
+    assert (response["address"], response["part_of"], response["included"], response["mixed"]) == (
+        str(new), None, True, False)
+    assert looked_at(client, new) == {"a": (True, False, True), "b": (True, False, False)}
+    assert looked_at(client, new, new / "a") == {"deeper": (True, False, False)}
+    assert len(folders.known()) == 1 and scans == [], "nothing has been added yet"
+
+
+def test_what_is_unticked_before_adding_is_never_looked_at(client, scans, photo_library, new, monkeypatch):
+    from backend.survey import survey
+
+    for name in ("top.jpg", "a/one.jpg", "a/deeper/two.jpg", "b/three.jpg"):
+        (new / name).write_bytes(photo_library.write("photo.jpg").read_bytes())
+    added = client.post("/api/folders", json={"address": str(new), "choices": [
+        {"path": str(new), "included": False}, {"path": str(new / "a"), "included": True},
+        {"path": str(new / "a" / "deeper"), "included": False}]}).json()
+    assert scans == [(added["id"], None)]
+    opened, scandir = [], os.scandir
+    monkeypatch.setattr(os, "scandir", lambda path: opened.append(str(path)) or scandir(path))
+    assert survey(folders.get(added["id"])).new == [str(new / "a" / "one.jpg")]
+    assert not {str(new / "b"), str(new / "a" / "deeper")}.intersection(opened)
+
+
+def test_a_folder_that_was_on_the_list_shows_what_was_chosen_then(client, photo_library, folder):
+    (photo_library.folder / "a").mkdir()
+    (photo_library.folder / "b" / "deeper").mkdir(parents=True)
+    choose(client, photo_library.folder / "a", False)
+    choose(client, photo_library.folder / "b" / "deeper", False)
+    client.post(f"/api/folders/{folder.id}/remove")
+    before = folders.choices(folder.path)
+    assert looked_at(client, folder.path) == {"a": (False, False, False), "b": (True, True, True)}
+    assert folders.listed() == [] and folders.choices(folder.path) == before
+
+
+def test_a_folder_in_a_listed_one_says_so_before_it_is_added(client, photo_library, folder):
+    (photo_library.folder / "sub").mkdir()
+    assert look(client, photo_library.folder / "sub").json()["part_of"] == folder.path
+    assert look(client, folder.path).json()["part_of"] == folder.path
+
+
+def test_only_the_named_folder_can_be_looked_into(client, new, tmp_path):
+    for path in (tmp_path, tmp_path / "photos", f"{new}/../photos", f"{new}er", "", "\0"):
+        response = look(client, new, path) if path else client.post(
+            "/api/folders/look", json={"address": str(new), "path": path})
+        assert (response.status_code, "subfolders" in response.json()) == (400, False), path
+
+
+@pytest.mark.parametrize("choices", [[{"path": "{root}/photos", "included": False}],
+                                     [{"path": "{new}/a", "included": False}, {"path": "nowhere", "included": False}]])
+def test_a_choice_for_another_place_adds_nothing(client, scans, folder, new, tmp_path, choices):
+    choices = [{**one, "path": one["path"].format(root=tmp_path, new=new)} for one in choices]
+    assert client.post("/api/folders", json={"address": str(new), "choices": choices}).status_code == 400
+    assert folders.known() == [folder.path] and scans == [] and folders.choices(str(new)) == []
+
+
+def test_the_folder_for_uploads_cannot_be_left_out_while_adding_one_around_it(client, scans, folder, tmp_path):
+    folders.use_for_uploads(folder.id)
+    response = client.post("/api/folders", json={"address": str(tmp_path), "choices": [
+        {"path": folder.path, "included": False}]})
+    assert response.status_code == 400 and "upload" in response.json()["error"]
+    assert folders.known() == [folder.path] and scans == []
 
 
 def test_whoever_removes_a_folder_can_undo_it(elsewhere, folder):

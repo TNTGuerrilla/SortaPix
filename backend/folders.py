@@ -4,6 +4,7 @@ import os
 
 from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel, StrictBool
 
 from backend import auth, host_link, relocate, scanner, survey
 from backend.pages import templates
@@ -72,17 +73,56 @@ def overview():
         "mixed": rules.mixed(folder.path), "has_subfolders": True} for folder in listed]}
 
 
-@router.post("/api/folders")
-async def add_folder(request: Request, address: str = Body(embed=True)):
+async def _to_be_added(request, address):
+    """The cleaned address of a folder that someone wants to add, or None when
+    it cannot be opened."""
     try:
         path = folders.clean(address)
     except ValueError:
-        return _refuse(CANNOT_OPEN)
+        return None
     if folders.key(path) not in map(folders.key, await asyncio.to_thread(folders.known)):
         only_trusted(request)  # anyone may bring back one that was on the list
-    if not await _ask_disk(folders.opens, path):
+    return path if await _ask_disk(folders.opens, path) else None
+
+
+@router.post("/api/folders/look")
+async def look_before_adding(request: Request, address: str = Body(), path: str | None = Body(None)):
+    """The subfolders of a folder, or of the place `path` in it, with their
+    checkboxes as they would be if it were added now. Changes nothing."""
+    address = await _to_be_added(request, address)
+    if address is None:
         return _refuse(CANNOT_OPEN)
-    added = await asyncio.to_thread(folders.add, path)
+    try:
+        path = address if path is None else folders.clean(path)
+    except ValueError:
+        return _refuse(CANNOT_OPEN)
+    if folders.key(address) not in folders.and_above(folders.key(path)):
+        return _refuse(CANNOT_OPEN)
+    found = await _ask_disk(survey.subfolders, path, address)
+    if found is None:
+        return _refuse(CANNOT_OPEN)
+    rules = await asyncio.to_thread(folders.rules_after_adding, address)
+    around = await asyncio.to_thread(folders.folder_for, address)
+    return {"address": address, "part_of": around and around.path, "included": rules.included(address),
+            "mixed": rules.mixed(address), "subfolders": await asyncio.to_thread(_describe, found, rules)}
+
+
+class Choice(BaseModel):
+    path: str
+    included: StrictBool
+
+
+@router.post("/api/folders")
+async def add_folder(request: Request, address: str = Body(), choices: list[Choice] = Body([])):
+    path = await _to_be_added(request, address)
+    if path is None:
+        return _refuse(CANNOT_OPEN)
+    try:
+        added = await asyncio.to_thread(folders.add, path, [(choice.path, choice.included) for choice in choices])
+    except folders.UploadsHere as e:
+        return _refuse(str(e))
+    except ValueError:
+        return _refuse(NOT_LISTED)
     scanner.request_scan(added["id"], added["path"] if added["ticked"] else None)
     return {"id": added["id"], "address": added["path"], "ticked": added["ticked"]}
 
@@ -113,8 +153,8 @@ async def subfolders(path: str = Body(embed=True)):
     return {"subfolders": await asyncio.to_thread(_describe, found)}
 
 
-def _describe(found):
-    rules, counts = folders.rules(), folders.counts(path for path, _deeper in found)
+def _describe(found, rules=None):
+    rules, counts = rules or folders.rules(), folders.counts(path for path, _deeper in found)
     return [{"address": path, "name": os.path.basename(path), "photos": counts[path],
              "included": rules.included(path), "mixed": rules.mixed(path), "has_subfolders": deeper}
             for path, deeper in found]

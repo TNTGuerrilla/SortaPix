@@ -255,40 +255,64 @@ def _way_to(path, folder):
     return "" if way == os.curdir else way
 
 
-def add(address):
-    """List a folder. Returns {"id", "path", "ticked"}, where ticked means that
-    it lies in a folder that is listed already, and was ticked there."""
+def add(address, chosen=()):
+    """List a folder. `chosen` has a (path, included) for each checkbox that was
+    changed before, in that order. Returns {"id", "path", "ticked"}, where
+    ticked means that it lies in a folder that is listed already, and was
+    ticked there. Raises ValueError for a checkbox outside the folder, and
+    UploadsHere."""
     path = clean(address)
+    chosen = [(clean(place), included) for place, included in chosen]
+    if any(key(path) not in and_above(key(place)) for place, _included in chosen):
+        raise ValueError("a checkbox outside the folder")
     with changing() as conn:
-        rows = {key(row[1]): row for row in _rows(conn)}
-        now = _rules(conn)
-        around = rows.get(now.owner(path))
-        if around and around[2]:
-            if not now.included(path):
-                _set_choice(conn, path, True)
-                _apply(conn, path)
-            return {"id": around[0], "path": around[1] if key(path) == key(around[1]) else path, "ticked": True}
+        added = _add(conn, path)
+        for place, included in chosen:
+            _choose(conn, place, included)
+        return added
 
-        known = rows.get(key(path))
-        choice = conn.execute("SELECT Included FROM FolderChoice WHERE Path = ?", (path,)).fetchone()
-        if known is None and choice == (0,):
-            # It was unticked in a folder that has been removed since.
-            conn.executemany("DELETE FROM FolderChoice WHERE Path = ?", [
-                (row[0],) for row in conn.execute("SELECT Path FROM FolderChoice").fetchall()
-                if now.owner(row[0]) == now.owner(path) and key(path) in and_above(key(row[0]))])
-        listed_inside, uploads = _take_over(conn, path)
-        if known:
-            folder_id, path = known[0], known[1]
-            conn.execute("UPDATE Folder SET Listed = 1, State = ?, Uploads = ? WHERE ID = ?",
-                         (READY, uploads, folder_id))
-        else:
-            folder_id = conn.execute("INSERT INTO Folder (Path, Uploads) VALUES (?, ?)", (path, uploads)).lastrowid
-        for place in listed_inside:
-            if conn.execute("SELECT 1 FROM FolderChoice WHERE Path = ?", (place,)).fetchone() is None \
-                    and not _rules(conn).included(place):
-                conn.execute("INSERT INTO FolderChoice (Path, Included) VALUES (?, 1)", (place,))
-        _apply(conn, path)
-        return {"id": folder_id, "path": path, "ticked": False}
+
+def rules_after_adding(address):
+    """The rules as they would be with a folder on the list. Adds nothing."""
+    conn = db._connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        _add(conn, clean(address))
+        return _rules(conn)
+    finally:
+        conn.close()  # which undoes it
+
+
+def _add(conn, path):
+    rows = {key(row[1]): row for row in _rows(conn)}
+    now = _rules(conn)
+    around = rows.get(now.owner(path))
+    if around and around[2]:
+        if not now.included(path):
+            _set_choice(conn, path, True)
+            _apply(conn, path)
+        return {"id": around[0], "path": around[1] if key(path) == key(around[1]) else path, "ticked": True}
+
+    known = rows.get(key(path))
+    choice = conn.execute("SELECT Included FROM FolderChoice WHERE Path = ?", (path,)).fetchone()
+    if known is None and choice == (0,):
+        # It was unticked in a folder that has been removed since.
+        conn.executemany("DELETE FROM FolderChoice WHERE Path = ?", [
+            (row[0],) for row in conn.execute("SELECT Path FROM FolderChoice").fetchall()
+            if now.owner(row[0]) == now.owner(path) and key(path) in and_above(key(row[0]))])
+    listed_inside, uploads = _take_over(conn, path)
+    if known:
+        folder_id, path = known[0], known[1]
+        conn.execute("UPDATE Folder SET Listed = 1, State = ?, Uploads = ? WHERE ID = ?",
+                     (READY, uploads, folder_id))
+    else:
+        folder_id = conn.execute("INSERT INTO Folder (Path, Uploads) VALUES (?, ?)", (path, uploads)).lastrowid
+    for place in listed_inside:
+        if conn.execute("SELECT 1 FROM FolderChoice WHERE Path = ?", (place,)).fetchone() is None \
+                and not _rules(conn).included(place):
+            conn.execute("INSERT INTO FolderChoice (Path, Included) VALUES (?, 1)", (place,))
+    _apply(conn, path)
+    return {"id": folder_id, "path": path, "ticked": False}
 
 
 def _uploads_go_to(conn):
@@ -301,15 +325,19 @@ def choose(path, included):
     for a folder outside the listed ones, and UploadsHere."""
     path = clean(path)
     with changing() as conn:
-        now = _rules(conn)
-        listed = {key(row[1]) for row in _rows(conn) if row[2]}
-        if now.owner(path) not in listed:
-            raise ValueError(f"not in a listed folder: {path}")
-        uploads = _uploads_go_to(conn)
-        if not included and uploads is not None and key(path) in and_above(key(uploads)):
-            raise UploadsHere
-        _set_choice(conn, path, bool(included))
-        _apply(conn, path)
+        _choose(conn, path, included)
+
+
+def _choose(conn, path, included):
+    now = _rules(conn)
+    listed = {key(row[1]) for row in _rows(conn) if row[2]}
+    if now.owner(path) not in listed:
+        raise ValueError(f"not in a listed folder: {path}")
+    uploads = _uploads_go_to(conn)
+    if not included and uploads is not None and key(path) in and_above(key(uploads)):
+        raise UploadsHere
+    _set_choice(conn, path, bool(included))
+    _apply(conn, path)
 
 
 def remove(folder_id):

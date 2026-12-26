@@ -60,27 +60,26 @@ function notes(folder) {
     return found;
 }
 
-function buildRow({ item, folder, depth }) {
+// A row with its arrow, checkbox and name. `on` has what they do.
+function buildLine(item, depth, isOpen, on) {
     const row = element("li", "folder-row");
     row.style.setProperty("--depth", depth);
-    row.classList.toggle("selected", item.address === selected);
 
     const line = element("div", "folder-line");
     line.addEventListener("click", event => {
-        if (!event.target.closest("button, input")) select(item.address);
+        if (!event.target.closest("button, input")) on.name();
     });
 
     const open = element("button", "folder-open");
     open.type = "button";
     open.dataset.key = `open ${item.address}`;
     if (item.has_subfolders) {
-        const isOpen = opened.has(item.address);
         open.setAttribute("aria-expanded", isOpen);
         open.setAttribute("aria-label", `Subfolders of ${item.name}`);
         const icon = element("span", "material-symbols-outlined", isOpen ? "expand_more" : "chevron_right");
         icon.setAttribute("aria-hidden", "true");
         open.append(icon);
-        open.addEventListener("click", () => toggleSubfolders(item));
+        open.addEventListener("click", on.open);
     } else {
         open.style.visibility = "hidden";
     }
@@ -91,18 +90,27 @@ function buildRow({ item, folder, depth }) {
     box.checked = item.included;
     box.indeterminate = item.mixed;
     box.setAttribute("aria-label", `Include ${item.name}`);
-    box.addEventListener("change", () => choose(item));
+    box.addEventListener("change", on.tick);
 
     const name = element("button", "folder-name", item.name);
     name.type = "button";
     name.title = item.address;
     name.dataset.key = `name ${item.address}`;
-    name.setAttribute("aria-pressed", item.address === selected);
-    name.addEventListener("click", () => select(item.address));
+    name.addEventListener("click", on.name);
 
-    line.append(open, box, name, element("span", "folder-count", countText(item)));
-    if (item === folder) line.append(element("span", "folder-status", statusText(folder)));
+    line.append(open, box, name);
     row.append(line);
+    return { row, line, name };
+}
+
+function buildRow({ item, folder, depth }) {
+    const { row, line, name } = buildLine(item, depth, opened.has(item.address), {
+        open: () => toggleSubfolders(item), tick: () => choose(item), name: () => select(item.address)
+    });
+    row.classList.toggle("selected", item.address === selected);
+    name.setAttribute("aria-pressed", item.address === selected);
+    line.append(element("span", "folder-count", countText(item)));
+    if (item === folder) line.append(element("span", "folder-status", statusText(folder)));
 
     if (item === folder) {
         notes(folder).forEach(text => row.append(element("p", "folder-note", text)));
@@ -122,15 +130,20 @@ function buildRow({ item, folder, depth }) {
     return row;
 }
 
+// Replace the rows of a list, and leave the keyboard where it was.
+function fill(list, rows) {
+    const focused = list.contains(document.activeElement) && document.activeElement.dataset.key;
+    list.replaceChildren(...rows);
+    if (focused) {
+        const again = [...list.querySelectorAll("[data-key]")].find(one => one.dataset.key === focused);
+        if (again) again.focus();
+    }
+}
+
 function render() {
     const rows = visibleRows();
     if (!rows.some(({ item }) => item.address === selected)) selected = null;
-    const focused = document.activeElement && document.activeElement.dataset.key;
-    folderList.replaceChildren(...rows.map(buildRow));
-    if (focused) {
-        const again = [...folderList.querySelectorAll("[data-key]")].find(one => one.dataset.key === focused);
-        if (again) again.focus();
-    }
+    fill(folderList, rows.map(buildRow));
     document.getElementById("no-folders").hidden = rows.length > 0;
     document.getElementById("uploads-to").textContent = `New uploads go to ${overview.uploads_to}`;
 
@@ -210,13 +223,107 @@ async function choose(item) {
     await refresh(true);
 }
 
-async function add(address) {
-    const added = await postJson("/api/folders", { address });
-    if (!added) return;
+async function add(address, choices = []) {
+    const added = await postJson("/api/folders", { address, choices });
+    if (!added) return false;
     selected = added.address;
     showToast(added.ticked ? "This folder is part of one on the list, and is included there." : "SortaPix is looking for photos in it now.");
     await refresh(true);
+    return true;
 }
+
+// A new folder: show what is in it first, and add it only when told to.
+const newPanel = document.getElementById("new-folder");
+const newList = document.getElementById("new-folder-list");
+const newAdd = document.getElementById("new-folder-add");
+let adding = null;  // { top, choices }: the folder with its subfolders, and what was clicked, in that order
+
+function lookInto(address, path = null) {
+    return postJson("/api/folders/look", { address, path });
+}
+
+function isMixed(item) {
+    return item.inside ? item.inside.some(one => one.included !== item.included || isMixed(one)) : item.mixed;
+}
+
+function setAll(item, included) {
+    Object.assign(item, { included, mixed: false, decided: true });
+    (item.inside || []).forEach(one => setAll(one, included));
+}
+
+function renderNew() {
+    const rows = [];
+    const visit = (item, depth) => {
+        const { row } = buildLine({ ...item, mixed: isMixed(item) }, depth, Boolean(item.open), {
+            open: () => openNew(item), tick: () => tickNew(item), name: () => tickNew(item)
+        });
+        if (item.open && !item.inside.length) row.append(element("p", "folder-note", "It has no subfolders."));
+        rows.push(row);
+        if (item.open) item.inside.forEach(one => visit(one, depth + 1));
+    };
+    visit(adding.top, 0);
+    fill(newList, rows);
+    newAdd.disabled = !adding.top.included && !isMixed(adding.top);
+}
+
+function tickNew(item) {
+    const included = isMixed(item) || !item.included;
+    setAll(item, included);
+    adding.choices.push({ path: item.address, included });
+    renderNew();
+}
+
+async function openNew(item) {
+    const mine = adding;
+    if (!item.inside) {
+        const found = await lookInto(mine.top.address, item.address);
+        if (!found || adding !== mine || item.inside) return;
+        item.inside = found.subfolders;
+        // What was clicked here counts for everything in it.
+        if (item.decided) item.inside.forEach(one => setAll(one, item.included));
+    }
+    item.open = !item.open;
+    renderNew();
+}
+
+async function confirmFolder(address) {
+    const found = await lookInto(address);
+    if (!found) return;
+    if (found.part_of === found.address) {
+        stopAdding();
+        select(found.address);
+        showToast("This folder is on the list already.");
+        return;
+    }
+    adding = { choices: [], top: {
+        address: found.address, name: found.address, included: found.included, mixed: found.mixed,
+        has_subfolders: found.subfolders.length > 0, open: found.subfolders.length > 0, inside: found.subfolders
+    } };
+    document.getElementById("new-folder-text").textContent = found.subfolders.length
+        ? "Untick the subfolders you do not want. Nothing is added before you press Add, and you can change the checkboxes later."
+        : "It has no subfolders. Nothing is added before you press Add.";
+    const part = document.getElementById("new-folder-part");
+    part.hidden = !found.part_of;
+    part.textContent = `This folder is part of ${found.part_of}, which is on the list. It will be included there.`;
+    newPanel.hidden = false;
+    renderNew();
+    newPanel.scrollIntoView({ block: "nearest" });
+    document.getElementById("new-folder-title").focus();
+}
+
+function stopAdding() {
+    adding = null;
+    newPanel.hidden = true;
+}
+
+newAdd.addEventListener("click", () => busy(newAdd, async () => {
+    const mine = adding;
+    if (mine && await add(mine.top.address, mine.choices) && adding === mine) stopAdding();
+}));
+document.getElementById("new-folder-cancel").addEventListener("click", () => {
+    stopAdding();
+    addButton.focus();
+});
 
 // Let someone pick or type a folder. Null when they cancel.
 async function askForFolder(title, confirmText, current = "") {
@@ -235,8 +342,8 @@ async function askForFolder(title, confirmText, current = "") {
 }
 
 async function addFolder() {
-    const address = await askForFolder("Add Folder", "Add");
-    if (address !== null) await add(address);
+    const address = await askForFolder("Add Folder", "Next");
+    if (address !== null) await confirmFolder(address);
 }
 
 // Change location: compare first, and change only after a look at the result.
