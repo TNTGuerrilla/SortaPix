@@ -1,17 +1,23 @@
 ### backend/scanner.py
 import asyncio
 import datetime
-from backend.survey import survey
+import threading
+from backend.survey import look, survey
 from database import folders
 
 # How long to wait after startup before the first automatic sweep, and how
 # often to repeat it afterwards.
 SCAN_INITIAL_DELAY_SEC = 3600
 SCAN_INTERVAL_SEC = 3600
+# How often to check whether the folders are connected, and how long one may
+# take to answer. A drive that sleeps needs some seconds to start.
+WATCH_INTERVAL_SEC = 60
+PATIENCE_SEC = 20
 
 _requests = []  # (folder number or None for all, path to start at or None)
 _worker = None
 _folder_id = None
+_checks = {}  # folder number: the task that checks whether it is connected
 
 
 def format_elapsed(elapsed):
@@ -114,9 +120,12 @@ async def scan_unprocessed(folder_id=None, start=None):
         _folder_id = None
 
 
+_STATES = {folders.READY: "connected", folders.AWAY: "not connected", folders.EMPTY: "suddenly empty"}
+
+
 def _summary(found):
     if found.state != folders.READY:
-        return {folders.AWAY: "not connected", folders.EMPTY: "suddenly empty"}[found.state] + ", nothing was changed"
+        return f"{_STATES[found.state]}, nothing was changed"
     counts = {"new": len(found.new), "changed": len(found.changed), "moved": found.moved, "missing": found.missing,
               "back": found.back, "only online": found.online_only}
     return ", ".join(f"{count} {name}" for name, count in counts.items() if count) or "nothing new"
@@ -168,6 +177,12 @@ async def _analyze_folder(folder, paths, broadcast_new_media):
         seen += 1
         if error is not None:
             print(f"[SCAN ERROR] {path}: {error}")
+            if not await asyncio.to_thread(folders.opens, folder.path):
+                # The rest would fail too. It is scanned again once it is back.
+                await asyncio.to_thread(folders.set_state, folder.id, folders.AWAY)
+                print(f"[SCAN] {folder.path} is not connected any more.")
+                await asyncio.to_thread(results.close)
+                return True
         elif result:
             # Empty for a file that got into the library meanwhile.
             added += 1
@@ -188,3 +203,60 @@ async def periodic_scan(initial_delay=SCAN_INITIAL_DELAY_SEC, interval_sec=SCAN_
         except Exception as e:
             print(f"[SCAN ERROR] Sweep failed: {e}")
         await asyncio.sleep(interval_sec)
+
+
+async def watch_folders(interval_sec=WATCH_INTERVAL_SEC):
+    """Notice folders that go away or come back, and scan the latter."""
+    while True:
+        try:
+            for folder in await asyncio.to_thread(folders.listed):
+                if folder.id not in _checks or _checks[folder.id].done():
+                    _checks[folder.id] = asyncio.create_task(_check(folder))
+        except Exception as e:
+            print(f"[SCAN ERROR] Could not check the folders: {e}")
+        await asyncio.sleep(interval_sec)
+
+
+async def _check(folder):
+    before = folder.state
+    try:
+        looking = _in_own_thread(look, folder)
+        done, _ = await asyncio.wait([looking], timeout=PATIENCE_SEC)
+        if not done and before == folders.READY:
+            # Every page would wait for it just as long.
+            before = folders.AWAY
+            await asyncio.to_thread(folders.set_state, folder.id, before)
+            print(f"[SCAN] {folder.path} does not answer.")
+        state = await looking
+        if state == before:
+            return
+        await asyncio.to_thread(folders.set_state, folder.id, state)
+        print(f"[SCAN] {folder.path} is {_STATES[state]}.")
+        if state == folders.READY:
+            request_scan(folder.id)
+    except Exception as e:
+        print(f"[SCAN ERROR] Could not check {folder.path}: {e}")
+
+
+def _in_own_thread(function, *args):
+    """Like asyncio.to_thread, for something that may hang: it takes no thread
+    from the website, and does not hold up the end of the program."""
+    loop = asyncio.get_running_loop()
+    future = loop.create_future()
+
+    def finish(result, error):
+        if not future.done():
+            future.set_exception(error) if error else future.set_result(result)
+
+    def run():
+        try:
+            outcome = function(*args), None
+        except Exception as e:
+            outcome = None, e
+        try:
+            loop.call_soon_threadsafe(finish, *outcome)
+        except RuntimeError:
+            pass  # SortaPix has ended meanwhile
+
+    threading.Thread(target=run, daemon=True).start()
+    return future

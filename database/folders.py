@@ -11,6 +11,7 @@ written together with them, so that pages do not have to work it out.
 import os
 import re
 import string
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 
@@ -287,6 +288,60 @@ def set_state(folder_id, state):
         conn.commit()
     finally:
         conn.close()
+
+
+def accept_empty(folder_id):
+    """Believe that the photos of an empty folder are gone for good. They are
+    taken out of view, and come back if they are ever found again."""
+    with _changing() as conn:
+        row = conn.execute("SELECT Path FROM Folder WHERE ID = ? AND State = ?", (folder_id, EMPTY)).fetchone()
+        if row is not None:
+            sql, values = under(row[0])
+            conn.execute(f"UPDATE Media SET Missing_Since = ? WHERE {sql} AND Excluded = 0 AND Missing_Since IS NULL",
+                         (time.time(), *values))
+            conn.execute("UPDATE Folder SET State = ? WHERE ID = ?", (READY, folder_id))
+
+
+def opens(path):
+    """Whether a folder is there and can be read. Can take long when it is on
+    a computer that does not answer."""
+    try:
+        with os.scandir(path):
+            return True
+    except OSError:
+        return False
+
+
+def connected(paths):
+    """Those of the paths that lie in a folder that is connected, as far as is
+    known. Does not look at the disk."""
+    now, ready = rules(), {key(folder.path) for folder in listed() if folder.state == READY}
+    return [path for path in paths if now.owner(path) in ready]
+
+
+def on_network(path):
+    """Whether a folder is on another computer."""
+    if os.name == "nt":
+        import ctypes
+
+        drive = os.path.splitdrive(path)[0]
+        return drive.startswith("\\\\") or ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") == 4
+    try:
+        with open("/proc/mounts", encoding="utf-8", errors="surrogateescape") as file:
+            return mounted_over_network(path, file.read())
+    except OSError:
+        return False
+
+
+def mounted_over_network(path, mounts):
+    """The same from Linux's list of what is mounted where."""
+    around, kind = "", ""
+    for line in mounts.splitlines():
+        _source, place, its_kind = line.split(" ")[:3]
+        place = re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), place).rstrip("/")
+        if len(place) >= len(around) and (path + "/").startswith(place + "/"):
+            around, kind = place, its_kind
+    return kind in ("nfs", "nfs4", "cifs", "smb3") or kind.startswith("fuse.")
 
 
 def reachable():

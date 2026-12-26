@@ -252,7 +252,8 @@ function fetchMetadata(media, container, options = {}) {
         container.appendChild(title);
 
         // Conditional Buttons
-        const isImage = !media.video;
+        const isImage = !media.video && !data.unavailable;
+        if (data.unavailable) showUnavailable(media, data.unavailable);
         
         if (isImage) {
             if (options.person) {
@@ -301,7 +302,7 @@ function fetchMetadata(media, container, options = {}) {
             <span class="material-symbols-outlined">download</span>
             <span style="font-weight: 500;">Download Original</span>
         `;
-        container.appendChild(downloadBtn);
+        if (!data.unavailable) container.appendChild(downloadBtn);
 
         // Add Missing Face Button
         const addFaceBtn = document.createElement("button");
@@ -318,7 +319,7 @@ function fetchMetadata(media, container, options = {}) {
             <span>Add Missing Face</span>
         `;
         addFaceBtn.onclick = () => enableManualSelection(media);
-        container.appendChild(addFaceBtn);
+        if (!data.unavailable) container.appendChild(addFaceBtn);
 
         if (isImage) {
             const tagObjectBtn = document.createElement("button");
@@ -375,7 +376,7 @@ function fetchMetadata(media, container, options = {}) {
         // Format timestamps
         const formatDate = ts => new Date(ts * 1000).toLocaleString();
         
-        const fileInfo = {
+        const fileInfo = data.unavailable ? {} : {
             "Size": (data.size_bytes / 1024 / 1024).toFixed(2) + " MB",
             "Created": formatDate(data.created),
             "Modified": formatDate(data.modified),
@@ -397,7 +398,7 @@ function fetchMetadata(media, container, options = {}) {
 
         // Draw Faces if image
         const img = document.querySelector("#media-view img");
-        if (img && data.tags && data.tags.faces) {
+        if (img && !data.unavailable && data.tags && data.tags.faces) {
             // Wait for image to be sized
             if (img.complete) {
                 drawFaceBoxes(img, data.tags.faces);
@@ -412,6 +413,21 @@ function fetchMetadata(media, container, options = {}) {
         if (container) container.innerHTML = `<p style="color: red;">Failed to load metadata.</p>`;
         console.error(err);
     });
+}
+
+// The file cannot be opened now, so show its preview and say why.
+function showUnavailable(media, text) {
+    const view = document.getElementById("media-view");
+    if (!currentGallery.shown || currentGallery.shown.id !== media.id) return;
+    view.querySelectorAll(":scope > img, :scope > video, :scope > .media-note").forEach(e => e.remove());
+    const img = document.createElement("img");
+    img.alt = "";
+    img.onerror = () => img.remove();
+    img.src = previewUrl(media);
+    const note = document.createElement("p");
+    note.className = "media-note";
+    note.textContent = text;
+    view.append(img, note);
 }
 
 function renderObjectTags(container, media, objects, suggestions, options) {

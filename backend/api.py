@@ -81,12 +81,14 @@ async def lifespan(app: FastAPI):
     indexer_task = asyncio.create_task(run_indexer())
     print("[EMBED] Background embedding indexer scheduled.")
     update_task = asyncio.create_task(updates.check_weekly())
+    watch_task = asyncio.create_task(scanner.watch_folders())
 
     try:
         yield
     finally:
         preload_stop.set()
         update_task.cancel()
+        watch_task.cancel()
         scan_task.cancel()
         try:
             await scan_task
@@ -304,11 +306,24 @@ def _write_blacklist(names):
 
 
 def _file_of(photo):
-    """The path of a photo or video, or None when its file is not there or is
-    not in one of the listed folders."""
-    if db.full_path(photo.path) != photo.path or folders.folder_for(photo.path) is None:
+    """The path of a photo or video, or None when its file is not there, or is
+    not in a listed folder that is connected."""
+    folder = folders.folder_for(photo.path) if db.full_path(photo.path) == photo.path else None
+    if folder is None or folder.state != folders.READY:
         return None
-    return photo.path if os.path.exists(photo.path) else None
+    if os.path.exists(photo.path):
+        return photo.path
+    if not folders.opens(folder.path):
+        folders.set_state(folder.id, folders.AWAY)
+    return None
+
+
+def _not_connected(photo):
+    """What to say about a photo whose folder is not connected, else None."""
+    folder = folders.folder_for(photo.path)
+    if folder is None or folder.state == folders.READY:
+        return None
+    return f"This photo's folder is not connected: {folder.path}"
 
 
 def _photo_file(media_id):
@@ -316,8 +331,16 @@ def _photo_file(media_id):
     photo = photos.find(media_id)
     path = _file_of(photo) if photo is not None else None
     if path is None:
-        raise HTTPException(status_code=404, detail="This photo is not in the library.")
+        reason = _not_connected(photo) if photo is not None else None
+        raise HTTPException(status_code=404, detail=reason or "This photo is not in the library.")
     return photo, path
+
+
+def _file_to_learn_from(photo):
+    path = _file_of(photo)
+    if path is None:
+        raise FileNotFoundError(_not_connected(photo) or "Image not found on disk")
+    return path
 
 
 async def _photo_named_in(data):
@@ -940,8 +963,9 @@ async def correct_face_instance(request: Request):
         # here too would leave a duplicate crop with no embedding beside it.
         # The decode and crop happen on the worker thread as well, since
         # a full-resolution photo can cost 100 to 400ms to decode.
+        path = await asyncio.to_thread(_file_to_learn_from, photo)
         learned, _ = await asyncio.to_thread(
-            _learn_on_worker, new_name, _file_of(photo) or "", box, check_image=True
+            _learn_on_worker, new_name, path, box, check_image=True
         )
         if not learned:
             # The correction is already saved; only the training step was skipped,
@@ -974,10 +998,8 @@ async def manual_add_face(request: Request):
         return error
 
     try:
-        full_path = _file_of(photo)
-        if full_path is None:
-            raise FileNotFoundError("Image not found on disk")
-        
+        full_path = await asyncio.to_thread(_file_to_learn_from, photo)
+
         # 1. Update Database with new Face
         # add_manual_face inserts one face entry without running a full scan
         await asyncio.to_thread(db.add_manual_face, photo.id, name, box)
@@ -1087,18 +1109,25 @@ def safe_exif_value(value):
 
 @app.get("/metadata/{media_id}")
 def get_full_metadata(media_id: int):
-    photo, abs_path = _photo_file(media_id)
+    photo = photos.find(media_id)
+    abs_path = _file_of(photo) if photo is not None else None
+    unavailable = _not_connected(photo) if photo is not None and abs_path is None else None
+    if abs_path is None and unavailable is None:
+        raise HTTPException(status_code=404, detail="This photo is not in the library.")
     try:
         result = {"id": photo.id, "filename": photo.name}
 
         # 1. File system metadata
-        try:
-            stat = os.stat(abs_path)
-            result["size_bytes"] = stat.st_size
-            result["created"] = stat.st_ctime
-            result["modified"] = stat.st_mtime
-        except Exception as e:
-            print(f"[METADATA WARN] Failed to get file stats: {e}")
+        if unavailable is not None:
+            result["unavailable"] = unavailable
+        else:
+            try:
+                stat = os.stat(abs_path)
+                result["size_bytes"] = stat.st_size
+                result["created"] = stat.st_ctime
+                result["modified"] = stat.st_mtime
+            except Exception as e:
+                print(f"[METADATA WARN] Failed to get file stats: {e}")
 
         # 2. DB metadata (faces, objects, scenes, etc.)
         try:
@@ -1122,8 +1151,8 @@ def get_full_metadata(media_id: int):
              print(f"[METADATA WARN] GPS query failed: {e}")
 
         # 3. Image-specific metadata
-        mime_type, _ = mimetypes.guess_type(abs_path)
-        if mime_type and mime_type.startswith("image"):
+        mime_type, _ = mimetypes.guess_type(photo.path)
+        if abs_path is not None and mime_type and mime_type.startswith("image"):
             try:
                 image = Image.open(abs_path)
                 result["dimensions"] = image.size
@@ -1174,7 +1203,7 @@ async def rename_file(request: Request):
     if not isinstance(new_name, str) or not new_name:
         return JSONResponse({"error": "Missing parameters"}, status_code=400)
 
-    old_path = _file_of(photo)
+    old_path = await asyncio.to_thread(_file_of, photo)
     if old_path is None:
         return JSONResponse({"error": "Original file not found"}, status_code=404)
     folder = os.path.dirname(old_path)
@@ -1310,12 +1339,11 @@ def person_details(name: str):
     images = [p for p in paths if not p.lower().endswith(('.mp4', '.mov', '.avi', '.mkv'))]
     videos = [p for p in paths if p not in images]
 
-    sizes = []
+    sizes = photos.sizes(paths)
     timestamps = []
 
-    for abs_path in paths:
+    for abs_path in folders.connected(paths):
         if os.path.exists(abs_path):
-            sizes.append(os.stat(abs_path).st_size)
             ts = extract_exif_date(abs_path)
             if ts:
                 timestamps.append(ts)
@@ -1342,6 +1370,9 @@ def export_person(name: str):
     paths = db.search_faces_only(name)
     if not paths:
         return JSONResponse({"error": f"No media found for {name}"}, status_code=404)
+    paths = folders.connected(paths)
+    if not paths:
+        return JSONResponse({"error": f"The folders with photos of {name} are not connected."}, status_code=404)
 
     buffer = BytesIO()
     taken = set()
@@ -1576,10 +1607,14 @@ def extract_exif_date(path):
 
 def _kept_preview(photo):
     """The path of a photo's preview, made now if there is none, or None when
-    its file cannot be read."""
+    its file cannot be read. One made earlier does while its folder is not
+    connected."""
     path = _file_of(photo) if photo is not None else None
     if path is None:
-        return None
+        if photo is None or photo.fingerprint is None or _not_connected(photo) is None:
+            return None
+        kept = previews.location(photo.fingerprint, photo.video)
+        return kept if os.path.exists(kept) else None
     try:
         content = fingerprint(path)
     except OSError as e:
@@ -1591,8 +1626,8 @@ def _kept_preview(photo):
 @app.get("/image_thumb")
 @app.get("/video_thumb")
 def get_preview(id: int):
-    photo, _path = _photo_file(id)
-    kept = _kept_preview(photo)
+    kept = _kept_preview(photos.find(id))
     if kept is None:
+        _photo_file(id)  # which says why, if there is no file
         return JSONResponse({"error": "This photo could not be opened."}, status_code=500)
     return FileResponse(kept)

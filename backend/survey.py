@@ -102,12 +102,20 @@ def _walk(top, rules):
     return files, unreadable
 
 
-def _opens(folder):
+def look(folder):
+    """The state a folder is in now, without going through it."""
     try:
-        with os.scandir(folder):
-            return True
+        with os.scandir(folder.path) as listing:
+            is_empty = next(listing, None) is None
     except OSError:
-        return False
+        return folders.AWAY
+    if not is_empty and folder.state != folders.EMPTY:
+        return folders.READY
+    # Without a drive there is an empty folder in its place. Some photos are
+    # enough to tell that it is back.
+    sql, values = folders.under(folder.path)
+    known = _rows(f"{sql} AND Excluded = 0 AND Missing_Since IS NULL ORDER BY RANDOM() LIMIT 20", values)
+    return folders.READY if not known or any(os.path.lexists(row.path) for row in known) else folders.EMPTY
 
 
 def _rows(sql, values=()):
@@ -134,7 +142,7 @@ def _is_gone(row, rules, reachable):
     if folder is None:
         return False
     if folder not in reachable:
-        reachable[folder] = _opens(folder)
+        reachable[folder] = folders.opens(folder)
     return reachable[folder] and not os.path.lexists(row.path)
 
 
@@ -197,7 +205,7 @@ def survey(folder, start=None):
     """Compare a listed folder with the library, or only the part below
     `start`, and store what does not need an analysis."""
     top = os.fspath(start) if start else folder.path
-    if not _opens(folder.path):
+    if not folders.opens(folder.path):
         folders.set_state(folder.id, folders.AWAY)
         return Survey(state=folders.AWAY)
 
@@ -210,7 +218,7 @@ def survey(folder, start=None):
 
     # A connection can fail at any moment. What was read before that is right,
     # but what was not found proves nothing.
-    if not _opens(folder.path):
+    if not folders.opens(folder.path):
         folders.set_state(folder.id, folders.AWAY)
         return Survey(state=folders.AWAY)
     if top == folder.path and not files and not unreadable and any(not row.missing for row in known.values()):

@@ -76,3 +76,17 @@ def has_content(fingerprint):
         return conn.execute("SELECT 1 FROM Media WHERE Fingerprint = ?", (fingerprint,)).fetchone() is not None
     finally:
         conn.close()
+
+
+def sizes(paths):
+    """How many bytes each of these files had when it was analyzed."""
+    paths, found = list(paths), []
+    conn = db._connect()
+    try:
+        for i in range(0, len(paths), db.ID_CHUNK):
+            chunk = paths[i:i + db.ID_CHUNK]
+            found += [row[0] for row in conn.execute(
+                f"SELECT Size FROM Media WHERE Path IN ({','.join('?' * len(chunk))})", chunk) if row[0]]
+    finally:
+        conn.close()
+    return found
