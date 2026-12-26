@@ -620,6 +620,24 @@ def test_another_drive_on_that_day(photo_library, folder, clock):
     assert files(photo_library) == {} and photo_library.row(media_id) is None
 
 
+def test_a_drive_that_fails_on_that_day(photo_library, folder, clock, monkeypatch):
+    media_id = photo_library.add("a.jpg")
+    photo_library.add("b.jpg")
+    trash.delete(media_id)
+    clock.days(31)
+    real = os.lstat
+
+    def lstat(path, *args, **kwargs):
+        if str(path).endswith("a.jpg"):
+            raise OSError(errno.EIO, "the network is gone")
+        return real(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(trash.os, "lstat", lstat)
+        trash.empty_old()
+    assert photo_library.row(media_id) is not None and len(files(photo_library)) == 2
+
+
 @pytest.mark.parametrize("what", ["the file", "the trash folder"])
 def test_one_that_was_erased_by_hand_is_forgotten(photo_library, folder, clock, what):
     media_id = photo_library.add("a.jpg")
