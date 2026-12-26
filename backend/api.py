@@ -1580,25 +1580,18 @@ def extract_exif_date(path):
         print(f"[EXIF WARN] Failed EXIF timestamp for {path}: {e}")
     return None
 
-def _preview(media_id, video):
-    _photo, full_path = _photo_file(media_id)
+@app.get("/image_thumb")
+@app.get("/video_thumb")
+def get_preview(id: int):
+    photo, full_path = _photo_file(id)
     try:
         content = fingerprint(full_path)
     except OSError as e:
         print(f"[PREVIEW] Could not read {full_path}: {e}")
         return JSONResponse({"error": "This photo could not be read."}, status_code=500)
-    kept = previews.location(content, video)
+    kept = previews.location(content, photo.video)
     if not os.path.exists(kept):
-        kept = previews.make(full_path, content, video)
+        kept = previews.make(full_path, content, photo.video)
     if kept is None:
         return JSONResponse({"error": "This photo could not be opened."}, status_code=500)
     return FileResponse(kept)
-
-
-@app.get("/image_thumb")
-def get_image_thumbnail(id: int):
-    return _preview(id, video=False)
-
-@app.get("/video_thumb")
-def get_video_thumbnail(id: int):
-    return _preview(id, video=True)

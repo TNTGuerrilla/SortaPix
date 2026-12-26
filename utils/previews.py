@@ -9,6 +9,8 @@ import config
 from utils.image import read_photo, write_crop
 
 HEIGHT = 240
+# A panorama of any length still gives a small file.
+MAX_WIDTH = 1000
 # Where in a video its preview is taken from.
 VIDEO_SECOND = 2
 
@@ -26,7 +28,9 @@ def make(path, fingerprint, video):
         print(f"[PREVIEW] Could not open {path}")
         return None
     height, width = image.shape[:2]
-    small = cv2.resize(image, (max(1, width * HEIGHT // height), HEIGHT), interpolation=cv2.INTER_AREA)
+    scale = min(HEIGHT / height, MAX_WIDTH / width)
+    small = cv2.resize(image, (max(1, int(width * scale)), max(1, int(height * scale))),
+                       interpolation=cv2.INTER_AREA)
 
     kept = location(fingerprint, video)
     os.makedirs(os.path.dirname(kept), exist_ok=True)

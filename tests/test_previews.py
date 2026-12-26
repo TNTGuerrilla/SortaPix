@@ -78,8 +78,23 @@ def test_a_file_that_cannot_be_opened_has_no_preview(tmp_path, preview_folder, i
     assert not [f for f in preview_folder.rglob("*") if f.is_file()]
 
 
-def test_a_changed_file_gets_a_new_preview(tmp_path):
-    """The gallery asks by number, so the preview must follow the content."""
+@pytest.mark.parametrize("size", [(30_000, 1), (1, 30_000), (1, 1)])
+def test_a_picture_of_any_shape_has_a_small_preview(tmp_path, size):
+    path = str(tmp_path / "strip.png")
+    Image.new("RGB", size).save(path)
+    height, width = read_photo(previews.make(path, fingerprint(path), video=False)).shape[:2]
+    assert 1 <= height <= previews.HEIGHT and 1 <= width <= previews.MAX_WIDTH
+
+
+def test_a_file_too_large_for_a_photo_is_not_read(tmp_path, monkeypatch):
+    path = jpeg(tmp_path / "a.jpg")
+    assert read_photo(path) is not None
+    monkeypatch.setattr("utils.image.MAX_PHOTO_BYTES", os.path.getsize(path) - 1)
+    assert read_photo(path) is None
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     import backend.api as api
@@ -87,15 +102,24 @@ def test_a_changed_file_gets_a_new_preview(tmp_path):
 
     folder = tmp_path / "photos"
     folder.mkdir()
-    jpeg(folder / "a.jpg", (80, 60))
-    with pytest.MonkeyPatch.context() as patch:
-        for module in (api, db):
-            patch.setattr(module, "PERMANENT_MEDIA_DIR", str(folder))
-        conn = db._connect()
-        conn.execute("INSERT INTO Media (ID, Path, Modified, Size) VALUES (1, 'a.jpg', 0, 1)")
-        conn.commit()
-        conn.close()
-        client = TestClient(api.app)
-        first = client.get("/image_thumb?id=1").content
-        jpeg(folder / "a.jpg", (60, 80))
-        assert client.get("/image_thumb?id=1").content != first
+    for module in (api, db):
+        monkeypatch.setattr(module, "PERMANENT_MEDIA_DIR", str(folder))
+    conn = db._connect()
+    conn.executemany("INSERT INTO Media (ID, Path, Modified, Size) VALUES (?, ?, 0, 1)", [(1, "a.jpg"), (2, "b.mp4")])
+    conn.commit()
+    conn.close()
+    return TestClient(api.app)
+
+
+def test_a_changed_file_gets_a_new_preview(client, tmp_path):
+    """The gallery asks by number, so the preview must follow the content."""
+    jpeg(tmp_path / "photos" / "a.jpg", (80, 60))
+    first = client.get("/image_thumb?id=1").content
+    jpeg(tmp_path / "photos" / "a.jpg", (60, 80))
+    assert client.get("/image_thumb?id=1").content != first
+
+
+def test_a_video_is_never_read_whole_as_a_photo(client, tmp_path, monkeypatch):
+    video(tmp_path / "photos" / "b.mp4", 30)
+    monkeypatch.setattr(previews, "read_photo", lambda path: pytest.fail("read as a photo"))
+    assert client.get("/image_thumb?id=2").status_code == 200

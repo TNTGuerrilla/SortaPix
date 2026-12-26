@@ -16,11 +16,18 @@ def get_media_paths(directory):
 def ensure_people_folder():
     os.makedirs(PEOPLE_DIR, exist_ok=True)
 
+# A file larger than this is not a photo, whatever its name says, and is not
+# read into memory to find out.
+MAX_PHOTO_BYTES = 512 * 1024 * 1024
+
+
 def read_photo(path):
     """The photo at path as a BGR image, turned the way it was held, or None
     when it is missing, empty or not an image. Unlike cv2.imread on Windows,
     this opens any file name."""
     try:
+        if os.path.getsize(path) > MAX_PHOTO_BYTES:
+            return None
         return cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
     except (OSError, cv2.error):
         return None
