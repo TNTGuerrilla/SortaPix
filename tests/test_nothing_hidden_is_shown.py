@@ -13,10 +13,11 @@ from database import db, photos, stack_store
 pytestmark = pytest.mark.slow
 
 FACE = [10, 10, 30, 30]
-WAYS = ["hidden", "excluded", "missing"]
+WAYS = ["hidden", "excluded", "missing", "deleted"]
 TAKE_OUT = {"hidden": "INSERT INTO HiddenMedia (Media_ID_FKey) VALUES (?)",
             "excluded": "UPDATE Media SET Excluded = 1 WHERE ID = ?",
-            "missing": "UPDATE Media SET Missing_Since = 1 WHERE ID = ?"}
+            "missing": "UPDATE Media SET Missing_Since = 1 WHERE ID = ?",
+            "deleted": "INSERT INTO Trash (Media_ID_FKey, Since) VALUES (?, 1)"}
 
 # Every address that lists photos, with one to try.
 LISTS_PHOTOS = {
@@ -132,7 +133,7 @@ def test_no_page_shows_it(client, library, address):
         assert "secret.jpg" not in text and not names(library.secret, text), why
         assert names(library.shown, text) or names(library.other, text)
         conn = db._connect()
-        conn.executescript("DELETE FROM HiddenMedia; UPDATE Media SET Excluded = 0, Missing_Since = NULL;")
+        conn.executescript("DELETE FROM HiddenMedia; DELETE FROM Trash; UPDATE Media SET Excluded = 0, Missing_Since = NULL;")
         conn.close()
 
 

@@ -16,7 +16,8 @@ def _find():
     conn = db._connect()
     try:
         rows = conn.execute("""
-            SELECT ID, Path, Fingerprint, Excluded FROM Media WHERE Excluded = 1 OR Missing_Since IS NOT NULL
+            SELECT ID, Path, Fingerprint, Excluded FROM Media WHERE (Excluded = 1 OR Missing_Since IS NOT NULL)
+            AND ID NOT IN (SELECT Media_ID_FKey FROM Trash)
         """).fetchall()
         addresses = {folders.key(path): path for (path,) in
                      conn.execute("SELECT Path FROM Folder UNION SELECT Path FROM FolderChoice")}
@@ -51,8 +52,6 @@ def _forget_leftovers(people):
                 AND NOT EXISTS (SELECT 1 FROM MediaXREFPerson WHERE Person_ID_FKey = Person.ID)
             """, (person_id, _has_faces(name)))
         conn.commit()
-        # Deleted rows otherwise stay readable in the file.
-        conn.execute("VACUUM")
     finally:
         conn.close()
 
@@ -64,6 +63,45 @@ def _has_faces(name):
 
 
 def erase(chosen):
+    """Forget the photos in {number: fingerprint}, and what only they needed.
+    Not while SortaPix runs. Returns how many faces went."""
+    faces = forget(chosen)
+    if not (launcher.ROOT / launcher.UPDATES / "journal.json").exists():
+        shutil.rmtree(launcher.ROOT / launcher.UPDATES / "backup", ignore_errors=True)
+    folders.forget_removed()
+    conn = db._connect()
+    try:
+        # Deleted rows otherwise stay readable in the file.
+        conn.execute("VACUUM")
+    finally:
+        conn.close()
+    return faces
+
+
+def _unlearn(gone):
+    """The running app recognizes people from memory, so they have to go from
+    there too. Returns what does that once the files are gone."""
+    import utils.image
+
+    names = {name for name, path in utils.image.iter_identity_crops()
+             if not gone.isdisjoint(face_sources.read(path).values())}
+
+    def finish():
+        if not names:
+            return
+        from analyzer import faces, identities
+
+        left = {}
+        for name, path in utils.image.iter_identity_crops():
+            embedding = utils.image.read_identity_embedding(path, faces.EMBEDDING_DIM) if name in names else None
+            if embedding is not None:
+                left.setdefault(name, []).append(embedding)
+        for name in names:
+            identities.registry.replace(name, left[name]) if name in left else identities.registry.remove(name)
+    return finish
+
+
+def forget(chosen):
     """Forget the photos in {number: fingerprint}. Returns how many faces went."""
     conn = db._connect()
     try:
@@ -81,15 +119,14 @@ def erase(chosen):
 
     # The files first: if this is interrupted, the rows are still there, and
     # the same can be erased again.
+    unlearn = _unlearn(gone)
     faces = face_sources.erase(gone)
+    unlearn()
     for fingerprint in gone:
         for video in (False, True):
             previews.forget(fingerprint, video)
     previews.forget_covers(lambda _album_id, media_id: media_id in chosen, collages=True)
-    if not (launcher.ROOT / launcher.UPDATES / "journal.json").exists():
-        shutil.rmtree(launcher.ROOT / launcher.UPDATES / "backup", ignore_errors=True)
     stack_store.delete_media(chosen)
-    folders.forget_removed()
     _forget_leftovers(people)
     return faces
 

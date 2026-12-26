@@ -111,6 +111,17 @@ def init_db():
             )
         """)
 
+    # Photos whose file was deleted, see backend/trash.py. Moving_To is where
+    # the file is about to go, while it is on its way there or back.
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS Trash (
+            Media_ID_FKey INTEGER PRIMARY KEY,
+            Since REAL NOT NULL,
+            Moving_To TEXT,
+            FOREIGN KEY (Media_ID_FKey) REFERENCES Media(ID) ON DELETE CASCADE
+        )
+    """)
+
     # 2. GPS (1:1 with Media)
     cursor.execute('''
     CREATE TABLE IF NOT EXISTS GPS (
@@ -379,7 +390,7 @@ def init_db():
     cursor.execute("DROP VIEW IF EXISTS ShownMedia")
     cursor.execute(f"""
         CREATE VIEW ShownMedia AS SELECT Media.* FROM Media
-        WHERE Excluded = 0 AND Missing_Since IS NULL
+        WHERE Excluded = 0 AND Missing_Since IS NULL AND ID NOT IN (SELECT Media_ID_FKey FROM Trash)
           AND NOT EXISTS (SELECT 1 FROM HiddenMedia WHERE Media_ID_FKey = Media.ID AND {viewer.HIDDEN})
     """)
 
@@ -449,7 +460,8 @@ def _as_scores(tags):
 
 def insert_metadata(file_path, metadata):
     """Store what is known about a photo or video. Returns its number, or None
-    for a file outside the folders of the library, which is not stored."""
+    for a file outside the folders of the library, or one that was deleted
+    during its analysis, which is not stored."""
     from database import folders
 
     path = full_path(file_path)
@@ -462,6 +474,9 @@ def insert_metadata(file_path, metadata):
         rules = folders.rules(conn)
         if rules.owner(path) is None:
             print(f"[DB] Not in a folder of the library, so not stored: {path}")
+            return None
+        if folders.was_deleted(conn, path):
+            print(f"[DB] Deleted meanwhile, so not stored: {path}")
             return None
         media_id = _store(conn.cursor(), path, file, not rules.included(path), metadata)
         conn.commit()

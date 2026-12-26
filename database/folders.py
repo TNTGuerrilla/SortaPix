@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from database import db
 
 READY, AWAY, EMPTY = "ready", "away", "empty"
+TRASH = ".sortapix-trash"  # at the top of a listed folder, see backend/trash.py
+_NOT_DELETED = "Media.ID NOT IN (SELECT Media_ID_FKey FROM Trash)"
 PROGRAM = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _CAPITALS = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
@@ -97,6 +99,32 @@ def under(folder, column="Path"):
     if not start.endswith(os.sep):
         start += os.sep
     return f"({column} > ? AND {column} < ?)", (start, start[:-1] + chr(ord(os.sep) + 1))
+
+
+def trash_parts(path):
+    """(folder that has the trash, box, where the file was in that folder) for
+    the place of a deleted file, or None for any other place."""
+    parts = os.fspath(path).split(os.sep)
+    if TRASH not in parts or os.pardir in parts:
+        return None
+    at = len(parts) - 1 - parts[::-1].index(TRASH)
+    top, box, way = os.sep.join(parts[:at]), parts[at + 1:at + 2], os.sep.join(parts[at + 2:])
+    # The top of a drive, which had its separator taken away.
+    top += os.sep if not top or top.endswith(":") else ""
+    return (top, box[0], way) if way else None
+
+
+def was_deleted(conn, path):
+    """Whether the photo at a place has gone to the trash, or is on its way
+    back, and no other file has taken its place."""
+    for deleted, moving_to in conn.execute(
+            "SELECT Path, Moving_To FROM Trash JOIN Media ON Media.ID = Media_ID_FKey"):
+        parts = trash_parts(deleted)
+        if moving_to is not None and key(path) in (key(moving_to), key(deleted)):
+            return True
+        if parts is not None and key(os.path.join(parts[0], parts[2])) == key(path):
+            return not os.path.lexists(path)
+    return False
 
 
 class Rules:
@@ -373,9 +401,16 @@ def check_new_place(folder_id, path):
 
 
 def move(conn, folder_id, new):
-    """Point a folder at another place, with its checkboxes. For after its
-    photos were moved, and check_new_place."""
+    """Point a folder at another place, with its checkboxes and its trash. For
+    after its photos were moved, and check_new_place."""
     old = conn.execute("SELECT Path FROM Folder WHERE ID = ?", (folder_id,)).fetchone()[0]
+    sql, values = under(old)
+    for media_id, path, moving_to in conn.execute(f"""
+            SELECT Media.ID, Path, Moving_To FROM Trash JOIN Media ON Media.ID = Media_ID_FKey WHERE {sql}
+            """, values).fetchall():
+        conn.execute("UPDATE Media SET Path = ? WHERE ID = ?", (moved(path, old, new), media_id))
+        conn.execute("UPDATE Trash SET Moving_To = ? WHERE Media_ID_FKey = ?",
+                     (moving_to and moved(moving_to, old, new), media_id))
     kept = [(moved(path, old, new), included) for path, included in _choices(conn, old)]
     _forget_choices(conn, old)
     _forget_choices(conn, new)
@@ -518,7 +553,8 @@ def accept_empty(folder_id):
         row = conn.execute("SELECT Path FROM Folder WHERE ID = ? AND State = ?", (folder_id, EMPTY)).fetchone()
         if row is not None:
             sql, values = under(row[0])
-            conn.execute(f"UPDATE Media SET Missing_Since = ? WHERE {sql} AND Excluded = 0 AND Missing_Since IS NULL",
+            conn.execute(f"UPDATE Media SET Missing_Since = ? WHERE {sql} AND Excluded = 0 AND Missing_Since IS NULL "
+                         f"AND {_NOT_DELETED}",
                          (time.time(), *values))
             conn.execute("UPDATE Folder SET State = ? WHERE ID = ?", (READY, folder_id))
 
@@ -570,7 +606,8 @@ def reachable():
     ranges = [under(folder.path, "Media.Path") for folder in listed() if folder.state == READY]
     if not ranges:
         return "0", ()
-    return (f"(Media.Excluded = 0 AND Media.Missing_Since IS NULL AND ({' OR '.join(sql for sql, _ in ranges)}))",
+    return (f"(Media.Excluded = 0 AND Media.Missing_Since IS NULL AND {_NOT_DELETED} "
+            f"AND ({' OR '.join(sql for sql, _ in ranges)}))",
             tuple(value for _, values in ranges for value in values))
 
 
@@ -583,7 +620,7 @@ def known_subfolders(path):
     try:
         # The way from here to it, and how many parts of that are no folder.
         found = [(row[0][len(start):].split(os.sep), 1) for row in conn.execute(
-                     f"SELECT Path FROM Media WHERE {sql}", values)]
+                     f"SELECT Path FROM Media WHERE {sql} AND {_NOT_DELETED}", values)]
         found += [(row[0][len(start):].split(os.sep), 0) for row in conn.execute(
                       f"SELECT Path FROM FolderChoice WHERE {sql}", values)]
     finally:
@@ -604,7 +641,7 @@ def counts(paths):
         for path in map(os.fspath, paths):
             sql, values = under(path)
             found[path] = conn.execute(
-                f"SELECT COUNT(*) FROM Media WHERE {sql} AND Excluded = 0 AND Missing_Since IS NULL",
+                f"SELECT COUNT(*) FROM Media WHERE {sql} AND Excluded = 0 AND Missing_Since IS NULL AND {_NOT_DELETED}",
                 values).fetchone()[0]
         return found
     finally:

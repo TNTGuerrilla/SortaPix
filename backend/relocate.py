@@ -5,7 +5,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from backend import survey
+from backend import survey, trash
 from database import folders
 
 CHANGED_MEANWHILE = "The library has changed since then. Please compare again."
@@ -123,7 +123,16 @@ def move(folder_id):
     comparison = _comparisons.get(folder_id)
     if comparison is None or comparison.working or comparison.error:
         raise ValueError("Choose the new place of the folder first.")
-    new, now = comparison.address, time.time()
+    try:
+        with trash.moving_files():
+            _move(comparison)
+    except trash.Problem as problem:
+        raise ValueError(str(problem)) from problem
+    _comparisons.pop(folder_id, None)
+
+
+def _move(comparison):
+    folder_id, new, now = comparison.folder_id, comparison.address, time.time()
     with folders.changing() as conn:
         folders.check_new_place(folder_id, new)
         if _library(folder_id) != comparison.before:
@@ -138,4 +147,3 @@ def move(folder_id):
         """, [(path, size, date, changed, state, now, row.id)
               for row, path, size, date, changed, state in comparison.photos])
         folders.move(conn, folder_id, new)
-    _comparisons.pop(folder_id, None)

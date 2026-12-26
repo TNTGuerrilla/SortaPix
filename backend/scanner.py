@@ -105,6 +105,8 @@ async def scan_unprocessed(folder_id=None, start=None):
     changed. The first part needs no models, so photos that are gone or back
     are noticed even while the models download or cannot be loaded."""
     global _folder_id
+    if folder_id is None:
+        await asyncio.to_thread(_tidy_trash)
     listed = await asyncio.to_thread(folders.listed)
     if folder_id is not None:
         listed = [folder for folder in listed if folder.id == folder_id]
@@ -126,6 +128,15 @@ async def scan_unprocessed(folder_id=None, start=None):
             await _analyze(waiting)
     finally:
         _folder_id = None
+
+
+def _tidy_trash():
+    from backend import trash
+
+    try:
+        trash.tidy()
+    except Exception as e:
+        print(f"[TRASH] Could not tidy up: {e}")
 
 
 _STATES = {folders.READY: "connected", folders.AWAY: "not connected", folders.EMPTY: "suddenly empty"}

@@ -112,7 +112,7 @@ def _entries(place, wanted):
 def walk(top, rules):
     """(files, folders that could not be read) of everything included under top."""
     files, unreadable, own = [], [], _own_folders()
-    if own.intersection(folders.and_above(folders.key(top))):
+    if own.intersection(folders.and_above(folders.key(top))) or folders.TRASH in os.fspath(top).split(os.sep):
         return files, unreadable
     waiting = [top]
     while waiting:
@@ -134,7 +134,7 @@ def walk(top, rules):
     return files, unreadable
 
 
-def _behind_link(path, listed):
+def behind_link(path, listed):
     """Whether the way from a listed folder to a place in it goes through a
     link, and so out of the folder. The listed folder may be a link itself."""
     for place in folders.and_above(path):
@@ -151,7 +151,7 @@ def _behind_link(path, listed):
 def subfolders(path, listed):
     """[(path, whether it has subfolders too)] by name for a place in a listed
     folder, without those that a scan skips. Raises OSError."""
-    if _behind_link(path, listed):
+    if behind_link(path, listed):
         return []
     own = _own_folders()
     if own.intersection(folders.and_above(folders.key(path))):
@@ -185,10 +185,13 @@ def look(folder):
     return folders.READY if not known or any(os.path.lexists(row.path) for row in known) else folders.EMPTY
 
 
-def find_rows(sql, values=()):
+def find_rows(sql, values=(), trashed=False):
+    """What the library has stored. Of deleted photos, or of all others."""
     conn = db._connect()
     try:
-        return [_Row(*row) for row in conn.execute(f"SELECT {_COLUMNS} FROM Media WHERE {sql}", values)]
+        return [_Row(*row) for row in conn.execute(f"""
+            SELECT {_COLUMNS} FROM Media WHERE ID {"" if trashed else "NOT"} IN (SELECT Media_ID_FKey FROM Trash) AND {sql}
+        """, values)]
     finally:
         conn.close()
 
@@ -310,7 +313,7 @@ def survey(folder, start=None):
         folders.set_state(folder.id, folders.AWAY)
         return Survey(state=folders.AWAY)
 
-    if _behind_link(top, folder.path):
+    if behind_link(top, folder.path):
         return Survey()
 
     # Before the walk, so that a photo stored meanwhile is not taken for missing.
@@ -362,6 +365,14 @@ def _store(folder, whole, moved, missing, back, dates, changed, unchanged, onlin
     try:
         conn.execute("BEGIN IMMEDIATE")
         rules = folders.rules(conn)
+        # What was deleted during the survey, or is just coming back, is left alone.
+        deleted, coming = set(), set()
+        for media_id, moving_to in conn.execute("SELECT Media_ID_FKey, Moving_To FROM Trash"):
+            deleted.add(media_id)
+            coming.add(folders.key(moving_to or ""))
+        moved = [(file, row) for file, row in moved if row.id not in deleted and folders.key(file.path) not in coming]
+        dates, changed = ([(file, row) for file, row in some if row.id not in deleted] for some in (dates, changed))
+        missing, back, unchanged = ([row for row in some if row.id not in deleted] for some in (missing, back, unchanged))
         # Two photos may have changed places, so all leave theirs first.
         conn.executemany("UPDATE Media SET Path = '?' || ID WHERE ID = ?", [(row.id,) for _file, row in moved])
         for file, row in moved:

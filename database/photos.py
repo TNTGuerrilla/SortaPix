@@ -33,8 +33,10 @@ def usable_id(value):
 _COLUMNS = "Media.ID, Path, Modified, Fingerprint, Shown_Name, Changed"
 # Without a viewer, what someone hid only for themselves is not even found:
 # nobody knows whether it is them.
-_OPEN_TO_VIEWER = ("Excluded = 0 AND (viewer() IS NOT NULL OR NOT EXISTS "
-                   "(SELECT 1 FROM HiddenMedia WHERE Media_ID_FKey = Media.ID AND Hidden_For != 0))")
+_MAY_BE_NAMED = ("(viewer() IS NOT NULL OR NOT EXISTS "
+                 "(SELECT 1 FROM HiddenMedia WHERE Media_ID_FKey = Media.ID AND Hidden_For != 0))")
+_KEPT = "Excluded = 0 AND Media.ID NOT IN (SELECT Media_ID_FKey FROM Trash)"
+_OPEN_TO_VIEWER = f"{_KEPT} AND {_MAY_BE_NAMED}"
 
 
 def _photo(row):
@@ -43,8 +45,9 @@ def _photo(row):
 
 def find(media_id):
     """The photo or video with this number, or None. Finds hidden ones and ones
-    whose file is gone, but none in a folder that was unticked or removed, and
-    without a viewer none that someone hid only for themselves."""
+    whose file is gone, but none that was deleted, none in a folder that was
+    unticked or removed, and without a viewer none that someone hid only for
+    themselves."""
     if not usable_id(media_id):
         return None
     conn = db._connect()
@@ -96,7 +99,7 @@ def hide(ids, for_everyone=False):
         before = conn.total_changes
         conn.executemany(f"""
             INSERT OR IGNORE INTO HiddenMedia (Media_ID_FKey, Hidden_For)
-            SELECT ID, {hidden_for:d} FROM Media WHERE ID = ? AND Excluded = 0
+            SELECT ID, {hidden_for:d} FROM Media WHERE ID = ? AND {_KEPT}
         """, chosen)
         hidden = conn.total_changes - before
         if hidden_for == viewer.EVERYONE:
@@ -150,9 +153,9 @@ def hidden_only_for_someone():
     may not say which."""
     conn = db._connect()
     try:
-        return conn.execute("""
+        return conn.execute(f"""
             SELECT (SELECT COUNT(DISTINCT Media_ID_FKey) FROM HiddenMedia JOIN Media ON Media.ID = Media_ID_FKey
-                    WHERE Hidden_For != 0 AND Excluded = 0),
+                    WHERE Hidden_For != 0 AND {_KEPT}),
                    (SELECT COUNT(DISTINCT Person_ID_FKey) FROM HiddenPerson WHERE Hidden_For != 0)
         """).fetchone()
     finally:
@@ -161,9 +164,21 @@ def hidden_only_for_someone():
 
 def missing(limit):
     """The same for photos whose file is gone, without the hidden ones."""
-    return _some("Excluded = 0 AND Missing_Since IS NOT NULL AND NOT EXISTS "
+    return _some(f"{_KEPT} AND Missing_Since IS NOT NULL AND NOT EXISTS "
                  f"(SELECT 1 FROM HiddenMedia WHERE Media_ID_FKey = Media.ID AND {viewer.HIDDEN})",
                  "Missing_Since DESC, Media.ID DESC", limit)
+
+
+def deleted():
+    """[(photo, since when)] whose file is in the trash, the last deleted first."""
+    conn = db._connect()
+    try:
+        return [(_photo(row), row[6]) for row in conn.execute(f"""
+            SELECT {_COLUMNS}, Since FROM Media JOIN Trash ON Media_ID_FKey = Media.ID
+            WHERE Moving_To IS NULL AND {_MAY_BE_NAMED} ORDER BY Since DESC, Media.ID DESC
+        """)]
+    finally:
+        conn.close()
 
 
 def not_shown():
