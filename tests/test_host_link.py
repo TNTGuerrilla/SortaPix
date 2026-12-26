@@ -109,13 +109,13 @@ def test_a_link_signs_in_who_was_chosen_for_this_computer(visitor):
     link = host_link.create()
     browser.get(link)
     other.get(link)
-    assert "signed in as <strong>Ben</strong>" in browser.get("/settings").text
+    assert 'aria-label="Your profile, Ben"' in browser.get("/settings").text
     assert other.get("/settings").status_code == 401
 
     # Whoever signed in with a password stays signed in.
     busy.post("/login", data={"name": "Anna", "password": "correct horse"})
     busy.get(host_link.create())
-    assert "signed in as <strong>Anna</strong>" in busy.get("/settings").text
+    assert 'aria-label="Your profile, Anna"' in busy.get("/settings").text
 
     browser.post("/login/out")
     assert browser.get("/settings").status_code == 401

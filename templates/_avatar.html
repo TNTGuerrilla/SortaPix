@@ -1,0 +1,8 @@
+{#- The picture of a user, or the first letter of their name. The name is
+    always beside it, so it says nothing to a screen reader. -#}
+{% macro avatar(user, size) -%}
+{% set version = picture_version(user.id) -%}
+<span class="avatar" aria-hidden="true" style="background-color: {{ user.color }}; width: {{ size }}px; height: {{ size }}px; font-size: {{ size // 2 }}px;">
+    {%- if version %}<img src="/user_picture/{{ user.id }}?v={{ version }}" alt="">{% else %}{{ letter(user.name) }}{% endif -%}
+</span>
+{%- endmacro %}

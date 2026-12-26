@@ -3,12 +3,13 @@ What could lock someone out is not here, see backend/users_terminal.py."""
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from backend import auth, host_link, users
+from backend import auth, host_link, profile, users
 from backend.pages import templates
 
 router = APIRouter()
 
 SETTINGS = "/settings#login"
+ACCOUNT = "/account"
 
 
 def _page(request, mode, status=200, error=None, **values):
@@ -105,6 +106,16 @@ def add(request: Request, name: str = Form(""), password: str = Form(""), repeat
     return response
 
 
+@router.get(ACCOUNT, response_class=HTMLResponse)
+def account(request: Request):
+    user = auth.user_of(request)
+    if user is None:
+        return _go("/settings")
+    return templates.TemplateResponse(request, "account.html", {
+        "colors": users.COLORS, "has_picture": profile.picture_version(user.id) is not None,
+    }, headers={"cache-control": "no-store"})
+
+
 @router.get("/password", response_class=HTMLResponse)
 def password_page(request: Request):
     return _page(request, "password") if users.is_on() else _go("/settings")
@@ -122,4 +133,4 @@ def change_password(request: Request, current: str = Form(""), password: str = F
     if refused:
         return _page(request, "password", refused[0], refused[1] or "The current password is not right.")
     users.set_password(user.id, password, keep_token=request.cookies.get(auth.COOKIE))
-    return _go(SETTINGS)
+    return _go(ACCOUNT)

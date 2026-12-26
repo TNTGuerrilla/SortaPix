@@ -1,3 +1,4 @@
+{% from "_avatar.html" import avatar with context -%}
 <!DOCTYPE html>
 <html lang="en">
 
@@ -82,10 +83,12 @@
                     <span class="material-symbols-outlined">folder</span>
                     <span class="nav-label">Folders</span>
                 </a>
+                {% if not user %}
                 <a href="/settings" class="nav-item {% if 'settings' in request.path %}active{% endif %}">
                     <span class="material-symbols-outlined">settings</span>
                     <span class="nav-label">Settings</span>
                 </a>
+                {% endif %}
             </nav>
         </aside>
 
@@ -110,12 +113,22 @@
                     <button id="scan-btn" class="icon-btn" title="Detect New Media">
                         <span class="material-symbols-outlined">sync</span>
                     </button>
-                    <button id="toggle-theme" class="icon-btn" title="Toggle Theme">
+                    {% if user %}
+                    <div class="profile">
+                        <button id="profile-btn" type="button" aria-expanded="false" aria-controls="profile-menu" aria-label="Your profile, {{ user.name }}">{{ avatar(user, 32) }}</button>
+                        <div id="profile-menu" hidden>
+                            <div class="profile-name">{{ avatar(user, 40) }}<span>{{ user.name }}</span></div>
+                            <a href="/account"><span class="material-symbols-outlined" aria-hidden="true">face</span>Account</a>
+                            <a href="/settings"><span class="material-symbols-outlined" aria-hidden="true">settings</span>Settings</a>
+                            <button id="toggle-theme" type="button"><span class="material-symbols-outlined" aria-hidden="true">dark_mode</span>Dark or light</button>
+                            <form method="post" action="/login/out"><button type="submit"><span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>Sign out</button></form>
+                        </div>
+                    </div>
+                    {% else %}
+                    <button id="toggle-theme" class="icon-btn" title="Dark or light">
                         <span class="material-symbols-outlined">dark_mode</span>
                     </button>
-                    <div class="profile-avatar">
-                        <span>B</span>
-                    </div>
+                    {% endif %}
                 </div>
             </header>
 
@@ -188,6 +201,7 @@
     <script src="/static/modal.js"></script>
     <script src="/static/options.js"></script>
     <script src="/static/select.js"></script>
+    <script src="/static/menus.js"></script>
     <script>
         // Drag and Drop Logic
         const dragOverlay = document.getElementById('drag-overlay');

@@ -373,7 +373,7 @@ def test_everyone_who_signs_in_can_add_others(visitor, locked):
     assert ben.post("/users", data=new_user("Cleo")).status_code == 303
     assert [user.may_delete for user in users.everyone()] == [False] * 3
     # The one who added them is still the one who is signed in.
-    assert "signed in as <strong>Anna</strong>" in client.get("/settings").text
+    assert 'aria-label="Your profile, Anna"' in client.get("/settings").text
 
 
 def test_changing_ones_password(visitor, locked):
@@ -483,7 +483,7 @@ def test_settings_offers_what_fits(visitor, host):
     users.add("<b>Ben", PASSWORD)
     sign_in(other)
     page = other.get("/settings").text
-    assert "Sign out" in page and "Change my password" in page and "Add a user" in page and "--users" in page
+    assert "Sign out" in page and "/account" in page and "Add a user" in page and "--users" in page
     assert "&lt;b&gt;Ben" in page and "<b>Ben" not in page
     users.turn(False)
     assert "Turn on the login" in host.get("/settings").text

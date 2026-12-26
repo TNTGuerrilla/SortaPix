@@ -73,12 +73,43 @@ body {
   cursor: pointer; transition: background-color 0.2s;
 }
 .icon-btn:hover { background-color: var(--bg-secondary); color: var(--accent-primary); }
-.profile-avatar {
-  width: 32px; height: 32px; background-color: var(--accent-tertiary);
-  color: var(--bg-primary); border-radius: 50%;
-  display: flex; align-items: center; justify-content: center;
-  font-weight: bold; font-size: 14px; margin-left: 8px;
+
+/* Profile */
+.avatar {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; overflow: hidden;
+  border-radius: 50%; color: #060F1F; font-weight: 500; line-height: 1;
 }
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+.profile { position: relative; margin-left: 8px; }
+#profile-btn { display: flex; padding: 6px; border: none; border-radius: 50%; background: none; cursor: pointer; }
+#profile-btn:hover, #profile-btn[aria-expanded="true"] { background: var(--bg-secondary); }
+#profile-menu {
+  position: absolute; top: 100%; right: 0; z-index: 950; width: 260px; max-width: calc(100vw - 24px); margin-top: 4px; padding: 8px 0;
+  background: var(--bg-secondary); border: 1px solid var(--wireframe); border-radius: 16px; box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+}
+#profile-menu[hidden] { display: none; }
+.profile-name { display: flex; align-items: center; gap: 12px; padding: 8px 16px 16px; font-weight: 500; }
+.profile-name span:last-child { min-width: 0; overflow-wrap: anywhere; }
+#profile-menu a, #profile-menu button {
+  display: flex; align-items: center; gap: 16px; width: 100%; min-height: 44px; padding: 8px 16px; border: none; background: none;
+  color: var(--text-primary); font: 14px/20px Roboto, sans-serif; text-align: left; text-decoration: none; cursor: pointer;
+}
+#profile-menu a:hover, #profile-menu button:hover { background: color-mix(in srgb, var(--accent-primary) 12%, transparent); }
+#profile-menu .material-symbols-outlined { color: var(--text-secondary); }
+#profile-btn:focus-visible, #profile-menu a:focus-visible, #profile-menu button:focus-visible, .account-colors input:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
+
+.account-page { max-width: 800px; }
+.account-page h1 { margin-bottom: 24px; font-family: 'Google Sans', sans-serif; font-weight: 500; font-size: 28px; }
+.account-card { margin-bottom: 24px; padding: 32px; background: var(--bg-secondary); border: 1px solid var(--wireframe); border-radius: 16px; }
+.account-card h2 { font-size: 18px; font-weight: 500; overflow-wrap: anywhere; }
+.account-card p { font-size: 14px; color: var(--text-secondary); }
+.account-top { display: flex; align-items: center; gap: 24px; }
+.account-buttons { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+.account-buttons .folders-button { background: var(--bg-primary); }
+.account-colors { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; border: none; }
+.account-colors legend { margin-bottom: 8px; font-size: 14px; color: var(--text-secondary); }
+.account-colors input { appearance: none; width: 44px; height: 44px; border: 4px solid var(--bg-secondary); border-radius: 50%; cursor: pointer; }
+.account-colors input:checked { box-shadow: 0 0 0 3px var(--text-primary); }
 
 .content-area { flex: 1; overflow-y: auto; padding: 24px; }
 

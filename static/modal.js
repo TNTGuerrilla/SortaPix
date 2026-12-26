@@ -979,16 +979,16 @@ document.addEventListener('keydown', (e) => {
 });
 
 function openCropModal(id, type, targetName) {
-    const modal = document.getElementById("crop-modal");
+    cropImage(`/media_proxy?id=${id}`, picture => saveCrop(picture, id, type, targetName));
+}
+
+// Let someone cut a square out of an image. `save` gets it as a JPEG, `done`
+// is called once the window closes, saved or not.
+let cropDone = null;
+function cropImage(address, save, done = null) {
     const image = document.getElementById("crop-image");
-    
-    image.src = `/media_proxy?id=${id}`;
-    modal.style.display = "flex";
-
-    if (currentCropper) {
-        currentCropper.destroy();
-    }
-
+    closeCropModal();
+    cropDone = done;
     image.onload = () => {
         currentCropper = new Cropper(image, {
             aspectRatio: 1,
@@ -1004,51 +1004,55 @@ function openCropModal(id, type, targetName) {
             toggleDragModeOnDblclick: false,
         });
     };
-
-    document.getElementById("crop-confirm").onclick = () => saveCrop(id, type, targetName);
+    image.onerror = () => {
+        closeCropModal();
+        customAlert("This picture could not be opened.", "Error");
+    };
+    document.getElementById("crop-confirm").onclick = () => {
+        if (!currentCropper) return;
+        currentCropper.getCroppedCanvas({ width: 400, height: 400, fillColor: "#fff" })
+            .toBlob(picture => save(picture), 'image/jpeg', 0.9);
+    };
+    image.src = address;
+    document.getElementById("crop-modal").style.display = "flex";
 }
 
 function closeCropModal() {
-    const modal = document.getElementById("crop-modal");
-    if (modal) modal.style.display = "none";
+    const image = document.getElementById("crop-image");
+    document.getElementById("crop-modal").style.display = "none";
     if (currentCropper) {
         currentCropper.destroy();
         currentCropper = null;
     }
+    image.onload = image.onerror = null;
+    image.removeAttribute("src");
+    if (cropDone) cropDone();
+    cropDone = null;
 }
 
-async function saveCrop(originalId, type, targetName) {
-    if (!currentCropper) return;
+async function saveCrop(picture, originalId, type, targetName) {
+    const formData = new FormData();
+    formData.append('file', picture, 'avatar.jpg');
+    formData.append('type', type);
+    formData.append('target', targetName);
+    formData.append('original_id', originalId);
 
-    const canvas = currentCropper.getCroppedCanvas({
-        width: 400,
-        height: 400,
-    });
+    try {
+        const res = await fetch('/api/save_avatar', {
+            method: 'POST',
+            body: formData
+        });
+        const data = await res.json();
 
-    canvas.toBlob(async (blob) => {
-        const formData = new FormData();
-        formData.append('file', blob, 'avatar.jpg');
-        formData.append('type', type);
-        formData.append('target', targetName);
-        formData.append('original_id', originalId);
-
-        try {
-            const res = await fetch('/api/save_avatar', {
-                method: 'POST',
-                body: formData
-            });
-            const data = await res.json();
-            
-            if (data.error) {
-                customAlert(data.error, "Error");
-            } else {
-                closeCropModal();
-                await customAlert("Updated successfully!");
-                location.reload();
-            }
-        } catch (e) {
-            console.error("Save failed:", e);
-            customAlert("Failed to save image.", "Error");
+        if (data.error) {
+            customAlert(data.error, "Error");
+        } else {
+            closeCropModal();
+            await customAlert("Updated successfully!");
+            location.reload();
         }
-    }, 'image/jpeg', 0.9);
+    } catch (e) {
+        console.error("Save failed:", e);
+        customAlert("Failed to save image.", "Error");
+    }
 }

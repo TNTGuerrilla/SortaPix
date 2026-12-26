@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% from "_avatar.html" import avatar with context %}
+
+{% block title %}SortaPix - Account{% endblock %}
+
+{% block content %}
+<div class="account-page">
+    <h1>Account</h1>
+    <section class="account-card">
+        <div class="account-top">
+            {{ avatar(user, 96) }}
+            <div>
+                <h2>{{ user.name }}</h2>
+                <p>Everyone who signs in to this SortaPix can see your name and picture.</p>
+            </div>
+        </div>
+        <div class="account-buttons">
+            <button id="picture-choose" class="folders-button" type="button">{{ "Change picture" if has_picture else "Add a picture" }}</button>
+            <input id="picture-file" type="file" accept="image/*" hidden>
+            {% if has_picture %}<button id="picture-remove" class="folders-button" type="button">Use the letter instead</button>{% endif %}
+        </div>
+        <fieldset class="account-colors">
+            <legend>Color{% if has_picture %} behind the letter, for when you have no picture{% endif %}</legend>
+            {% for color in colors %}
+            <input type="radio" name="color" value="{{ color }}" aria-label="Color {{ loop.index }}" style="background-color: {{ color }};" {% if color == user.color %}checked{% endif %}>
+            {% endfor %}
+        </fieldset>
+    </section>
+    <section class="account-card">
+        <h2>Sign-in</h2>
+        <div class="account-buttons">
+            <a class="folders-button" href="/password">Change my password</a>
+            <form method="post" action="/login/out"><button class="folders-button" type="submit">Sign out</button></form>
+        </div>
+    </section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/account.js" defer></script>
+{% endblock %}

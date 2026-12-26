@@ -83,13 +83,11 @@
 <div class="settings-card" style="background: var(--bg-secondary); border: 1px solid var(--wireframe); border-radius: 16px; padding: 32px; max-width: 800px; margin-top: 24px;">
     <h2 id="login" style="font-size: 18px; font-weight: 500; margin-bottom: 8px;">Users</h2>
     {% if user %}
-    <p style="font-size: 14px; color: var(--text-secondary); margin-bottom: 16px; overflow-wrap: anywhere;">You are signed in as <strong>{{ user.name }}</strong>. {% if users | length > 1 %}Everyone who can sign in: {{ users | map(attribute="name") | join(", ") }}.{% else %}You are the only user.{% endif %} Everyone shares the same photos, tags, people and albums.</p>
+    <p style="font-size: 14px; color: var(--text-secondary); margin-bottom: 16px; overflow-wrap: anywhere;">{% if users | length > 1 %}Everyone who can sign in: {{ users | map(attribute="name") | join(", ") }}.{% else %}You are the only user.{% endif %} Everyone shares the same photos, tags, people and albums.</p>
     <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px;">
         <a href="/users" style="background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--wireframe); padding: 12px 24px; border-radius: 24px; cursor: pointer; text-decoration: none; font: 500 14px/20px Roboto, sans-serif;">Add a user</a>
-        <a href="/password" style="background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--wireframe); padding: 12px 24px; border-radius: 24px; cursor: pointer; text-decoration: none; font: 500 14px/20px Roboto, sans-serif;">Change my password</a>
-        <form method="post" action="/login/out"><button type="submit" style="background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--wireframe); padding: 12px 24px; border-radius: 24px; cursor: pointer; text-decoration: none; font: 500 14px/20px Roboto, sans-serif;">Sign out</button></form>
     </div>
-    <p style="font-size: 13px; color: var(--text-muted);">To reset a forgotten password, remove a user, let someone delete files, or turn the login off, go to the computer that runs SortaPix. In the SortaPix folder there, run <code>python main_web.py --users</code></p>
+    <p style="font-size: 13px; color: var(--text-muted);">To reset a forgotten password, remove a user, let someone delete files, or turn the login off, go to the computer that runs SortaPix. In the SortaPix folder there, run <code>python main_web.py --users</code>. Your own picture and password are under <a href="/account" style="color: inherit;">Account</a>.</p>
     {% else %}
     <p style="font-size: 14px; color: var(--text-secondary); margin-bottom: 16px; overflow-wrap: anywhere;">The login is off, so anyone on your network can see your photos, and change their tags, people and albums. {% if not on_host %}To turn it on, open this page on the computer that runs SortaPix, in the browser that SortaPix opened there.{% elif has_users %}Your users are kept.{% else %}Add a user to ask every device for a name and password.{% endif %}</p>
     {% if on_host %}
