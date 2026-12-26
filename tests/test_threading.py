@@ -39,9 +39,7 @@ def test_saving_settings_preserves_keys_the_form_does_not_post(tmp_path, monkeyp
     config_file = tmp_path / "config.json"
     config_file.write_text(json.dumps({
         "UPLOAD_DIR": "./data/uploads_temp",
-        "PERMANENT_MEDIA_DIR": "./media",
         "THUMBNAIL_DIR": "./static/thumbs",
-        "NETWORK_SCAN_DIR": "./media",
         "TESSERACT_PATH": None,
         "ANALYSIS_THREADS": 2,
     }))
@@ -53,15 +51,13 @@ def test_saving_settings_preserves_keys_the_form_does_not_post(tmp_path, monkeyp
     api.update_settings(
         request=None,
         upload_dir="./data/uploads_temp",
-        media_dir="./media",
-        thumb_dir="./static/thumbs",
-        scan_dir="./somewhere_else",
+        thumb_dir="./somewhere_else",
         tesseract_path=None,
     )
 
     saved = json.loads(config_file.read_text())
     assert saved["ANALYSIS_THREADS"] == 2, "the form erased a key it does not post"
-    assert saved["NETWORK_SCAN_DIR"] == "./somewhere_else", "the posted change was lost"
+    assert saved["THUMBNAIL_DIR"] == "./somewhere_else", "the posted change was lost"
 
 
 @pytest.mark.perf

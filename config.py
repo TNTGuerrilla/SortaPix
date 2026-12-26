@@ -56,9 +56,7 @@ def load_settings():
     
     default = {
         "UPLOAD_DIR": "./data/uploads_temp",
-        "PERMANENT_MEDIA_DIR": "./media",
         "THUMBNAIL_DIR": "./static/thumbs",
-        "NETWORK_SCAN_DIR": "./media",
         "TESSERACT_PATH": tesseract_path,
         "ANALYSIS_THREADS": 0,
         # Photos to analyze at once. 0 picks a number that suits the PC. Takes
@@ -97,9 +95,7 @@ def save_settings(new_settings):
 settings = load_settings()
 
 UPLOAD_DIR = settings["UPLOAD_DIR"]
-PERMANENT_MEDIA_DIR = settings["PERMANENT_MEDIA_DIR"]
 THUMBNAIL_DIR = settings["THUMBNAIL_DIR"]
-NETWORK_SCAN_DIR = settings["NETWORK_SCAN_DIR"]
 TESSERACT_PATH = settings.get("TESSERACT_PATH")
 
 ANALYSIS_THREADS = resolve_analysis_threads(settings.get("ANALYSIS_THREADS"))

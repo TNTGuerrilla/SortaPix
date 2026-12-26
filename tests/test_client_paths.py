@@ -11,6 +11,8 @@ import cv2
 import numpy as np
 import pytest
 
+from conftest import at
+
 pytestmark = pytest.mark.slow
 
 SEPARATORS = ["/", "\\"] if os.name == "nt" else ["/"]
@@ -28,8 +30,6 @@ def empty_database(tmp_path_factory):
         patch.setattr(db, "DB_PATH", str(path))
         db.init_db()
     conn = sqlite3.connect(path)
-    conn.execute("INSERT INTO Media (Path, Modified, Size) VALUES ('photo.jpg', 0, 1)")
-    conn.commit()
     conn.close()
     return path
 
@@ -41,7 +41,7 @@ def library(tmp_path, monkeypatch, empty_database):
     import analyzer.registry as model_registry
     import backend.api as api
     import utils.image as image_utils
-    from database import db
+    from database import db, folders
 
     root = tmp_path / "app"
     media, people, staging, thumbs = (root / name for name in ("media", "people", "staging", "thumbs"))
@@ -52,10 +52,7 @@ def library(tmp_path, monkeypatch, empty_database):
         cv2.imwrite(str(path), photo)
     (root / "decoy.txt").write_text("secret")
 
-    for module in (api, db):
-        monkeypatch.setattr(module, "PERMANENT_MEDIA_DIR", str(media))
     monkeypatch.setattr(db, "DB_PATH", str(root / "metadata.db"))
-    monkeypatch.setattr("config.PERMANENT_MEDIA_DIR", str(media))
     monkeypatch.setattr("config.THUMBNAIL_DIR", str(thumbs))
     monkeypatch.setattr("config.PEOPLE_DIR", str(people))
     monkeypatch.setattr(image_utils, "PEOPLE_DIR", str(people))
@@ -64,6 +61,11 @@ def library(tmp_path, monkeypatch, empty_database):
     monkeypatch.setattr(api, "THUMBNAIL_DIR", str(thumbs))
     monkeypatch.setattr(model_registry.models, "analysis_failure", lambda: None)
     shutil.copy(empty_database, root / "metadata.db")
+    folders.add(media)
+    conn = sqlite3.connect(root / "metadata.db")
+    conn.execute("INSERT INTO Media (Path, Modified, Size) VALUES (?, 0, 1)", (at("photo.jpg"),))
+    conn.commit()
+    conn.close()
 
     # Analysis and learning need the models, and are recorded instead.
     queued, learned = [], []
@@ -91,7 +93,9 @@ def client(library):
 
 
 def add_row(library, path):
-    """The number of a new photo in the database, wherever its path leads."""
+    """The number of a new photo in the database, wherever its path leads from
+    the folder of photos."""
+    path = os.path.join(library.media, *path.split("/")) if ".." not in path.split("/") else f"{library.media}/{path}"
     conn = sqlite3.connect(library.root / "metadata.db")
     media_id = conn.execute("INSERT INTO Media (Path, Modified, Size) VALUES (?, 0, 1)", (path,)).lastrowid
     conn.commit()
@@ -241,7 +245,8 @@ def test_ordinary_names_still_work(library, client, name):
     assert (library.people / f"{name}.jpg").read_bytes() == b"new"
     assert client.get(f"/api/person_avatar/{name}").content == b"new"
     assert create_album(client, name).status_code == 200
-    assert (library.media / "albums" / name).is_dir()
+    assert name in client.get("/albums").text.replace("&#39;", "'").replace("&amp;", "&")
+    assert [path.name for path in library.media.iterdir()] == ["photo.jpg"]
 
 
 def test_a_new_face_name_is_stripped_like_its_files_are(library, client):
@@ -306,7 +311,7 @@ def test_library_files_are_still_served(library, client):
     shutil.copy(library.media / "photo.jpg", library.media / "trip" / "a..b.jpg")
     content = (library.media / "photo.jpg").read_bytes()
 
-    for photo, name in ((PHOTO, "photo.jpg"), (add_row(library, "trip/a..b.jpg"), "trip/a..b.jpg")):
+    for photo, name in ((PHOTO, "photo.jpg"), (add_row(library, "trip/a..b.jpg"), "a..b.jpg")):
         assert client.get(f"/download/{photo}").content == content
         assert client.get(f"/media_proxy?id={photo}").content == content
         assert client.get(f"/image_thumb?id={photo}").status_code == 200
@@ -341,7 +346,7 @@ def test_a_photo_is_still_renamed(library, client):
 
     assert not (library.media / "photo.jpg").exists()
     assert (library.media / "beach.jpg").is_file()
-    assert snapshot(library)[3] == [("beach.jpg",)]
+    assert snapshot(library)[3] == [(at("beach.jpg"),)]
 
 
 @pytest.mark.parametrize("new", ["page.html", "drawing.svg", "script.py", "photo"])

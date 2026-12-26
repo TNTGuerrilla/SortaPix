@@ -17,12 +17,11 @@ ADDRESSES = ["/image_thumb?id={}", "/media_proxy?id={}", "/download/{}", "/metad
 def media(tmp_path, monkeypatch):
     import config
     import backend.api as api
-    from database import db
+    from database import folders
 
     folder, thumbs = tmp_path / "media", tmp_path / "thumbs"
     folder.mkdir()
-    for module in (api, db, config):
-        monkeypatch.setattr(module, "PERMANENT_MEDIA_DIR", str(folder))
+    folders.add(folder)
     for module in (api, config):
         monkeypatch.setattr(module, "THUMBNAIL_DIR", str(thumbs))
     return folder
@@ -35,7 +34,7 @@ def add(media, name, modified=1.0):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(cv2.imencode(".jpg", np.full((60, 80, 3), 128, dtype=np.uint8))[1].tobytes())
     conn = sqlite3.connect(db.DB_PATH)
-    media_id = conn.execute("INSERT INTO Media (Path, Modified, Size) VALUES (?, ?, 1)", (name, modified)).lastrowid
+    media_id = conn.execute("INSERT INTO Media (Path, Modified, Size) VALUES (?, ?, 1)", (str(path), modified)).lastrowid
     conn.commit()
     conn.close()
     return media_id

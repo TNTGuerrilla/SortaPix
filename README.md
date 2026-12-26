@@ -163,18 +163,16 @@ You should see the SortaPix homepage. To open it when you are away from home, se
 
 ### 12. Configure Your Folders
 
-- Click "Settings" in the web interface.
-- Set up:
+- Add each folder with photos: `python main.py scan "D:/photos"`. Photos and videos stay where they are.
+- Click "Settings" in the web interface to choose:
   - Upload Temp Folder (e.g., `./data/uploads_temp`)
-  - Permanent Media Directory (e.g., `D:/photos`)
-  - Network Scan Folder (same as Permanent Media Directory)
   - Description Search model size (larger is more accurate but slower and uses more memory; it can also be turned off, and tagging then uses the smallest size)
 
 Save your settings. A change to the description search size takes effect after a restart.
 
 ### 13. Start Using the App
 
-- Manually move your media files into the Network Scan folder, or drag them onto the page to upload.
+- Put new photos and videos into one of your folders, or drag them onto the page to upload.
 - Click "Detect New Media" to analyze and categorize your files. New files are also picked up by an automatic scan every hour.
 - Use Search, Albums, People, Custom Tags, and Map to browse your media.
 - Use the options menu (three dots) on each photo or video to rename, view metadata, view similar, delete, etc.

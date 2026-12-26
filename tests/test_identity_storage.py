@@ -69,8 +69,10 @@ def test_a_manually_added_face_gets_a_thumbnail_under_a_non_ascii_name(tmp_path,
     people.mkdir()
     (tmp_path / "photo.jpg").write_bytes(b"only its existence is checked")
 
+    api.folders.add(tmp_path)
     conn = api.db._connect()
-    photo = conn.execute("INSERT INTO Media (Path, Modified, Size) VALUES ('photo.jpg', 0, 1)").lastrowid
+    photo = conn.execute("INSERT INTO Media (Path, Modified, Size) VALUES (?, 0, 1)",
+                         (str(tmp_path / "photo.jpg"),)).lastrowid
     conn.commit()
     conn.close()
 
@@ -78,7 +80,6 @@ def test_a_manually_added_face_gets_a_thumbnail_under_a_non_ascii_name(tmp_path,
         return {"media_id": photo, "name": label, "box": [0, 0, 70, 80]}
 
     monkeypatch.setattr(api, "PEOPLE_DIR", str(people))
-    monkeypatch.setattr(api, "PERMANENT_MEDIA_DIR", str(tmp_path))
     monkeypatch.setattr(api.db, "add_manual_face", lambda *args: None)
     monkeypatch.setattr(api, "_learn_on_worker", lambda *args, **kwargs: (True, CROP))
 

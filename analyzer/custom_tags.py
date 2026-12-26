@@ -2,7 +2,6 @@
 examples, scoring new photos, and background maintenance.
 """
 import json
-import os
 
 import numpy as np
 
@@ -114,7 +113,7 @@ def update_phrase(tag_id, phrase):
 
 def _crop_vector(media_path, box, loaded):
     try:
-        image = load_oriented_bgr(os.path.join(db.PERMANENT_MEDIA_DIR, media_path))
+        image = load_oriented_bgr(media_path)
     except Exception as e:
         raise ValueError("This photo could not be read.") from e
     height, width = image.shape[:2]

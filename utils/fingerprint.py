@@ -21,3 +21,10 @@ def fingerprint(path):
                 file.seek(start)
                 found.update(file.read(PIECE))
     return found.digest()
+
+
+def describe(path):
+    """What the library remembers of a file, to know it again: its size, its
+    date in nanoseconds and its fingerprint."""
+    facts = os.stat(path)
+    return {"size": facts.st_size, "date": facts.st_mtime_ns, "fingerprint": fingerprint(path)}

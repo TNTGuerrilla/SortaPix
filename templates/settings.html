@@ -12,7 +12,7 @@
     </p>
     <p style="color: var(--text-muted); font-size: 13px; margin-top: 4px;">
         <span class="material-symbols-outlined" style="font-size: 16px; vertical-align: middle;">restart_alt</span>
-        The scan folder and your own web addresses apply immediately. The other paths take effect after a restart.
+        Your own web addresses apply immediately. The paths take effect after a restart.
     </p>
 </div>
 
@@ -30,33 +30,11 @@
         </div>
 
         <div class="form-group">
-            <label style="display: block; margin-bottom: 8px; font-weight: 500; color: var(--text-secondary);">Permanent Media Directory</label>
-            <div style="display: flex; gap: 8px;">
-                <input type="text" id="media_dir" name="media_dir" value="{{ settings['PERMANENT_MEDIA_DIR'] }}"
-                    style="flex: 1; background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px; padding: 12px; color: var(--text-primary);">
-                <button type="button" class="icon-btn" onclick="selectFolder('media_dir')" style="background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px;">
-                    <span class="material-symbols-outlined">folder_open</span>
-                </button>
-            </div>
-        </div>
-
-        <div class="form-group">
             <label style="display: block; margin-bottom: 8px; font-weight: 500; color: var(--text-secondary);">Thumbnail Output Directory</label>
             <div style="display: flex; gap: 8px;">
                 <input type="text" id="thumb_dir" name="thumb_dir" value="{{ settings['THUMBNAIL_DIR'] }}"
                     style="flex: 1; background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px; padding: 12px; color: var(--text-primary);">
                 <button type="button" class="icon-btn" onclick="selectFolder('thumb_dir')" style="background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px;">
-                    <span class="material-symbols-outlined">folder_open</span>
-                </button>
-            </div>
-        </div>
-
-        <div class="form-group">
-            <label style="display: block; margin-bottom: 8px; font-weight: 500; color: var(--text-secondary);">Network Scan Folder</label>
-            <div style="display: flex; gap: 8px;">
-                <input type="text" id="scan_dir" name="scan_dir" value="{{ settings['NETWORK_SCAN_DIR'] }}"
-                    style="flex: 1; background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px; padding: 12px; color: var(--text-primary);">
-                <button type="button" class="icon-btn" onclick="selectFolder('scan_dir')" style="background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px;">
                     <span class="material-symbols-outlined">folder_open</span>
                 </button>
             </div>

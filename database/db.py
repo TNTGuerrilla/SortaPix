@@ -3,8 +3,38 @@ import json
 import sqlite3
 import numpy as np
 from analyzer.media_frames import is_video_path
-from config import DB_PATH, PEOPLE_DIR, PERMANENT_MEDIA_DIR
+from config import DB_PATH, PEOPLE_DIR
 from utils import tag_policy, text_words
+from utils.fingerprint import describe
+
+# Windows takes A.jpg and a.jpg for the same file, so paths compare that way.
+PATH_COLLATION = "COLLATE NOCASE" if os.name == "nt" else ""
+
+
+def full_path(path):
+    """A path as Media and Folder store it."""
+    path = os.path.abspath(path)
+    return path[0].upper() + path[1:] if path[1:2] == ":" else path
+
+
+def _set_older_library_aside():
+    """A library from before it could cover several folders has photos that
+    these tables cannot hold. It is renamed, and a new one started."""
+    if not os.path.exists(DB_PATH):
+        return
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(Media)")}
+    finally:
+        conn.close()
+    if not columns or "Fingerprint" in columns:
+        return
+    base = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "metadata-before-folders")
+    aside, number = f"{base}.db", 2
+    while os.path.exists(aside):
+        aside, number = f"{base}-{number}.db", number + 1
+    os.rename(DB_PATH, aside)
+    print(f"[DB] The library is from an older version. It was kept as {aside}, and a new one was started.")
 
 
 def _add_column_if_missing(cursor, table, column, declaration):
@@ -21,19 +51,52 @@ def _add_column_if_missing(cursor, table, column, declaration):
 def init_db():
     print("[DB DEBUG]: Database Initialized.")
     ensure_data_folder_exists()
+    _set_older_library_aside()
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     cursor.execute("PRAGMA foreign_keys = ON;")
+    # All or nothing, and much faster than writing each table to disk by itself.
+    cursor.execute("BEGIN IMMEDIATE")
 
-    # 1. Media
-    cursor.execute("""
+    # 1. Media. Modified is when the photo was taken, if that is known, and
+    # File_Date the date of its file, in nanoseconds. Shown_Name is a name
+    # given in SortaPix. Excluded follows from the folders (see
+    # database/folders.py), and Changed means that the file has other content
+    # than when it was analyzed.
+    cursor.execute(f"""
         CREATE TABLE IF NOT EXISTS Media (
             ID INTEGER PRIMARY KEY AUTOINCREMENT,
-            Path TEXT UNIQUE NOT NULL,
+            Path TEXT NOT NULL {PATH_COLLATION} UNIQUE,
             Modified REAL NOT NULL,
             Size INTEGER NOT NULL,
+            File_Date INTEGER,
+            Fingerprint BLOB,
+            Shown_Name TEXT,
+            Excluded INTEGER NOT NULL DEFAULT 0,
+            Missing_Since REAL,
+            Changed INTEGER NOT NULL DEFAULT 0,
             Created_At TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_media_size ON Media(Size)")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_media_fingerprint ON Media(Fingerprint)")
+
+    # The folders of the library, and their checkboxes.
+    cursor.execute(f"""
+        CREATE TABLE IF NOT EXISTS Folder (
+            ID INTEGER PRIMARY KEY AUTOINCREMENT,
+            Path TEXT NOT NULL {PATH_COLLATION} UNIQUE,
+            Listed INTEGER NOT NULL DEFAULT 1,
+            Uploads INTEGER NOT NULL DEFAULT 0,
+            State TEXT NOT NULL DEFAULT 'ready',
+            Last_Scan REAL
+        )
+    """)
+    cursor.execute(f"""
+        CREATE TABLE IF NOT EXISTS FolderChoice (
+            Path TEXT NOT NULL {PATH_COLLATION} PRIMARY KEY,
+            Included INTEGER NOT NULL
+        )
     """)
 
     # 2. GPS (1:1 with Media)
@@ -363,43 +426,44 @@ def _as_scores(tags):
 
 
 def insert_metadata(file_path, metadata):
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("PRAGMA foreign_keys = ON;")
+    """Store what is known about a photo or video. Returns its number, or None
+    for a file outside the folders of the library, which is not stored."""
+    from database import folders
 
-    # Normalize and sanitize path
-    abs_path = os.path.abspath(file_path)
-    rel_path = os.path.relpath(abs_path, os.path.abspath(PERMANENT_MEDIA_DIR)).replace("\\", "/")
-
-    # Prevent saving anything outside the media dir
-    if rel_path.startswith(".."):
-        print(f"[ERROR] Refusing to save path outside PERMANENT_MEDIA_DIR: {rel_path}")
-        conn.close()
-        return
-
-    if not os.path.exists(file_path):
-        raise FileNotFoundError(f"[DB ERROR] File does not exist: {file_path}")
-
+    path = full_path(file_path)
+    file = metadata.get("file") or describe(path)
+    conn = _connect()
     try:
-        size = os.path.getsize(file_path)
-    except Exception as e:
-        print(f"[DB WARNING] Could not get file size for {file_path}: {e}")
-        size = 0  # fallback
+        # Locked before the rules are read, so that they cannot change until
+        # the photo is stored.
+        conn.execute("BEGIN IMMEDIATE")
+        rules = folders.rules(conn)
+        if rules.owner(path) is None:
+            print(f"[DB] Not in a folder of the library, so not stored: {path}")
+            return None
+        media_id = _store(conn.cursor(), path, file, not rules.included(path), metadata)
+        conn.commit()
+    finally:
+        conn.close()
+    if (metadata.get("embeddings") or {}).get("frames"):
+        _bump_embedding_generation()
+    return media_id
 
-    # Use EXIF timestamp if available, otherwise file modified time
-    modified = metadata.get("timestamp")
-    if not modified:
-        modified = os.path.getmtime(file_path)
+
+def _store(cursor, path, file, excluded, metadata):
+    # The date in the photo, or else the date of the file.
+    modified = metadata.get("timestamp") or file["date"] / 1e9
 
     # Avoid inserting duplicates, but allow updates
-    cursor.execute("SELECT ID FROM Media WHERE Path = ?", (rel_path,))
+    cursor.execute("SELECT ID FROM Media WHERE Path = ?", (path,))
     row = cursor.fetchone()
-    
+
     if row:
         media_id = row[0]
-        # Update modified time and size
-        cursor.execute("UPDATE Media SET Modified = ?, Size = ? WHERE ID = ?", (modified, size, media_id))
-        
+        cursor.execute("""
+            UPDATE Media SET Modified = ?, Size = ?, File_Date = ?, Fingerprint = ?, Excluded = ? WHERE ID = ?
+        """, (modified, file["size"], file["date"], file["fingerprint"], excluded, media_id))
+
         # Identities the user corrected by hand outlive a re-analysis.
         cursor.execute("""
             SELECT Person_ID_FKey, Box_X1, Box_Y1, Box_X2, Box_Y2
@@ -430,12 +494,12 @@ def insert_metadata(file_path, metadata):
         # But for consistency, let's delete it too if we are re-inserting it below.
         cursor.execute("DELETE FROM GPS WHERE Media_ID_FKey = ?", (media_id,))
         
-        print(f"[DB] Updating metadata for existing file: {rel_path}")
+        print(f"[DB] Updating metadata for existing file: {path}")
     else:
         cursor.execute("""
-            INSERT INTO Media (Path, Modified, Size)
-            VALUES (?, ?, ?)
-        """, (rel_path, modified, size))
+            INSERT INTO Media (Path, Modified, Size, File_Date, Fingerprint, Excluded)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (path, modified, file["size"], file["date"], file["fingerprint"], excluded))
         media_id = cursor.lastrowid
         confirmed_person_ids = set()
         confirmed_boxes = []
@@ -536,11 +600,8 @@ def insert_metadata(file_path, metadata):
     if metadata.get("perceptual_hash") is not None:
         cursor.execute("UPDATE Media SET Perceptual_Hash = ? WHERE ID = ?",
                        (int(metadata["perceptual_hash"]), media_id))
+    return media_id
 
-    conn.commit()
-    conn.close()
-    if stored and stored.get("frames"):
-        _bump_embedding_generation()
 
 def _ranked_matches(tags):
     """SQL defining `ranked(Media_ID, Path, Score, Modified)`: every photo
@@ -668,17 +729,7 @@ def ensure_data_folder_exists():
     os.makedirs(db_dir, exist_ok=True)
 
 def has_been_processed(image_path):
-    rel_path = os.path.relpath(
-        os.path.abspath(image_path),
-        os.path.abspath(PERMANENT_MEDIA_DIR)
-    ).replace("\\", "/")
-
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("SELECT 1 FROM Media WHERE Path = ?", (rel_path,))
-    result = cursor.fetchone()
-    conn.close()
-    return result is not None
+    return media_id_for_path(image_path) is not None
 
 def rename_tag(old_name, new_name):
     """Rename a person or object tag, merging into `new_name` if it exists.
@@ -866,46 +917,11 @@ def get_metadata(media_id):
         "text": text
     }
 
-def to_media_relative(path):
-    """The form Media.Path stores: relative to the media directory, forward
-    slashes.
-
-    Callers pass both absolute paths and paths that are already relative to the
-    media directory, so both are accepted. Resolving a media-relative path
-    against the working directory instead would produce "../name.jpg", which
-    matches nothing.
-    """
-    media_root = os.path.abspath(PERMANENT_MEDIA_DIR)
-    try:
-        absolute = os.path.abspath(path)
-        # commonpath preserves the case of its first argument, so an absolute
-        # path differing only in drive-letter case would otherwise fall
-        # through and match no row on a case-insensitive filesystem.
-        if os.path.commonpath([os.path.normcase(absolute), os.path.normcase(media_root)]) == os.path.normcase(media_root):
-            return os.path.relpath(absolute, media_root).replace("\\", "/")
-    except ValueError:
-        pass  # different drives on Windows, so it cannot be under the root
-
-    return os.path.normpath(path).replace("\\", "/")
-
-
-def delete_metadata(filename):
-    rel_path = to_media_relative(filename)
-
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("PRAGMA foreign_keys = ON;")
-
-    cursor.execute("SELECT ID FROM Media WHERE Path = ?", (rel_path,))
-    row = cursor.fetchone()
-
-    if not row:
-        conn.close()
-        print(f"[DEBUG] No media found to delete: {filename}")
+def delete_metadata(path):
+    media_id = media_id_for_path(path)
+    if media_id is None:
+        print(f"[DEBUG] No media found to delete: {path}")
         return
-
-    media_id = row[0]
-    conn.close()
 
     from database import stack_store
     # One transaction: the cascade removes its XREF rows, links, and
@@ -1180,30 +1196,6 @@ def get_common_objects_for_face(face_name, top_n=5):
     )
     return [desc for desc, _ in counter.most_common(top_n)]
 
-def cleanup_invalid_paths():
-    from database import stack_store
-
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    # Cascades remove the XREF and MediaEmbedding rows of deleted media.
-    cursor.execute("PRAGMA foreign_keys = ON;")
-
-    cursor.execute("SELECT ID, Path FROM Media")
-    bad_ids = []
-    for row in cursor.fetchall():
-        id, path = row
-        if path.startswith("..\\") or path.startswith("/..\\"):
-            print(f"[CLEANUP] Removing invalid path: {path}")
-            bad_ids.append(id)
-
-    conn.close()
-
-    # One transaction: the cascade removes their links, and what is left of
-    # their stacks is rebuilt (it may split).
-    stack_store.delete_media(bad_ids)
-    if bad_ids:
-        _bump_embedding_generation()
-
 def rename_album(album_id, new_name):
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
@@ -1357,7 +1349,7 @@ def rejected_face_boxes(media_path):
             SELECT R.Box_X1, R.Box_Y1, R.Box_X2, R.Box_Y2
             FROM RejectedFace R JOIN Media M ON M.ID = R.Media_ID_FKey
             WHERE M.Path = ? ORDER BY R.ID
-        """, (to_media_relative(media_path),)).fetchall()
+        """, (full_path(media_path),)).fetchall()
     finally:
         conn.close()
 
@@ -1574,24 +1566,31 @@ def delete_embeddings_except(model):
 
 
 def media_missing_embeddings(model, limit):
+    """(number, path) of photos and videos whose files can be opened now."""
+    from database import folders
+
+    reachable, values = folders.reachable()
     conn = sqlite3.connect(DB_PATH)
     try:
-        return conn.execute("""
+        return conn.execute(f"""
             SELECT Media.ID, Media.Path FROM Media
-            WHERE NOT EXISTS (
+            WHERE {reachable} AND NOT EXISTS (
                 SELECT 1 FROM MediaEmbedding E
                 WHERE E.Media_ID_FKey = Media.ID AND E.Model = ?
             )
             ORDER BY Media.ID
             LIMIT ?
-        """, (model, limit)).fetchall()
+        """, (*values, model, limit)).fetchall()
     finally:
         conn.close()
 
 
 def embedding_counts(model):
-    """(media with an embedding for model, all media). Rows left by media that
-    no longer exists are not counted."""
+    """(media with an embedding for model, those and all that can still get
+    one). Rows left by media that no longer exists are not counted."""
+    from database import folders
+
+    reachable, values = folders.reachable()
     conn = sqlite3.connect(DB_PATH)
     try:
         indexed = conn.execute("""
@@ -1599,7 +1598,10 @@ def embedding_counts(model):
             JOIN Media ON Media.ID = E.Media_ID_FKey
             WHERE E.Model = ?
         """, (model,)).fetchone()[0]
-        total = conn.execute("SELECT COUNT(*) FROM Media").fetchone()[0]
+        total = conn.execute(f"""
+            SELECT COUNT(*) FROM Media WHERE {reachable} OR EXISTS (
+                SELECT 1 FROM MediaEmbedding E WHERE E.Media_ID_FKey = Media.ID AND E.Model = ?)
+        """, (*values, model)).fetchone()[0]
         return indexed, total
     finally:
         conn.close()
@@ -1640,20 +1642,6 @@ def media_paths_by_id(ids):
             placeholders = ",".join("?" * len(chunk))
             paths.update(conn.execute(f"SELECT ID, Path FROM Media WHERE ID IN ({placeholders})", chunk).fetchall())
         return paths
-    finally:
-        conn.close()
-
-
-def media_ids_for_paths(paths):
-    paths = [p.replace("\\", "/") for p in paths]
-    if not paths:
-        return set()
-    conn = sqlite3.connect(DB_PATH)
-    try:
-        placeholders = ",".join("?" * len(paths))
-        return {row[0] for row in conn.execute(
-            f"SELECT ID FROM Media WHERE Path IN ({placeholders})", paths
-        ).fetchall()}
     finally:
         conn.close()
 
@@ -1900,9 +1888,10 @@ def delete_custom_tag_example(example_id):
 
 
 def media_id_for_path(path):
+    """The number of the photo or video in this file, or None."""
     conn = _connect()
     try:
-        row = conn.execute("SELECT ID FROM Media WHERE Path = ?", (to_media_relative(path),)).fetchone()
+        row = conn.execute("SELECT ID FROM Media WHERE Path = ?", (full_path(path),)).fetchone()
         return row[0] if row else None
     finally:
         conn.close()

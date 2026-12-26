@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 
 from analyzer import media_frames, stacking
-from database import db, stack_store
+from conftest import at
+from database import db, folders, stack_store
 
 MODEL = "test-model"
 
@@ -15,13 +16,13 @@ def scratch_db(tmp_path, monkeypatch):
     media_dir = tmp_path / "media"
     media_dir.mkdir()
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "metadata.db"))
-    monkeypatch.setattr(db, "PERMANENT_MEDIA_DIR", str(media_dir))
     monkeypatch.setattr(stacking, "_failed_hash_ids", set())
     # Description search off unless a test turns it on, whatever the local
     # settings say: linking waits while an enabled image tower loads.
     from analyzer import embeddings
     monkeypatch.setattr(embeddings, "active_model_name", lambda: None)
     db.init_db()
+    folders.add(media_dir)
     return media_dir
 
 
@@ -38,7 +39,7 @@ def picture():
 def add(name, modified=1000.0, phash=None, vectors=None):
     conn = sqlite3.connect(db.DB_PATH)
     cur = conn.execute("INSERT INTO Media (Path, Modified, Size, Perceptual_Hash) VALUES (?, ?, 1, ?)",
-                       (name, modified, phash))
+                       (at(name), modified, phash))
     conn.commit()
     media_id = cur.lastrowid
     conn.close()
@@ -259,7 +260,7 @@ def test_insert_metadata_stores_the_hash(scratch_db):
     (scratch_db / "h.jpg").write_bytes(b"x" * 2048)
     db.insert_metadata(str(scratch_db / "h.jpg"),
                        {"objects": {}, "object_model": "yoloe-26s", "perceptual_hash": -5})
-    assert stack_store.media_info(db.media_id_for_path("h.jpg"))["hash"] == -5
+    assert stack_store.media_info(db.media_id_for_path(at("h.jpg")))["hash"] == -5
 
 
 def test_a_short_video_makes_no_per_photo_lookups(scratch_db, monkeypatch):

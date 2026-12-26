@@ -1,10 +1,12 @@
 """Custom tag storage and application. Every test uses a scratch database."""
+import os
 import sqlite3
 
 import numpy as np
 import pytest
 
-from database import db
+from conftest import at
+from database import db, folders
 
 
 @pytest.fixture
@@ -13,8 +15,8 @@ def scratch_db(tmp_path, monkeypatch):
     media_dir.mkdir()
     database = tmp_path / "metadata.db"
     monkeypatch.setattr(db, "DB_PATH", str(database))
-    monkeypatch.setattr(db, "PERMANENT_MEDIA_DIR", str(media_dir))
     db.init_db()
+    folders.add(media_dir)
     return {"db": str(database), "media": media_dir}
 
 
@@ -22,11 +24,11 @@ def add_media(scratch, name, objects=None, model="yoloe-26s"):
     path = scratch["media"] / name
     path.write_bytes(b"x" * 2048)
     db.insert_metadata(str(path), {"objects": objects or {}, "object_model": model})
-    return db.media_id_for_path(name)
+    return db.media_id_for_path(at(name))
 
 
 def number(name):
-    return db.media_id_for_path(name)
+    return db.media_id_for_path(at(name))
 
 
 def rows(scratch, tag):
@@ -38,7 +40,7 @@ def rows(scratch, tag):
         WHERE O.Description = ? ORDER BY M.Path
     """, (tag,)).fetchall()
     conn.close()
-    return found
+    return [(os.path.basename(path), *rest) for path, *rest in found]
 
 
 def test_detector_rows_record_their_own_score(scratch_db):
@@ -70,10 +72,10 @@ def test_examples_round_trip_and_cascade(scratch_db):
     tag_id = db.create_custom_tag("koozie", "koozie")
     ex = db.add_custom_tag_example(tag_id, media, [1, 2, 30, 40], "m", np.array([1.0, 0.0], np.float32))
     [found] = db.list_custom_tag_examples(tag_id)
-    assert found["id"] == ex and found["path"] == "a.jpg" and found["box"] == [1, 2, 30, 40]
+    assert found["id"] == ex and found["path"] == at("a.jpg") and found["box"] == [1, 2, 30, 40]
     db.update_custom_tag_example_vector(ex, "m2", np.array([0.0, 1.0], np.float32))
     assert db.list_custom_tag_examples(tag_id)[0]["model"] == "m2"
-    db.delete_metadata("a.jpg")  # deleting the photo removes its example
+    db.delete_metadata(at("a.jpg"))  # deleting the photo removes its example
     assert db.list_custom_tag_examples(tag_id) == []
     ex2 = db.add_custom_tag_example(tag_id, add_media(scratch_db, "b.jpg"), [0, 0, 9, 9], "m",
                                     np.array([1.0, 0.0], np.float32))
@@ -244,7 +246,7 @@ def test_reanalysis_keeps_custom_rows_when_nothing_rescores_them(scratch_db):
 def test_object_tag_rows_and_media_lookup(scratch_db):
     a = add_media(scratch_db, "a.jpg", {"cat": 0.7})
     assert db.object_tag_rows("cat") == [(a, 0.7, "ai")]
-    assert db.media_id_for_path("missing.jpg") is None
+    assert db.media_id_for_path(at("missing.jpg")) is None
 
 
 # The workflow, with fake embeddings: vectors in 2 dimensions so answers are obvious.
@@ -362,9 +364,9 @@ def test_one_box_with_several_names_makes_one_example_each(scratch_db, fake_mode
     vectors = []
     for tag_id, name in added:
         [example] = db.list_custom_tag_examples(tag_id)
-        assert example["path"] == "0.jpg" and example["box"] == [4, 4, 40, 40]
+        assert example["path"] == at("0.jpg") and example["box"] == [4, 4, 40, 40]
         vectors.append(example["vector"])
-        assert (db.media_id_for_path("0.jpg"), 1.0, "user") in db.object_tag_rows(name)
+        assert (db.media_id_for_path(at("0.jpg")), 1.0, "user") in db.object_tag_rows(name)
     assert all(np.array_equal(v, vectors[0]) for v in vectors)
 
 
@@ -591,7 +593,7 @@ def test_line_keeps_its_threshold_when_the_chosen_photo_is_deleted(scratch_db, f
     custom_tags.set_line(tag_id, line_id)
     threshold_before = db.get_custom_tag(tag_id)["threshold"]
 
-    db.delete_metadata("5.jpg")  # the line photo is gone
+    db.delete_metadata(at("5.jpg"))  # the line photo is gone
     library(scratch_db, [[0, 1], [0, 1]], start=10)  # still enough growth to trigger a refit
     assert custom_tags.maintain() == 1
     tag = db.get_custom_tag(tag_id)
@@ -637,7 +639,7 @@ def test_a_deleted_example_photo_reapplies_the_tag(scratch_db, fake_models):
     custom_tags.set_line(tag_id, ids[1])
     assert ids[4] in shown("tractor")  # found only through the example
 
-    db.delete_metadata("3.jpg")  # the example cascades away
+    db.delete_metadata(at("3.jpg"))  # the example cascades away
     assert custom_tags.maintain() == 1
     assert ids[4] not in shown("tractor")
     assert custom_tags.maintain() == 0
@@ -747,7 +749,7 @@ def test_growth_refits_wait_for_the_indexer_to_catch_up(scratch_db, fake_models)
     assert custom_tags.maintain() == 0
     assert db.get_custom_tag(tag_id)["stats_media_count"] == 10
     for i in range(12, 17):
-        embed(db.media_id_for_path(f"{i}.jpg"), [0, 1], "m")
+        embed(db.media_id_for_path(at(f"{i}.jpg")), [0, 1], "m")
     assert custom_tags.maintain() == 1
     assert db.get_custom_tag(tag_id)["stats_media_count"] == 17
 
@@ -768,14 +770,13 @@ def test_process_file_scores_custom_tags_after_analysis(scratch_db, monkeypatch)
 
     path = scratch_db["media"] / "a.jpg"
     path.write_bytes(b"x" * 2048)
-    monkeypatch.setattr(categorize, "PERMANENT_MEDIA_DIR", str(scratch_db["media"]))
 
     monkeypatch.setattr(categorize, "look_at_file",
                         lambda file_path: categorize.Look({"objects": {}}, lambda rejected_faces: []))
     scored = []
     monkeypatch.setattr(custom_tags, "score_media", lambda media_id: scored.append(media_id) or 0)
     categorize.process_file(str(path))
-    assert scored == [db.media_id_for_path("a.jpg")]
+    assert scored == [db.media_id_for_path(at("a.jpg"))]
 
 
 def test_owner_phrase_edit_during_a_maintenance_refit_is_repaired(scratch_db, fake_models, monkeypatch):
@@ -940,7 +941,7 @@ def test_an_unreadable_example_is_tried_once_after_a_model_change(scratch_db, sw
     assert custom_tags.maintain() == 1  # applied with the phrase and the example that could be read
     assert custom_tags.maintain() == 0
     assert custom_tags.maintain() == 0
-    assert tried.count("4.jpg") == 1
+    assert tried.count(at("4.jpg")) == 1
     models = {e["id"]: e["model"] for e in db.list_custom_tag_examples(tag_id)}
     assert models == {good["id"]: "n", bad["id"]: "m"}
     assert db.get_custom_tag(tag_id)["stats_model"] == "n"
@@ -970,7 +971,7 @@ def test_a_rename_between_resolving_the_name_and_the_boxed_write_uses_the_new_na
     monkeypatch.setattr(db, "add_boxed_examples", real)
     assert [name for _id, name in added] == ["Bessie"]
     assert rows(scratch_db, "Farmall") == []
-    assert (db.media_id_for_path("0.jpg"), 1.0, "user") in db.object_tag_rows("Bessie")
+    assert (db.media_id_for_path(at("0.jpg")), 1.0, "user") in db.object_tag_rows("Bessie")
 
 
 def test_a_delete_between_resolving_the_name_and_the_boxed_write_raises_lookup_error(

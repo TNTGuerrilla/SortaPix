@@ -107,19 +107,18 @@ def library(categorize, tmp_path, monkeypatch):
 
     from analyzer import identities
     from analyzer.faces import Face
-    from database import db
+    from database import db, folders
 
     media = tmp_path / "media"
     media.mkdir()
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "metadata.db"))
-    monkeypatch.setattr(db, "PERMANENT_MEDIA_DIR", str(media))
-    monkeypatch.setattr(categorize, "PERMANENT_MEDIA_DIR", str(media))
     monkeypatch.setattr(categorize, "save_identity", lambda *a, **k: None)
     monkeypatch.setattr(categorize, "detect_objects", lambda image: {})
     monkeypatch.setattr(categorize.ocr_extractor, "classify", lambda image: [])
     pool = WorkerPool(4)
     monkeypatch.setattr(categorize, "pool", pool)
     db.init_db()
+    folders.add(media)
 
     library = SimpleNamespace(faces={}, delays={}, media=media, db=db)
 
@@ -139,8 +138,8 @@ def library(categorize, tmp_path, monkeypatch):
     def empty():
         monkeypatch.setattr(categorize, "identity_registry", identities.IdentityRegistry())
         monkeypatch.setattr(categorize, "taken_person_indices", set())
-        for name in [p.name for p in media.iterdir()]:
-            db.delete_metadata(name)
+        for path in media.iterdir():
+            db.delete_metadata(path)
 
     monkeypatch.setattr(categorize, "extract_faces", extract_faces)
     library.add, library.empty = add, empty

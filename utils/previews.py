@@ -20,6 +20,14 @@ def location(fingerprint, video):
     return os.path.join(config.THUMBNAIL_DIR, "videos" if video else "images", f"{fingerprint.hex()}.jpg")
 
 
+def shrink(image):
+    """A preview-sized copy of a BGR image."""
+    height, width = image.shape[:2]
+    scale = min(HEIGHT / height, MAX_WIDTH / width)
+    return cv2.resize(image, (max(1, int(width * scale)), max(1, int(height * scale))),
+                      interpolation=cv2.INTER_AREA)
+
+
 def make(path, fingerprint, video):
     """Make the preview of the file at path and return where it is kept, or
     None when the file cannot be opened."""
@@ -27,11 +35,11 @@ def make(path, fingerprint, video):
     if image is None:
         print(f"[PREVIEW] Could not open {path}")
         return None
-    height, width = image.shape[:2]
-    scale = min(HEIGHT / height, MAX_WIDTH / width)
-    small = cv2.resize(image, (max(1, int(width * scale)), max(1, int(height * scale))),
-                       interpolation=cv2.INTER_AREA)
+    return keep(shrink(image), fingerprint, video)
 
+
+def keep(small, fingerprint, video):
+    """Store a preview and return where, or None when that failed."""
     kept = location(fingerprint, video)
     os.makedirs(os.path.dirname(kept), exist_ok=True)
     # Two copies of a photo can be asked for at once, so a preview appears

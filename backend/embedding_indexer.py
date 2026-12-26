@@ -5,11 +5,9 @@ scan or upload is being analyzed, so the indexer never competes with indexing.
 """
 import asyncio
 import mimetypes
-import os
 import sqlite3
 import threading
 
-import config
 from analyzer import activity, embeddings
 from analyzer.media_frames import iter_video_frames, load_oriented_bgr
 from database import db
@@ -45,7 +43,7 @@ def frames_for(path, embed, should_stop=lambda: False):
     return [(0.0, embed(load_oriented_bgr(path)))]
 
 
-def index_batch(limit=BATCH_SIZE, media_root=None, stop=None):
+def index_batch(limit=BATCH_SIZE, stop=None):
     """Embed up to `limit` media items. Returns how many were embedded.
 
     Stops early, between items or between video frames, once `stop` (a
@@ -67,24 +65,22 @@ def index_batch(limit=BATCH_SIZE, media_root=None, stop=None):
     def should_stop():
         return (stop is not None and stop.is_set()) or activity.is_busy()
 
-    root = media_root or config.PERMANENT_MEDIA_DIR
     embedded = 0
-    for media_id, rel_path in db.media_missing_embeddings(model, limit + len(_failed_ids)):
+    for media_id, path in db.media_missing_embeddings(model, limit + len(_failed_ids)):
         if embedded >= limit or should_stop():
             break
         if media_id in _failed_ids:
             continue
         try:
-            frames = frames_for(os.path.join(root, rel_path),
-                                lambda frame: embeddings.embed_image(frame, loaded), should_stop)
+            frames = frames_for(path, lambda frame: embeddings.embed_image(frame, loaded), should_stop)
         except Interrupted:
             break
         except Exception as e:
-            print(f"[EMBED WARN] Could not embed {rel_path}: {e}")
+            print(f"[EMBED WARN] Could not embed {path}: {e}")
             _failed_ids.add(media_id)
             continue
         if not frames:
-            print(f"[EMBED WARN] No readable frames in {rel_path}")
+            print(f"[EMBED WARN] No readable frames in {path}")
             _failed_ids.add(media_id)
             continue
         try:
@@ -97,19 +93,19 @@ def index_batch(limit=BATCH_SIZE, media_root=None, stop=None):
             # Likely a write lock held by a scan or upload in progress. Not the
             # media's fault, so it stays eligible for the next round rather
             # than going into _failed_ids; stop this batch and try again soon.
-            print(f"[EMBED WARN] Database busy while storing {rel_path}: {e}")
+            print(f"[EMBED WARN] Database busy while storing {path}: {e}")
             break
         embedded += 1
         try:
             from analyzer import custom_tags
             custom_tags.score_media(media_id)
         except Exception as e:
-            print(f"[CUSTOM TAG WARN] Could not apply custom tags to {rel_path}: {e}")
+            print(f"[CUSTOM TAG WARN] Could not apply custom tags to {path}: {e}")
         try:
             from analyzer import stacking
             stacking.link_media(media_id, model)
         except Exception as e:
-            print(f"[STACK WARN] Could not link {rel_path}: {e}")
+            print(f"[STACK WARN] Could not link {path}: {e}")
     return embedded
 
 

@@ -26,6 +26,7 @@ import launcher
 from backend import auth, releases
 from backend.releases import UpdateError
 from config import VERSION, save_settings, settings
+from database import folders
 
 APP = launcher.ROOT
 WEEK, DAY = 7 * 24 * 3600, 24 * 3600
@@ -36,7 +37,7 @@ MAX_UNPACKED_BYTES = 500 * 1024 * 1024
 PROGRAM_DATA = ("data/tag_vectors/", "data/clip_vocabulary.json", "data/detector_labels.json",
                 "data/tag_thresholds.json")
 USERS_FOLDERS = (".git", ".venv", "venv", "media", "static/thumbs")
-USERS_SETTINGS = ("UPLOAD_DIR", "PERMANENT_MEDIA_DIR", "THUMBNAIL_DIR", "NETWORK_SCAN_DIR")
+USERS_SETTINGS = ("UPLOAD_DIR", "THUMBNAIL_DIR")
 
 # Set by the launcher. None when the server was started without it.
 restart_to_install = None
@@ -108,12 +109,12 @@ def _say(text):
 
 
 def _users_folders():
-    folders = {folder.casefold() for folder in USERS_FOLDERS}
-    for folder in [sys.prefix, *(settings.get(key) for key in USERS_SETTINGS)]:
+    protected = {folder.casefold() for folder in USERS_FOLDERS}
+    for folder in [sys.prefix, *(settings.get(key) for key in USERS_SETTINGS), *folders.known()]:
         path = (APP / folder).resolve() if folder else APP
         if APP.resolve() in path.parents:
-            folders.add(path.relative_to(APP.resolve()).as_posix().casefold())
-    return folders
+            protected.add(path.relative_to(APP.resolve()).as_posix().casefold())
+    return protected
 
 
 def _is_program_file(name, users_folders):

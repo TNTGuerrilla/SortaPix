@@ -5,23 +5,23 @@ import os
 
 import pytest
 
+from conftest import at
+
 
 @pytest.fixture
 def media_dir(tmp_path, monkeypatch):
     """A temporary media folder holding one photo at the top and one nested."""
-    import backend.api as api
-    from database import db
+    from database import db, folders
 
     (tmp_path / "photo.jpg").write_bytes(b"x")
     (tmp_path / "Sub Folder").mkdir()
     (tmp_path / "Sub Folder" / "photo.jpg").write_bytes(b"x")
     (tmp_path / "clip.mp4").write_bytes(b"x")
     (tmp_path / "unknown.jpg").write_bytes(b"x")
-    for module in (api, db):
-        monkeypatch.setattr(module, "PERMANENT_MEDIA_DIR", str(tmp_path))
+    folders.add(tmp_path)
     conn = db._connect()
     conn.executemany("INSERT INTO Media (ID, Path, Modified, Size) VALUES (?, ?, 0, 1)", [
-        (1, "photo.jpg"), (2, "Sub Folder/photo.jpg"), (3, "gone.jpg"), (4, "clip.mp4")])
+        (1, at("photo.jpg")), (2, at("Sub Folder/photo.jpg")), (3, at("gone.jpg")), (4, at("clip.mp4"))])
     conn.commit()
     conn.close()
     return tmp_path

@@ -5,7 +5,6 @@ any time gap. Bursts and crops are found by the SigLIP 2 embeddings, only
 between photos taken close together. Videos link only to videos whose every
 sampled frame matches.
 """
-import os
 import threading
 
 import cv2
@@ -184,15 +183,15 @@ def maintain(library_ready, batch=HASH_BATCH):
     if model is None and image_tower_pending():
         return 0
     done = 0
-    for media_id, rel_path in stack_store.photos_missing_hash(batch + len(_failed_hash_ids)):
+    for media_id, path in stack_store.photos_missing_hash(batch + len(_failed_hash_ids)):
         if done >= batch:
             break
         if media_id in _failed_hash_ids:
             continue
         try:
-            value = phash(load_oriented_bgr(os.path.join(db.PERMANENT_MEDIA_DIR, rel_path)))
+            value = phash(load_oriented_bgr(path))
         except Exception as e:
-            print(f"[STACK WARN] Could not hash {rel_path}: {e}")
+            print(f"[STACK WARN] Could not hash {path}: {e}")
             _failed_hash_ids.add(media_id)
             link_media(media_id, model)
             done += 1

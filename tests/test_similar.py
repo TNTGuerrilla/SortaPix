@@ -4,7 +4,8 @@ import numpy as np
 import pytest
 
 from backend import similar
-from database import db, stack_store
+from conftest import at
+from database import db, folders, stack_store
 
 MODEL = "test-model"
 
@@ -14,8 +15,8 @@ def scratch_db(tmp_path, monkeypatch):
     media_dir = tmp_path / "media"
     media_dir.mkdir()
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "metadata.db"))
-    monkeypatch.setattr(db, "PERMANENT_MEDIA_DIR", str(media_dir))
     db.init_db()
+    folders.add(media_dir)
     from analyzer import semantic_index
     monkeypatch.setattr(similar, "_model", lambda: MODEL)
     monkeypatch.setattr(semantic_index, "index", semantic_index.SemanticIndex())
@@ -24,7 +25,7 @@ def scratch_db(tmp_path, monkeypatch):
 
 def add(name, modified, vector=None):
     conn = sqlite3.connect(db.DB_PATH)
-    cur = conn.execute("INSERT INTO Media (Path, Modified, Size) VALUES (?, ?, 1)", (name, modified))
+    cur = conn.execute("INSERT INTO Media (Path, Modified, Size) VALUES (?, ?, 1)", (at(name), modified))
     conn.commit()
     media_id = cur.lastrowid
     conn.close()

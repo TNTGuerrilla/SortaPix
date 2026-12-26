@@ -6,6 +6,8 @@ import sqlite3
 import numpy as np
 import pytest
 
+from conftest import at
+
 pytestmark = pytest.mark.slow
 
 TIRE = [400, 400, 600, 600]
@@ -18,7 +20,7 @@ def library(tmp_path, monkeypatch):
     import analyzer.identities as identities_module
     import backend.api as api
     from analyzer.identities import IdentityRegistry
-    from database import db
+    from database import db, folders
 
     media, people, blacklist = tmp_path / "media", tmp_path / "people", tmp_path / "blacklist.json"
     media.mkdir()
@@ -35,11 +37,10 @@ def library(tmp_path, monkeypatch):
     registry.add("Person 7", np.ones(4))
     monkeypatch.setattr(identities_module, "registry", registry)
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "metadata.db"))
-    monkeypatch.setattr(db, "PERMANENT_MEDIA_DIR", str(media))
-    monkeypatch.setattr(api, "PERMANENT_MEDIA_DIR", str(media))
     monkeypatch.setattr(api, "PEOPLE_DIR", str(people))
     monkeypatch.setattr(api, "BLACKLIST_PATH", str(blacklist))
     db.init_db()
+    folders.add(media)
     save(db, media / "photo.jpg", ("Known Person", FACE), ("Person 7", TIRE))
     return tmp_path
 
@@ -65,7 +66,7 @@ def faces_in(name):
     rows = conn.execute("""
         SELECT P.Description, X.Box_X1 FROM MediaXREFPerson X
         JOIN Person P ON P.ID = X.Person_ID_FKey JOIN Media M ON M.ID = X.Media_ID_FKey
-        WHERE M.Path = ? ORDER BY X.Box_X1""", (name,)).fetchall()
+        WHERE M.Path = ? ORDER BY X.Box_X1""", (at(name),)).fetchall()
     conn.close()
     return rows
 
@@ -73,7 +74,7 @@ def faces_in(name):
 def number(name="photo.jpg"):
     from database import db
 
-    return db.media_id_for_path(name)
+    return db.media_id_for_path(at(name))
 
 
 def reject(client, box=TIRE, media_id=None):
@@ -141,7 +142,7 @@ def test_drawing_a_face_there_again_undoes_the_removal(library, client):
     reject(client)
     db.add_manual_face(number(), "Known Person", [405, 402, 598, 601])
 
-    assert db.rejected_face_boxes("photo.jpg") == []
+    assert db.rejected_face_boxes(at("photo.jpg")) == []
 
 
 @pytest.mark.parametrize("box", [None, [], [1, 2, 3], [1, 2, 3, "4"], "1234", [1, 2, 3, None]])
@@ -156,7 +157,7 @@ def test_a_face_that_is_not_there_changes_nothing(library, client, box, media_id
 
     assert reject(client, box, media_id).status_code == 404
     assert len(faces_in("photo.jpg")) == 2
-    assert db.rejected_face_boxes("photo.jpg") == []
+    assert db.rejected_face_boxes(at("photo.jpg")) == []
 
 
 def test_a_path_is_refused(library, client):
@@ -206,8 +207,8 @@ def test_a_whole_group_is_removed_without_touching_other_faces(library, client):
 
     assert faces_in("photo.jpg") == [("Known Person", 100)]
     assert faces_in("other.jpg") == [("Known Person", 400)]
-    assert db.rejected_face_boxes("photo.jpg") == [tuple(TIRE)]
-    assert db.rejected_face_boxes("other.jpg") == [tuple(FACE)]
+    assert db.rejected_face_boxes(at("photo.jpg")) == [tuple(TIRE)]
+    assert db.rejected_face_boxes(at("other.jpg")) == [tuple(FACE)]
     assert sorted(p.name for p in (library / "people").iterdir()) == ["Known Person.jpg", "Known Person.npy"]
     assert identities.registry.labels() == {"Known Person"}
     assert (library / "media" / "photo.jpg").exists() and (library / "media" / "other.jpg").exists()

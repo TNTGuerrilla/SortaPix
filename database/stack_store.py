@@ -8,7 +8,7 @@ import numpy as np
 
 from analyzer.media_frames import is_video_path
 from analyzer.stack_groups import build_groups
-from database import db, photos
+from database import db, folders, photos
 
 AUTO_KINDS = ("copy", "burst")
 
@@ -237,7 +237,7 @@ def media_info(media_id):
         conn.close()
     if row is None:
         return None
-    return {"path": row[0].replace("\\", "/"), "modified": row[1], "hash": row[2]}
+    return {"path": row[0], "modified": row[1], "hash": row[2]}
 
 
 def photo_hashes():
@@ -255,7 +255,7 @@ def photo_hashes():
 def media_near_time(modified, seconds, exclude):
     conn = db._connect()
     try:
-        return [(r[0], r[1].replace("\\", "/")) for r in conn.execute(
+        return [(r[0], r[1]) for r in conn.execute(
             "SELECT ID, Path FROM Media WHERE Modified BETWEEN ? AND ? AND ID != ?",
             (modified - seconds, modified + seconds, exclude))]
     finally:
@@ -267,7 +267,7 @@ def videos_with_frame_count(model, count, exclude):
     embedded frames for `model`. The caller keeps only videos (by path)."""
     conn = db._connect()
     try:
-        return [(r[0], r[1].replace("\\", "/")) for r in conn.execute(
+        return [(r[0], r[1]) for r in conn.execute(
             "SELECT E.Media_ID_FKey, Media.Path FROM MediaEmbedding E "
             "JOIN Media ON Media.ID = E.Media_ID_FKey "
             "WHERE E.Model = ? AND E.Media_ID_FKey != ? "
@@ -303,9 +303,12 @@ def set_hash(media_id, value):
 
 
 def photos_missing_hash(limit):
+    """(number, path) of photos whose files can be opened now."""
+    reachable, values = folders.reachable()
     conn = db._connect()
     try:
-        rows = conn.execute("SELECT ID, Path FROM Media WHERE Perceptual_Hash IS NULL ORDER BY ID").fetchall()
+        rows = conn.execute(f"SELECT ID, Path FROM Media WHERE Perceptual_Hash IS NULL AND {reachable} ORDER BY ID",
+                            values).fetchall()
     finally:
         conn.close()
     photos = [(r[0], r[1]) for r in rows if not is_video_path(r[1])]
@@ -371,7 +374,6 @@ def drop_burst_links_except(model):
 
 
 def _member(media_id, path):
-    path = path.replace("\\", "/")
     return {"id": media_id, "name": photos.shown_name(path), "video": is_video_path(path)}
 
 
@@ -462,7 +464,7 @@ def _rows_for(ids):
         for chunk in _chunks(ids):
             for media_id, path, modified, stack_id in conn.execute(
                     f"SELECT ID, Path, Modified, Stack_ID FROM Media WHERE ID IN ({_marks(chunk)})", chunk):
-                rows[media_id] = (path.replace("\\", "/"), modified, stack_id)
+                rows[media_id] = (path, modified, stack_id)
         return rows
     finally:
         conn.close()

@@ -1,10 +1,9 @@
 """Uploaded files must actually reach the library.
 
 The upload endpoint writes to a staging directory and queues process_upload,
-which must ask for the file to be moved into the media directory. Without
-move_to_permanent, process_file finds the file outside the media root, finds no
-file of the same name already there, and returns without indexing, so uploads
-accumulate in the staging directory forever.
+which must ask for the file to be moved into a folder of the library. Without
+move_to_permanent, process_file finds the file outside every folder and returns
+without indexing it, so uploads would pile up in the staging directory.
 """
 import io
 import os
@@ -128,7 +127,7 @@ def test_process_file_moves_and_indexes_a_staged_file(tmp_path, monkeypatch):
     import shutil
 
     import analyzer.categorize as categorize
-    from database import db
+    from database import db, folders
 
     import utils.image as image_utils
 
@@ -140,13 +139,12 @@ def test_process_file_moves_and_indexes_a_staged_file(tmp_path, monkeypatch):
 
     scratch_db = tmp_path / "metadata.db"
     monkeypatch.setattr(db, "DB_PATH", str(scratch_db))
-    monkeypatch.setattr(db, "PERMANENT_MEDIA_DIR", str(media_dir))
-    monkeypatch.setattr(categorize, "PERMANENT_MEDIA_DIR", str(media_dir))
     # A fixture image containing a face would otherwise mint an identity into
     # the real data/people, since categorize.py's face pipeline still reads
     # utils.image.PEOPLE_DIR directly.
     monkeypatch.setattr(image_utils, "PEOPLE_DIR", str(people_dir))
     db.init_db()
+    folders.add(media_dir)
 
     staged = make_test_jpeg(staging / "holiday.jpg")
     assert os.path.exists(staged)
@@ -160,7 +158,7 @@ def test_process_file_moves_and_indexes_a_staged_file(tmp_path, monkeypatch):
     conn = sqlite3.connect(str(scratch_db))
     paths = [r[0] for r in conn.execute("SELECT Path FROM Media")]
     conn.close()
-    assert "holiday.jpg" in paths, "the moved file was not indexed"
+    assert str(media_dir / "holiday.jpg") in paths, "the moved file was not indexed"
 
 
 @pytest.mark.slow
@@ -171,10 +169,11 @@ def test_move_works_when_staging_is_on_another_volume(tmp_path, monkeypatch):
     errno.EXDEV through Python's os layer)."""
     import errno
     import analyzer.categorize as categorize
+    from database import folders
 
     media_dir = tmp_path / "media"
     media_dir.mkdir()
-    monkeypatch.setattr(categorize, "PERMANENT_MEDIA_DIR", str(media_dir))
+    folders.add(media_dir)
 
     staged = make_test_jpeg(tmp_path / "cross.jpg")
     moved = {}
@@ -205,14 +204,13 @@ def test_move_works_when_staging_is_on_another_volume(tmp_path, monkeypatch):
 def test_an_upload_whose_analysis_fails_returns_to_staging(tmp_path, monkeypatch, failing):
     """Left in the library without a row, it would never be shown."""
     import analyzer.categorize as categorize
-    from database import db
+    from database import db, folders
 
     media_dir = tmp_path / "media"
     media_dir.mkdir()
-    monkeypatch.setattr(categorize, "PERMANENT_MEDIA_DIR", str(media_dir))
-    monkeypatch.setattr(db, "PERMANENT_MEDIA_DIR", str(media_dir))
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "metadata.db"))
     db.init_db()
+    folders.add(media_dir)
     staged = make_test_jpeg(tmp_path / "holiday.jpg")
 
     def fail(*args):
@@ -234,10 +232,11 @@ def test_two_uploads_with_one_name_never_overwrite_each_other(tmp_path, monkeypa
     import time
 
     import analyzer.categorize as categorize
+    from database import folders
 
     media_dir = tmp_path / "media"
     media_dir.mkdir()
-    monkeypatch.setattr(categorize, "PERMANENT_MEDIA_DIR", str(media_dir))
+    folders.add(media_dir)
     monkeypatch.setattr(categorize, "look_at_file", lambda path: None)
     staged = []
     for folder in ("first", "second"):

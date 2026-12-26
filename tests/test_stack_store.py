@@ -2,7 +2,8 @@ import sqlite3
 
 import pytest
 
-from database import db, stack_store
+from conftest import at
+from database import db, folders, stack_store
 
 
 @pytest.fixture
@@ -11,14 +12,14 @@ def scratch_db(tmp_path, monkeypatch):
     media_dir.mkdir()
     database = tmp_path / "metadata.db"
     monkeypatch.setattr(db, "DB_PATH", str(database))
-    monkeypatch.setattr(db, "PERMANENT_MEDIA_DIR", str(media_dir))
     db.init_db()
+    folders.add(media_dir)
     return {"db": str(database), "media": media_dir}
 
 
 def add(name, modified=1000.0):
     conn = sqlite3.connect(db.DB_PATH)
-    cur = conn.execute("INSERT INTO Media (Path, Modified, Size) VALUES (?, ?, 1)", (name, modified))
+    cur = conn.execute("INSERT INTO Media (Path, Modified, Size) VALUES (?, ?, 1)", (at(name), modified))
     conn.commit()
     media_id = cur.lastrowid
     conn.close()
@@ -122,7 +123,7 @@ def test_deleting_a_media_rebuilds_its_former_stack(scratch_db):
     # b is the bridge between a and c.
     stack_store.replace_auto_links(b, [(a, "copy", 0.98), (c, "copy", 0.97)], None)
     (scratch_db["media"] / "b.jpg").write_bytes(b"x")
-    db.delete_metadata("b.jpg")
+    db.delete_metadata(at("b.jpg"))
     assert stack_ids() == {a: None, c: None}
 
 
@@ -148,15 +149,6 @@ def test_remove_a_middle_member_keeps_apart_intact(scratch_db):
     assert stack_ids() == {a: a, b: None, c: a}
 
 
-def test_cleanup_invalid_paths_rebuilds_the_former_stack(scratch_db):
-    a, c = add("a.jpg"), add("c.jpg")
-    bridge = add(r"..\bridge.jpg")
-    stack_store.replace_auto_links(bridge, [(a, "copy", 0.98), (c, "copy", 0.97)], None)
-    assert set(stack_ids().values()) == {a}
-    db.cleanup_invalid_paths()
-    assert stack_ids() == {a: None, c: None}
-
-
 def failing_rebuild(conn, seeds):
     raise RuntimeError("rebuild failed")
 
@@ -168,18 +160,8 @@ def test_delete_and_rebuild_are_one_transaction(scratch_db, monkeypatch):
     stack_store.replace_auto_links(b, [(a, "copy", 0.98), (c, "copy", 0.97)], None)
     monkeypatch.setattr(stack_store, "_rebuild", failing_rebuild)
     with pytest.raises(RuntimeError):
-        db.delete_metadata("b.jpg")
+        db.delete_metadata(at("b.jpg"))
     assert stack_ids() == {a: a, b: a, c: a}
-
-
-def test_cleanup_delete_and_rebuild_are_one_transaction(scratch_db, monkeypatch):
-    a, c = add("a.jpg"), add("c.jpg")
-    bridge = add(r"..\bridge.jpg")
-    stack_store.replace_auto_links(bridge, [(a, "copy", 0.98), (c, "copy", 0.97)], None)
-    monkeypatch.setattr(stack_store, "_rebuild", failing_rebuild)
-    with pytest.raises(RuntimeError):
-        db.cleanup_invalid_paths()
-    assert stack_ids() == {a: a, c: a, bridge: a}
 
 
 def test_chain_pulls_in_a_non_mate_partner_and_evicts_a_member(scratch_db):

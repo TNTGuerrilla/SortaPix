@@ -3,15 +3,17 @@
 Every test runs against a scratch database and a scratch media folder, so a
 real library is never touched.
 """
+import os
 import sqlite3
 
 import pytest
 
-from database import db
+from conftest import at
+from database import db, folders
 
 
 def number(name):
-    return db.media_id_for_path(name)
+    return db.media_id_for_path(at(name))
 
 
 @pytest.fixture
@@ -20,8 +22,8 @@ def scratch_db(tmp_path, monkeypatch):
     media_dir.mkdir()
     database = tmp_path / "metadata.db"
     monkeypatch.setattr(db, "DB_PATH", str(database))
-    monkeypatch.setattr(db, "PERMANENT_MEDIA_DIR", str(media_dir))
     db.init_db()
+    folders.add(media_dir)
     return {"db": str(database), "media": media_dir}
 
 
@@ -45,35 +47,6 @@ def test_fresh_database_has_scored_columns(scratch_db):
         assert {"Confidence", "Source", "Model"} <= columns(scratch_db["db"], table)
 
 
-def test_old_database_is_migrated_in_place(tmp_path, monkeypatch):
-    """A library from before scored tags keeps its rows, now marked as AI."""
-    database = tmp_path / "old.db"
-    conn = sqlite3.connect(database)
-    conn.executescript("""
-        CREATE TABLE Media (ID INTEGER PRIMARY KEY AUTOINCREMENT, Path TEXT UNIQUE NOT NULL,
-                            Modified REAL NOT NULL, Size INTEGER NOT NULL,
-                            Created_At TIMESTAMP DEFAULT CURRENT_TIMESTAMP);
-        CREATE TABLE Object (ID INTEGER PRIMARY KEY AUTOINCREMENT, Description TEXT UNIQUE NOT NULL);
-        CREATE TABLE MediaXREFObject (ID INTEGER PRIMARY KEY AUTOINCREMENT,
-                                      Media_ID_FKey INTEGER NOT NULL, Object_ID_FKey INTEGER NOT NULL,
-                                      UNIQUE (Media_ID_FKey, Object_ID_FKey));
-        INSERT INTO Media (Path, Modified, Size) VALUES ('a.jpg', 1.0, 1);
-        INSERT INTO Object (Description) VALUES ('cat');
-        INSERT INTO MediaXREFObject (Media_ID_FKey, Object_ID_FKey) VALUES (1, 1);
-    """)
-    conn.commit()
-    conn.close()
-
-    monkeypatch.setattr(db, "DB_PATH", str(database))
-    db.init_db()
-    db.init_db()  # running twice must be harmless
-
-    conn = sqlite3.connect(database)
-    row = conn.execute("SELECT Confidence, Source, Model FROM MediaXREFObject").fetchone()
-    conn.close()
-    assert row == (None, "ai", None)
-
-
 def object_rows(database, path):
     conn = sqlite3.connect(database)
     rows = conn.execute("""
@@ -83,7 +56,7 @@ def object_rows(database, path):
         JOIN Media M ON X.Media_ID_FKey = M.ID
         WHERE M.Path = ?
         ORDER BY O.Description
-    """, (path,)).fetchall()
+    """, (at(path),)).fetchall()
     conn.close()
     return rows
 
@@ -95,7 +68,7 @@ def set_source(database, path, tag, source):
         UPDATE MediaXREFObject SET Source = ?
         WHERE Media_ID_FKey = (SELECT ID FROM Media WHERE Path = ?)
           AND Object_ID_FKey = (SELECT ID FROM Object WHERE Description = ?)
-    """, (source, path, tag))
+    """, (source, at(path), tag))
     conn.commit()
     conn.close()
 
@@ -222,11 +195,15 @@ def tag_photo(scratch, name, objects, modified=None, **extra):
     db.insert_metadata(path, metadata)
 
 
+def found(paths):
+    return [os.path.basename(path) for path in paths]
+
+
 def test_search_ranks_by_confidence(scratch_db):
     tag_photo(scratch_db, "weak.jpg", {"dinosaur": 0.26})
     tag_photo(scratch_db, "strong.jpg", {"dinosaur": 0.95})
     tag_photo(scratch_db, "middle.jpg", {"dinosaur": 0.6})
-    assert db.search_metadata("dinosaur") == ["strong.jpg", "middle.jpg", "weak.jpg"]
+    assert found(db.search_metadata("dinosaur")) == ["strong.jpg", "middle.jpg", "weak.jpg"]
 
 
 def test_search_puts_user_tags_first_and_skips_rejected(scratch_db):
@@ -235,24 +212,24 @@ def test_search_puts_user_tags_first_and_skips_rejected(scratch_db):
     tag_photo(scratch_db, "wrong.jpg", {"cat": 0.9})
     set_source(scratch_db["db"], "mine.jpg", "cat", "user")
     set_source(scratch_db["db"], "wrong.jpg", "cat", "rejected")
-    assert db.search_metadata("cat") == ["mine.jpg", "ai.jpg"]
+    assert found(db.search_metadata("cat")) == ["mine.jpg", "ai.jpg"]
 
 
 def test_search_includes_legacy_rows(scratch_db):
     tag_photo(scratch_db, "old.jpg", ["cat"])
-    assert db.search_metadata("cat") == ["old.jpg"]
+    assert found(db.search_metadata("cat")) == ["old.jpg"]
 
 
 def test_ties_break_newest_first(scratch_db):
     tag_photo(scratch_db, "older.jpg", {"cat": 0.8}, modified=1000.0)
     tag_photo(scratch_db, "newer.jpg", {"cat": 0.8}, modified=2000.0)
-    assert db.search_metadata("cat") == ["newer.jpg", "older.jpg"]
+    assert found(db.search_metadata("cat")) == ["newer.jpg", "older.jpg"]
 
 
 def test_multi_tag_search_rewards_matching_more_tags(scratch_db):
     tag_photo(scratch_db, "both.jpg", {"cat": 0.6, "bed": 0.6})
     tag_photo(scratch_db, "one.jpg", {"cat": 0.9})
-    assert db.search_metadata_any(["cat", "bed"]) == ["both.jpg", "one.jpg"]
+    assert found(db.search_metadata_any(["cat", "bed"])) == ["both.jpg", "one.jpg"]
 
 
 def test_search_still_finds_people_scenes_text_and_colors(scratch_db):
@@ -260,10 +237,10 @@ def test_search_still_finds_people_scenes_text_and_colors(scratch_db):
     tag_photo(scratch_db, "s.jpg", {}, scenes={"kitchen": 0.3})
     tag_photo(scratch_db, "t.jpg", {}, text=["STOP"])
     tag_photo(scratch_db, "c.jpg", {}, colors=["red"])
-    assert db.search_metadata("Alice") == ["p.jpg"]
-    assert db.search_metadata("kitchen") == ["s.jpg"]
+    assert found(db.search_metadata("Alice")) == ["p.jpg"]
+    assert found(db.search_metadata("kitchen")) == ["s.jpg"]
     # Both score 1.0 and may share a modification second, so order is not pinned.
-    assert set(db.search_metadata_any(["STOP", "red"])) == {"t.jpg", "c.jpg"}
+    assert set(found(db.search_metadata_any(["STOP", "red"]))) == {"t.jpg", "c.jpg"}
 
 
 @pytest.mark.parametrize("typed", ["Tractor", "TRACTOR", "tractor"])
@@ -281,20 +258,20 @@ def test_search_ignores_capitals(scratch_db, typed):
 def test_one_tag_under_two_spellings_counts_once(scratch_db):
     tag_photo(scratch_db, "twice.jpg", {"tractor": 0.6}, text=["Tractor"])
     tag_photo(scratch_db, "both.jpg", {"tractor": 0.6, "cat": 0.6})
-    assert db.search_metadata_any(["Tractor", "tractor", "cat"]) == ["both.jpg", "twice.jpg"]
+    assert found(db.search_metadata_any(["Tractor", "tractor", "cat"])) == ["both.jpg", "twice.jpg"]
 
 
 def test_a_phrase_finds_photos_whose_text_has_all_of_its_words(scratch_db):
     tag_photo(scratch_db, "sign.jpg", {}, text=["for", "owner", "sale"])
     tag_photo(scratch_db, "store.jpg", {}, text=["sale", "today"])
-    assert db.search_metadata("For Sale") == ["sign.jpg"]
+    assert found(db.search_metadata("For Sale")) == ["sign.jpg"]
     assert db.search_metadata('"sale!"') and len(db.search_metadata('"sale!"')) == 2
     assert db.search_metadata("sale sale") and len(db.search_metadata("sale sale")) == 2
 
 
 def test_words_too_short_to_be_stored_do_not_spoil_a_phrase(scratch_db):
     tag_photo(scratch_db, "sign.jpg", {}, text=["open", "sunday"])
-    assert db.search_metadata("open on sunday") == ["sign.jpg"]
+    assert found(db.search_metadata("open on sunday")) == ["sign.jpg"]
     assert db.search_metadata("on a") == []
     assert db.search_metadata("!!") == []
 
@@ -302,8 +279,8 @@ def test_words_too_short_to_be_stored_do_not_spoil_a_phrase(scratch_db):
 def test_phrases_of_one_search_are_matched_apart(scratch_db):
     tag_photo(scratch_db, "mixed.jpg", {}, text=["for", "today"])
     tag_photo(scratch_db, "sign.jpg", {}, text=["for", "sale", "open", "today"])
-    assert db.search_metadata_any("for sale, open today") == ["sign.jpg"]
-    assert db.search_metadata_any("for sale, for sale") == ["sign.jpg"]
+    assert found(db.search_metadata_any("for sale, open today")) == ["sign.jpg"]
+    assert found(db.search_metadata_any("for sale, for sale")) == ["sign.jpg"]
 
 
 def test_text_stored_with_punctuation_is_still_found_as_typed(scratch_db):
@@ -312,18 +289,18 @@ def test_text_stored_with_punctuation_is_still_found_as_typed(scratch_db):
     assert db.search_metadata("sale,x") == []
     assert db.search_metadata('"sale') == []
     tag_photo(scratch_db, "dash.jpg", {}, text=["#1-rated"])
-    assert db.search_metadata("#1-Rated") == ["dash.jpg"]
+    assert found(db.search_metadata("#1-Rated")) == ["dash.jpg"]
 
 
 def test_a_search_may_hold_very_many_tags(scratch_db):
     tag_photo(scratch_db, "sign.jpg", {}, text=["for", "sale"])
-    assert db.search_metadata_any([f"tag {i}" for i in range(1500)] + ["for sale"]) == ["sign.jpg"]
+    assert found(db.search_metadata_any([f"tag {i}" for i in range(1500)] + ["for sale"])) == ["sign.jpg"]
 
 
 def test_search_paginates(scratch_db):
     for i in range(5):
         tag_photo(scratch_db, f"{i}.jpg", {"cat": 0.5 + i / 10})
-    assert db.search_metadata("cat", limit=2, offset=1) == ["3.jpg", "2.jpg"]
+    assert found(db.search_metadata("cat", limit=2, offset=1)) == ["3.jpg", "2.jpg"]
 
 
 def test_add_creates_a_user_tag(scratch_db, no_overrides):

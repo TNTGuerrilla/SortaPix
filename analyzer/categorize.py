@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Callable
 from PIL import Image
 from PIL.ExifTags import TAGS
-from database import db
+from database import db, folders
 from database.db import insert_metadata
 from pathlib import Path
 from analyzer.tag_scores import collect_detections, merge_scores
@@ -30,11 +30,12 @@ from analyzer import video_faces
 from analyzer.faces import MATCH_THRESHOLD, MIN_RECOVERABLE_CROP_PX
 from analyzer.workers import WorkerPool
 from torchvision import models, transforms
-from utils import ocr_extractor, global_features, tag_policy
+from utils import ocr_extractor, global_features, previews, tag_policy
+from utils.fingerprint import describe
 from utils.download import download_if_missing
 from utils.image import (save_identity, save_identity_reference, iter_identity_crops,
                          read_crop, read_identity_embedding, embedding_path_for, write_embedding,
-                         PEOPLE_DIR, PERMANENT_MEDIA_DIR)
+                         PEOPLE_DIR)
 from config import ANALYSIS_THREADS, resolve_analysis_workers, settings
 
 torch.set_num_threads(ANALYSIS_THREADS)
@@ -299,6 +300,8 @@ class Look:
     # Names the people in it: takes the boxes the user marked as not a face,
     # and returns the face records.
     name_people: Callable
+    # The preview, when looking gave one.
+    small: np.ndarray | None = None
 
 
 def look_at_file(file_path, frame_interval=5):
@@ -313,6 +316,31 @@ def look_at_file(file_path, frame_interval=5):
     if db.has_been_processed(file_path):
         return None
 
+    # Before anything else is read. If the file changes meanwhile, the next
+    # scan sees another date than this one and looks again.
+    file = describe(file_path)
+    look = _look_at(file_path, mime_type, frame_interval)
+    if look is not None:
+        look.metadata["file"] = file
+        _keep_preview(file_path, file["fingerprint"], look)
+    return look
+
+
+def _keep_preview(file_path, fingerprint, look):
+    """Best effort: a page that finds no preview makes one."""
+    video = is_video_path(file_path)
+    try:
+        if os.path.exists(previews.location(fingerprint, video)):
+            return
+        if look.small is not None:
+            previews.keep(look.small, fingerprint, video)
+        else:
+            previews.make(file_path, fingerprint, video)
+    except Exception as e:
+        print(f"[PREVIEW] Could not make one for {os.path.basename(file_path)}: {e}")
+
+
+def _look_at(file_path, mime_type, frame_interval):
     if mime_type.startswith("image"):
         try:
             with Image.open(file_path) as test_img:
@@ -333,8 +361,7 @@ def save_look(file_path, look):
     if db.has_been_processed(file_path):
         return {}
     metadata = {**look.metadata, "faces": look.name_people(db.rejected_face_boxes(file_path))}
-    db.insert_metadata(file_path, metadata)
-    return metadata
+    return metadata if db.insert_metadata(file_path, metadata) is not None else {}
 
 from PIL import Image, ImageOps
 from database.db import insert_metadata, extract_gps
@@ -471,7 +498,8 @@ def look_at_image(image_path):
         metadata["embeddings"] = embedding_record
     if perceptual_hash is not None:
         metadata["perceptual_hash"] = perceptual_hash
-    return Look(metadata, lambda rejected_faces: identify_photo_faces(found_faces, rejected_faces))
+    return Look(metadata, lambda rejected_faces: identify_photo_faces(found_faces, rejected_faces),
+                previews.shrink(image))
 
 def analyze_video(video_path, frame_interval=5):
     look = look_at_video(video_path, frame_interval)
@@ -658,28 +686,29 @@ def _return_to_staging(path, moved_from):
 def _prepare_file(file_path, move_to_permanent=False):
     """Move a file into the library if asked to, and look at it. None when
     there is nothing to save. Any number of these can run at once."""
-    abs_path = os.path.abspath(file_path)
-    media_root = os.path.abspath(PERMANENT_MEDIA_DIR)
+    abs_path = db.full_path(file_path)
     moved_from = None
 
-    if not abs_path.startswith(media_root):
-        filename = os.path.basename(abs_path)
-        rebased_path = os.path.join(media_root, filename)
+    if move_to_permanent:
+        listed = folders.listed()
+        if not listed:
+            print(f"[SKIP] No folder is listed, so {os.path.basename(abs_path)} stays in staging.")
+            return None
+        target = os.path.join(listed[0].path, os.path.basename(abs_path))
         with _moving:
-            if os.path.exists(rebased_path):
+            if os.path.exists(target):
                 # Never overwrite something already in the library. Index what is
                 # there and leave the incoming copy in staging for the user.
-                if move_to_permanent:
-                    print(f"[SKIP] {filename} is already in the library; not overwriting.")
-            elif move_to_permanent:
+                print(f"[SKIP] {os.path.basename(abs_path)} is already in the library; not overwriting.")
+            else:
                 # shutil.move rather than os.rename, because the staging directory
                 # and the library can sit on different drives, where rename raises.
-                shutil.move(abs_path, rebased_path)
+                shutil.move(abs_path, target)
                 moved_from = abs_path
-            else:
-                print(f"[SKIP] Outside the media directory, not indexed: {abs_path}")
-                return None
-        abs_path = rebased_path
+        abs_path = target
+    elif not folders.rules().included(abs_path):
+        print(f"[SKIP] Not in a folder of the library, not indexed: {abs_path}")
+        return None
 
     try:
         with activity.analysis_running():

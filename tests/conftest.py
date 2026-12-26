@@ -2,7 +2,10 @@
 model through the registry costs several seconds."""
 import os
 import shutil
+import sqlite3
 import sys
+import zlib
+from contextlib import contextmanager
 from pathlib import Path
 
 # Intel OpenMP (torch) spins idle worker threads for 200 ms by default, which
@@ -22,6 +25,7 @@ if sys.platform == "win32":
     _kernel32.SetPriorityClass(_kernel32.GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS)
 
 import cv2
+import numpy as np
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -87,6 +91,91 @@ def empty_library_file(tmp_path_factory):
         patch.setattr(db, "DB_PATH", str(path))
         db.init_db()
     return path
+
+
+def at(name):
+    """The path of a photo in the first listed folder, as the library stores it."""
+    from database import folders
+
+    return os.path.join(folders.listed()[0].path, *name.split("/"))
+
+
+class PhotoLibrary:
+    """A scratch library with one listed folder, and photos to put in it."""
+
+    def __init__(self, root):
+        self.root = root
+        self.folder = root / "photos"
+
+    def write(self, name, color=(200, 80, 40)):
+        """A small photo in the folder, without a row. Returns its path."""
+        path = self.folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        noise = np.random.default_rng(zlib.crc32(name.encode())).integers(0, 255, (40, 60, 3), dtype=np.uint8)
+        picture = cv2.addWeighted(np.full((40, 60, 3), color, np.uint8), 0.5, noise, 0.5, 0)
+        path.write_bytes(cv2.imencode(".jpg", picture)[1].tobytes())
+        return path
+
+    def add(self, name, **columns):
+        """A small photo and its row. Returns its number."""
+        from database import db
+        from utils.fingerprint import fingerprint
+
+        path = self.write(name) if not (self.folder / name).exists() else self.folder / name
+        facts = path.stat()
+        values = {"Path": str(path), "Modified": facts.st_mtime, "Size": facts.st_size,
+                  "File_Date": facts.st_mtime_ns, "Fingerprint": fingerprint(path), **columns}
+        conn = db._connect()
+        try:
+            media_id = conn.execute(f"INSERT INTO Media ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                                    list(values.values())).lastrowid
+            conn.commit()
+        finally:
+            conn.close()
+        return media_id
+
+    def row(self, media_id):
+        """Every column of one photo, by name."""
+        from database import db
+
+        conn = db._connect()
+        try:
+            conn.row_factory = sqlite3.Row
+            found = conn.execute("SELECT * FROM Media WHERE ID = ?", (media_id,)).fetchone()
+            return dict(found) if found else None
+        finally:
+            conn.close()
+
+
+@pytest.fixture
+def photo_library(tmp_path, monkeypatch):
+    from database import folders
+
+    library = PhotoLibrary(tmp_path)
+    library.folder.mkdir()
+    for name, module in (("people", "utils.image.PEOPLE_DIR"), ("previews", "config.THUMBNAIL_DIR")):
+        (tmp_path / name).mkdir()
+        monkeypatch.setattr(module, str(tmp_path / name))
+    folders.add(library.folder)
+    return library
+
+
+@contextmanager
+def _untouched(folder):
+    def everything():
+        return {str(path.relative_to(folder)): (path.stat().st_mtime_ns, path.read_bytes()) if path.is_file() else None
+                for path in Path(folder).rglob("*")}
+
+    before = everything()
+    yield
+    assert everything() == before, "a file in the folder was changed"
+
+
+@pytest.fixture
+def untouched():
+    """A context manager that fails if any file in a folder is written,
+    renamed, added or removed."""
+    return _untouched
 
 
 @pytest.fixture(autouse=True)

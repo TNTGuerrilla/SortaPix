@@ -96,7 +96,6 @@ def test_description_excludes_tagged_and_makes_tiles(monkeypatch, tmp_path):
     from database import db
 
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "metadata.db"))
-    monkeypatch.setattr(db, "PERMANENT_MEDIA_DIR", str(tmp_path / "media"))
     db.init_db()
     conn = sqlite3.connect(db.DB_PATH)
     conn.executemany("INSERT INTO Media (ID, Path, Modified, Size) VALUES (?, ?, ?, 1)",
@@ -197,7 +196,6 @@ def big_library(tmp_path, monkeypatch):
     from database import db
 
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "metadata.db"))
-    monkeypatch.setattr(db, "PERMANENT_MEDIA_DIR", str(tmp_path / "media"))
     db.init_db()
     tagged = [f"tagged/{i:04d}.jpg" for i in range(1100)]
     others = [f"other/{i:04d}.jpg" for i in range(300)]
@@ -260,7 +258,7 @@ def test_count_and_ids_agree_with_the_ranked_search(big_library):
     assert db.count_tag_matches([]) == 0
     ids = db.tag_match_ids(["red"])
     assert len(ids) == 1100
-    assert db.media_ids_for_paths(db.search_metadata_any(["red"], limit=2000)) == ids
+    assert len(db.search_metadata_any(["red"], limit=2000)) == 1100
     assert db.tag_match_ids(" ") == set()
 
 

@@ -21,9 +21,9 @@ from fastapi.templating import Jinja2Templates
 from fastapi.responses import HTMLResponse, FileResponse, RedirectResponse, Response, JSONResponse
 from fastapi import FastAPI, File, UploadFile, Form, Request, WebSocket, WebSocketDisconnect, Query, HTTPException
 from starlette.background import BackgroundTasks
-from database import db, photos
+from database import db, folders, photos
 from utils import previews, tag_policy
-from config import settings, save_settings, PEOPLE_DIR, PERMANENT_MEDIA_DIR
+from config import settings, save_settings, PEOPLE_DIR
 from utils.fingerprint import fingerprint
 from utils.image import (UNSTORABLE_CHARACTERS, bare_label, ensure_people_folder, path_inside,
                          read_identity_embedding, read_photo, safe_label, write_crop)
@@ -209,7 +209,7 @@ def upload_file(background_tasks: BackgroundTasks, file: UploadFile = File(...))
     temp_path = _stage_upload(filename, file.file)
     # Without move_to_permanent the file stays in staging and is never
     # indexed, because process_file refuses to touch anything outside the
-    # media directory.
+    # folders of the library.
     background_tasks.add_task(process_upload, temp_path, move_to_permanent=True)
     folder = os.path.dirname(temp_path)
     if folder != TEMP_UPLOAD_DIR:
@@ -301,10 +301,11 @@ def _write_blacklist(names):
 
 
 def _file_of(photo):
-    """The absolute path of a photo or video of the library, or None when its
-    file is not there."""
-    path = path_inside(PERMANENT_MEDIA_DIR, photo.path)
-    return path if path is not None and os.path.exists(path) else None
+    """The path of a photo or video, or None when its file is not there or is
+    not in one of the listed folders."""
+    if db.full_path(photo.path) != photo.path or folders.folder_for(photo.path) is None:
+        return None
+    return photo.path if os.path.exists(photo.path) else None
 
 
 def _photo_file(media_id):
@@ -375,9 +376,7 @@ def get_settings(request: Request):
 def update_settings(
     request: Request,
     upload_dir: str = Form(...),
-    media_dir: str = Form(...),
     thumb_dir: str = Form(...),
-    scan_dir: str = Form(...),
     tesseract_path: str = Form(None),
     embedding_search: str = Form(None),
     use_gpu: str = Form(None),
@@ -386,9 +385,7 @@ def update_settings(
     new_settings = dict(settings)
     new_settings.update({
         "UPLOAD_DIR": upload_dir,
-        "PERMANENT_MEDIA_DIR": media_dir,
         "THUMBNAIL_DIR": thumb_dir,
-        "NETWORK_SCAN_DIR": scan_dir,
         "TESSERACT_PATH": tesseract_path.strip() if tesseract_path and tesseract_path.strip() else None,
         "ALLOWED_HOSTS": parse_hosts(allowed_hosts),
     })
@@ -1079,7 +1076,7 @@ def safe_exif_value(value):
 def get_full_metadata(media_id: int):
     photo, abs_path = _photo_file(media_id)
     try:
-        result = {"id": photo.id, "filename": photo.path}
+        result = {"id": photo.id, "filename": photo.name}
 
         # 1. File system metadata
         try:
@@ -1182,7 +1179,7 @@ async def rename_file(request: Request):
     os.rename(old_path, new_path)
     conn = db._connect()
     try:
-        conn.execute("UPDATE Media SET Path = ? WHERE ID = ?", (db.to_media_relative(new_path), photo.id))
+        conn.execute("UPDATE Media SET Path = ? WHERE ID = ?", (db.full_path(new_path), photo.id))
         conn.commit()
     finally:
         conn.close()
@@ -1246,24 +1243,13 @@ async def media_updates_socket(websocket: WebSocket):
 def build_media_message(path):
     """Websocket payload for a newly available media file.
 
-    Returns None for a path outside the media folder, without a file, or not
-    in the library, so callers never broadcast something a client cannot fetch.
+    Returns None for a file that is gone or not in the library, so callers
+    never broadcast something a client cannot fetch.
     """
-    abs_path = os.path.abspath(path)
-
-    try:
-        rel_path = os.path.relpath(abs_path, os.path.abspath(PERMANENT_MEDIA_DIR)).replace("\\", "/")
-    except ValueError:
-        # Windows raises when the two paths sit on different drives, which is
-        # exactly what a mapped network scan folder looks like.
-        print(f"[SECURITY] Refusing to broadcast a path on another drive: {abs_path}")
+    if not os.path.exists(path):
         return None
 
-    if rel_path.startswith("..") or not os.path.exists(abs_path):
-        print(f"[SECURITY] Refusing to broadcast unsafe path: {rel_path}")
-        return None
-
-    photo = photos.find(db.media_id_for_path(abs_path))
+    photo = photos.find(db.media_id_for_path(path))
     if photo is None:
         return None
     return {"type": "new_media", "id": photo.id, "name": photo.name, "video": photo.video}
@@ -1320,8 +1306,7 @@ def person_details(name: str):
     sizes = []
     timestamps = []
 
-    for p in paths:
-        abs_path = os.path.join(PERMANENT_MEDIA_DIR, p)
+    for abs_path in paths:
         if os.path.exists(abs_path):
             sizes.append(os.stat(abs_path).st_size)
             ts = extract_exif_date(abs_path)
@@ -1352,11 +1337,18 @@ def export_person(name: str):
         return JSONResponse({"error": f"No media found for {name}"}, status_code=404)
 
     buffer = BytesIO()
+    taken = set()
     with zipfile.ZipFile(buffer, "w") as zipf:
-        for file in paths:
-            abs_path = os.path.join(PERMANENT_MEDIA_DIR, file)
-            if os.path.exists(abs_path):
-                zipf.write(abs_path, arcname=file)
+        for path in paths:
+            if not os.path.exists(path):
+                continue
+            # Photos from different folders can have the same name.
+            stem, ending = os.path.splitext(photos.shown_name(path))
+            name, number = f"{stem}{ending}", 2
+            while name.casefold() in taken:
+                name, number = f"{stem} ({number}){ending}", number + 1
+            taken.add(name.casefold())
+            zipf.write(path, arcname=name)
 
     buffer.seek(0)
     return StreamingResponse(buffer, media_type="application/zip", headers={
@@ -1371,18 +1363,13 @@ async def create_album_from_person(request: Request):
     if not name:
         return JSONResponse({"error": "Missing name"}, status_code=400)
     try:
-        folder = safe_label(name)
+        safe_label(name)
     except ValueError:
         return _unusable_name(name)
 
-    album_path = os.path.join(PERMANENT_MEDIA_DIR, "albums", folder)
-    os.makedirs(album_path, exist_ok=True)
-
-    for file in db.search_faces_only(name):
-        src = os.path.join(PERMANENT_MEDIA_DIR, file)
-        dst = os.path.join(album_path, os.path.basename(file))
-        if os.path.exists(src) and not os.path.exists(dst):
-            shutil.copy2(src, dst)
+    db.create_album(name)
+    for path in db.search_faces_only(name):
+        db.add_media_to_album(name, db.media_id_for_path(path))
 
     return JSONResponse({"message": f"Album created: {name}"})
 

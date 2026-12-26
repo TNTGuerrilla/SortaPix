@@ -7,7 +7,7 @@ import pytest
 
 from analyzer import activity
 from analyzer.media_frames import iter_video_frames, load_oriented_bgr
-from database import db
+from database import db, folders
 
 
 def test_activity_counts_nested_and_failed_runs():
@@ -51,8 +51,8 @@ def scratch_db(tmp_path, monkeypatch):
     media_dir.mkdir()
     database = tmp_path / "metadata.db"
     monkeypatch.setattr(db, "DB_PATH", str(database))
-    monkeypatch.setattr(db, "PERMANENT_MEDIA_DIR", str(media_dir))
     db.init_db()
+    folders.add(media_dir)
     return {"db": str(database), "media": media_dir}
 
 

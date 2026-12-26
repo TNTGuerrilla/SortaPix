@@ -2,7 +2,8 @@
 a model would be needed."""
 import pytest
 
-from database import db
+from conftest import at
+from database import db, folders
 
 
 @pytest.fixture
@@ -17,8 +18,8 @@ def client(tmp_path, monkeypatch):
     media_dir = tmp_path / "media"
     media_dir.mkdir()
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "metadata.db"))
-    monkeypatch.setattr(db, "PERMANENT_MEDIA_DIR", str(media_dir))
     db.init_db()
+    folders.add(media_dir)
     import backend.api as api
     return TestClient(api.app)
 
@@ -29,7 +30,7 @@ JSON = {"Content-Type": "application/json"}
 @pytest.fixture
 def photo(client):
     conn = db._connect()
-    media_id = conn.execute("INSERT INTO Media (Path, Modified, Size) VALUES ('photo.jpg', 0, 1)").lastrowid
+    media_id = conn.execute("INSERT INTO Media (Path, Modified, Size) VALUES (?, 0, 1)", (at("photo.jpg"),)).lastrowid
     conn.commit()
     conn.close()
     return media_id
@@ -142,7 +143,7 @@ def test_create_duplicate_name_with_zero_width_space_is_409(client):
 
 
 def test_create_matches_existing_names_whatever_the_case(client):
-    path = f"{db.PERMANENT_MEDIA_DIR}/a.jpg"
+    path = at("a.jpg")
     with open(path, "wb") as f:
         f.write(b"x" * 2048)
     db.insert_metadata(path, {"objects": {"tractor": 0.9}})
@@ -152,8 +153,7 @@ def test_create_matches_existing_names_whatever_the_case(client):
 
 
 def test_tag_name_autocomplete(client):
-    media_dir = db.PERMANENT_MEDIA_DIR
-    path = f"{media_dir}/a.jpg"
+    path = at("a.jpg")
     with open(path, "wb") as f:
         f.write(b"x" * 2048)
     db.insert_metadata(path, {"objects": {"Koala": 0.9, "kettle": 0.9, "car": 0.9}})
@@ -173,7 +173,7 @@ def test_merge_warns_when_a_custom_tag_could_not_be_renamed(client, tmp_path, mo
 
     monkeypatch.setattr(api, "PEOPLE_DIR", str(tmp_path / "people"))
     monkeypatch.setattr(api, "_migrate_identity_artifacts", lambda original, new_name: None)
-    path = f"{db.PERMANENT_MEDIA_DIR}/a.jpg"
+    path = at("a.jpg")
     with open(path, "wb") as f:
         f.write(b"x" * 2048)
     db.insert_metadata(path, {"objects": {"farmall": 0.9}})

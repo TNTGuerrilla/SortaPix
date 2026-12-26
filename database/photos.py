@@ -9,14 +9,15 @@ from database import db
 @dataclass(frozen=True)
 class Photo:
     id: int
-    path: str
+    path: str  # of the file, in full
     name: str
     video: bool
     modified: float
+    fingerprint: bytes | None
 
 
 def shown_name(path):
-    return os.path.basename(path.replace("\\", "/"))
+    return os.path.basename(path)
 
 
 def usable_id(value):
@@ -31,10 +32,9 @@ def find(media_id):
         return None
     conn = db._connect()
     try:
-        row = conn.execute("SELECT ID, Path, Modified FROM Media WHERE ID = ?", (media_id,)).fetchone()
+        row = conn.execute("SELECT ID, Path, Modified, Fingerprint FROM Media WHERE ID = ?", (media_id,)).fetchone()
     finally:
         conn.close()
     if row is None:
         return None
-    path = row[1].replace("\\", "/")
-    return Photo(row[0], path, shown_name(path), is_video_path(path), row[2])
+    return Photo(row[0], row[1], shown_name(row[1]), is_video_path(row[1]), row[2], row[3])

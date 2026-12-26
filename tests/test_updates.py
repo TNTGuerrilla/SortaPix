@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from backend import releases, updates
+from database import folders
 
 
 class Server:
@@ -251,8 +252,8 @@ def test_an_update_may_not_touch_the_users_files_or_leave_the_folder(app, name):
     refused(app, "not allowed")
 
 
-def test_the_photo_folder_is_protected_wherever_it_is(app):
-    updates.settings["PERMANENT_MEDIA_DIR"] = str(app.folder / "my photos")
+def test_a_folder_of_photos_is_protected_even_after_it_was_removed(app):
+    folders.remove(folders.add(app.folder / "my photos")["id"])
     publish(app.server, {"my photos/x.jpg": "bad", "requirements.txt": "torch==1\n"})
     refused(app, "not allowed")
 

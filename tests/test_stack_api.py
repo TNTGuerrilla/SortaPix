@@ -2,7 +2,8 @@ import sqlite3
 
 import pytest
 
-from database import db, stack_store
+from conftest import at
+from database import db, folders, stack_store
 
 
 @pytest.fixture
@@ -17,15 +18,15 @@ def client(tmp_path, monkeypatch):
     media_dir = tmp_path / "media"
     media_dir.mkdir()
     monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "metadata.db"))
-    monkeypatch.setattr(db, "PERMANENT_MEDIA_DIR", str(media_dir))
     db.init_db()
+    folders.add(media_dir)
     import backend.api as api
     return TestClient(api.app)
 
 
 def add(name, modified):
     conn = sqlite3.connect(db.DB_PATH)
-    cur = conn.execute("INSERT INTO Media (Path, Modified, Size) VALUES (?, ?, 1)", (name, modified))
+    cur = conn.execute("INSERT INTO Media (Path, Modified, Size) VALUES (?, ?, 1)", (at(name), modified))
     conn.commit()
     media_id = cur.lastrowid
     conn.close()

@@ -2,7 +2,7 @@
 import os
 import asyncio
 import datetime
-from config import load_settings
+from database import folders
 
 # How long to wait after startup before the first automatic sweep, and how
 # often to repeat it afterwards.
@@ -34,10 +34,11 @@ async def wait_for_models():
 
 
 def _files_in(folder):
+    rules = folders.rules()
     for root, _, files in os.walk(folder):
         for file in files:
             path = os.path.join(root, file)
-            if os.path.isfile(path):
+            if rules.included(path) and os.path.isfile(path):
                 yield path
 
 
@@ -71,19 +72,22 @@ async def scan_unprocessed():
     # Imported here because backend.api imports this module at startup.
     from backend.api import broadcast_new_media
 
-    # Re-read settings each sweep so a scan folder changed on the Settings
-    # page takes effect without a restart.
-    scan_dir = load_settings()["NETWORK_SCAN_DIR"]
+    listed = await asyncio.to_thread(folders.listed)
+    if not listed:
+        print("[SCAN] No folder is listed yet.")
+    for folder in listed:
+        if not await _scan(folder, broadcast_new_media):
+            return
 
-    if not os.path.exists(scan_dir):
-        print(f"[WARN] Scan path not found: {scan_dir}")
-        return
 
-    media_root = os.path.abspath(load_settings()["PERMANENT_MEDIA_DIR"])
-    if not os.path.abspath(scan_dir).startswith(media_root):
-        print(f"[SCAN WARN] {scan_dir} is outside the media directory {media_root}. "
-              "Files found there are only indexed if a file of the same name already "
-              "exists in the media directory.")
+async def _scan(folder, broadcast_new_media):
+    """Analyze what is new in one folder. False once a model has failed."""
+    from analyzer.registry import models, scan_refusal_message
+
+    scan_dir = folder.path
+    if not await asyncio.to_thread(os.path.isdir, scan_dir):
+        print(f"[WARN] Folder not found: {scan_dir}")
+        return True
 
     print(f"[SCAN] Sweeping {scan_dir}")
     start_time = datetime.datetime.now()
@@ -97,7 +101,7 @@ async def scan_unprocessed():
         if failed is not None:
             print(f"[SCAN] {scan_refusal_message(*failed)}")
             results.close()
-            return
+            return False
         # The folders are walked in here too, which can be slow on a network drive.
         done = await asyncio.to_thread(next, results, None)
         if done is None:
@@ -114,6 +118,7 @@ async def scan_unprocessed():
             await broadcast_new_media(result.get("indexed_path", path))
     elapsed = datetime.datetime.now() - start_time
     print(f"[SCAN] Completed {scan_dir}: {seen} files, {added} new, in {format_elapsed(elapsed)}")
+    return True
 
 
 async def periodic_scan(initial_delay=SCAN_INITIAL_DELAY_SEC, interval_sec=SCAN_INTERVAL_SEC):

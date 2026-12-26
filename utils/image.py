@@ -4,7 +4,7 @@ import threading
 import cv2
 import numpy as np
 from PIL import Image
-from config import PEOPLE_DIR, PERMANENT_MEDIA_DIR
+from config import PEOPLE_DIR
 
 def get_media_paths(directory):
     supported = (".jpg", ".jpeg", ".png", ".mp4", ".mov", ".avi", ".mkv")
@@ -253,8 +253,7 @@ def iter_identity_crops():
 
 def generate_album_preview(paths, output_path, thumb_dir="./static/thumbs", size=(200, 200)):
     images = []
-    for path in paths[:4]:
-        full_path = os.path.join(PERMANENT_MEDIA_DIR, path)
+    for full_path in paths[:4]:
         if os.path.exists(full_path):
             try:
                 img = Image.open(full_path)

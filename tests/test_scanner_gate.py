@@ -15,10 +15,12 @@ import pytest
 
 from analyzer.registry import models
 import backend.scanner as scanner
+from database import folders
 
 
-def _settings(tmp_path):
-    return {"NETWORK_SCAN_DIR": str(tmp_path), "PERMANENT_MEDIA_DIR": str(tmp_path)}
+@pytest.fixture(autouse=True)
+def listed(tmp_path):
+    folders.add(tmp_path)
 
 
 def _install_fake_app(monkeypatch, calls, results=None, announced=None):
@@ -41,7 +43,6 @@ def test_scan_is_skipped_when_the_detector_failed(tmp_path, monkeypatch, capsys)
     (tmp_path / "photo.jpg").write_bytes(b"fake")
 
     monkeypatch.setattr(models, "failure", lambda name: RuntimeError("no detector"))
-    monkeypatch.setattr(scanner, "load_settings", lambda: _settings(tmp_path))
     calls = []
     _install_fake_app(monkeypatch, calls)
 
@@ -55,7 +56,6 @@ def test_scan_runs_when_the_detector_is_fine(tmp_path, monkeypatch):
     (tmp_path / "photo.jpg").write_bytes(b"fake")
 
     monkeypatch.setattr(models, "failure", lambda name: None)
-    monkeypatch.setattr(scanner, "load_settings", lambda: _settings(tmp_path))
     calls = []
     _install_fake_app(monkeypatch, calls)
 
@@ -77,7 +77,6 @@ def test_scan_stops_when_the_detector_fails_mid_sweep(tmp_path, monkeypatch, cap
         return RuntimeError("no detector") if state["failed"] else None
 
     monkeypatch.setattr(models, "failure", failure)
-    monkeypatch.setattr(scanner, "load_settings", lambda: _settings(tmp_path))
 
     class FailsAfterOne(list):
         def append(self, path):
@@ -101,7 +100,6 @@ def test_scan_is_skipped_when_only_the_face_models_failed(tmp_path, monkeypatch,
     (tmp_path / "photo.jpg").write_bytes(b"fake")
 
     monkeypatch.setattr(models, "failure", _only_faces_failed)
-    monkeypatch.setattr(scanner, "load_settings", lambda: _settings(tmp_path))
     calls = []
     _install_fake_app(monkeypatch, calls)
 
@@ -120,7 +118,6 @@ def test_scan_stops_when_the_face_models_fail_mid_sweep(tmp_path, monkeypatch, c
     calls = []
 
     monkeypatch.setattr(models, "failure", lambda name: _only_faces_failed(name) if calls else None)
-    monkeypatch.setattr(scanner, "load_settings", lambda: _settings(tmp_path))
     _install_fake_app(monkeypatch, calls)
 
     asyncio.run(scanner.scan_unprocessed())
@@ -175,7 +172,6 @@ def test_a_scan_waits_while_the_models_download(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(models, "analysis_loading", loading)
     monkeypatch.setattr(models, "failure", lambda name: None)
     monkeypatch.setattr(scanner.asyncio, "sleep", no_sleep)
-    monkeypatch.setattr(scanner, "load_settings", lambda: _settings(tmp_path))
     _install_fake_app(monkeypatch, calls)
 
     asyncio.run(scanner.scan_unprocessed())
@@ -223,7 +219,6 @@ def test_a_scan_announces_only_what_it_added_and_survives_a_failure(tmp_path, mo
         (tmp_path / name).write_bytes(b"fake")
     calls, announced = [], []
     monkeypatch.setattr(models, "failure", lambda name: None)
-    monkeypatch.setattr(scanner, "load_settings", lambda: _settings(tmp_path))
     _install_fake_app(monkeypatch, calls, announced=announced, results={
         "broken.jpg": ({}, ValueError("cannot read")),
         "new.jpg": ({"indexed_path": "library/new.jpg"}, None)})
@@ -243,7 +238,6 @@ def test_a_scan_does_not_hold_up_the_website(tmp_path, monkeypatch):
     walked_on = []
     walk = os.walk
     monkeypatch.setattr(models, "failure", lambda name: None)
-    monkeypatch.setattr(scanner, "load_settings", lambda: _settings(tmp_path))
     monkeypatch.setattr(scanner.os, "walk", lambda path: walked_on.append(threading.current_thread()) or walk(path))
     _install_fake_app(monkeypatch, [])
 

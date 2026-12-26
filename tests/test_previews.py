@@ -98,14 +98,14 @@ def client(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     import backend.api as api
-    from database import db
+    from database import db, folders
 
     folder = tmp_path / "photos"
     folder.mkdir()
-    for module in (api, db):
-        monkeypatch.setattr(module, "PERMANENT_MEDIA_DIR", str(folder))
+    folders.add(folder)
     conn = db._connect()
-    conn.executemany("INSERT INTO Media (ID, Path, Modified, Size) VALUES (?, ?, 0, 1)", [(1, "a.jpg"), (2, "b.mp4")])
+    conn.executemany("INSERT INTO Media (ID, Path, Modified, Size) VALUES (?, ?, 0, 1)", [
+        (1, str(folder / "a.jpg")), (2, str(folder / "b.mp4"))])
     conn.commit()
     conn.close()
     return TestClient(api.app)
