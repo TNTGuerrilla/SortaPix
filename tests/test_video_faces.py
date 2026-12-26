@@ -110,7 +110,7 @@ def people(categorize, monkeypatch):
     monkeypatch.setattr(categorize, "identity_registry", registry)
     monkeypatch.setattr(categorize, "taken_person_indices", set())
     monkeypatch.setattr(categorize, "save_identity",
-                        lambda label, crop, embedding=None: saved.update({label: embedding}))
+                        lambda label, crop, embedding=None, source=None: saved.update({label: embedding}))
     return SimpleNamespace(registry=registry, saved=saved)
 
 

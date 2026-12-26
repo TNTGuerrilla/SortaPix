@@ -2,6 +2,7 @@
 a photo share one, and a photo that moved or was renamed keeps its own."""
 import hashlib
 import os
+import re
 import threading
 
 import cv2
@@ -22,6 +23,26 @@ VIDEO_SECOND = 2
 def location(fingerprint, video):
     """Where the preview for this content is kept, whether it exists or not."""
     return os.path.join(config.THUMBNAIL_DIR, "videos" if video else "images", f"{fingerprint.hex()}.jpg")
+
+
+def cover(album_id, media_id):
+    """Where the part of a photo is kept that someone chose for an album."""
+    return os.path.join(_albums(), f"{album_id}-{media_id}.jpg")
+
+
+def _albums():
+    return os.path.join(config.THUMBNAIL_DIR, "albums")
+
+
+def forget_covers(unwanted, collages=False):
+    """Remove the chosen covers for which unwanted(album_id, media_id) is
+    true, and all collages if asked. Those are made again when needed."""
+    if not os.path.isdir(_albums()):
+        return
+    for name in os.listdir(_albums()):
+        numbers = re.fullmatch(r"(\d+)-(\d+)\.jpg", name)
+        if unwanted(*map(int, numbers.groups())) if numbers else collages:
+            os.remove(os.path.join(_albums(), name))
 
 
 def shrink(image):
@@ -46,7 +67,7 @@ def collage(previews):
     """One square picture of up to four previews. Returns where it is kept, or
     None when none of them can be read."""
     name = hashlib.sha256("\n".join(os.path.basename(path) for path in previews).encode()).hexdigest()[:32]
-    kept = os.path.join(config.THUMBNAIL_DIR, "albums", f"{name}.jpg")
+    kept = os.path.join(_albums(), f"{name}.jpg")
     if os.path.exists(kept):
         return kept
     pictures = [picture for picture in map(read_photo, previews) if picture is not None]

@@ -25,6 +25,7 @@ from fastapi import FastAPI, File, UploadFile, Form, Request, WebSocket, WebSock
 from starlette.background import BackgroundTasks
 from database import db, folders, photos
 from utils import face_sources, previews, tag_policy
+import config
 from config import settings, save_settings, PEOPLE_DIR
 from utils.fingerprint import fingerprint
 from utils.image import (UNSTORABLE_CHARACTERS, bare_label, ensure_people_folder, path_inside,
@@ -146,14 +147,23 @@ ensure_people_folder()
 
 # Configuration
 TEMP_UPLOAD_DIR = "./data/uploads_temp"
-THUMBNAIL_DIR = "./static/thumbs"
 
 # Setup static and templates
-app.mount("/static", StaticFiles(directory="static"), name="static")
+class PublicFiles(StaticFiles):
+    """The files of the pages. Not the previews, which are kept in the same
+    folder: only the routes know which photos may be seen."""
+
+    def lookup_path(self, path):
+        found, facts = super().lookup_path(path)
+        if found and path_inside(os.path.realpath(config.THUMBNAIL_DIR), os.path.realpath(found)):
+            return "", None
+        return found, facts
+
+
+app.mount("/static", PublicFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
 
 os.makedirs(TEMP_UPLOAD_DIR, exist_ok=True)
-os.makedirs(THUMBNAIL_DIR, exist_ok=True)
 
 active_connections = []
 
@@ -442,17 +452,13 @@ def albums_page(request: Request):
         "albums": albums
     })
 
-def _cropped_cover(album_id, media_id):
-    """Where the part of a photo is kept that someone chose for an album."""
-    return os.path.join(THUMBNAIL_DIR, "albums", f"{album_id}-{media_id}.jpg")
-
 @app.get("/album_picture/{album_id}")
 def album_picture(album_id: int):
     ids = db.album_picture_ids(album_id) if _fits_sqlite(album_id) else None
     if ids is None:
         return JSONResponse({"error": "There is no such album."}, status_code=404)
-    if len(ids) == 1 and os.path.exists(_cropped_cover(album_id, ids[0])):
-        return FileResponse(_cropped_cover(album_id, ids[0]))
+    if len(ids) == 1 and os.path.exists(previews.cover(album_id, ids[0])):
+        return FileResponse(previews.cover(album_id, ids[0]))
     kept = [path for path in (_kept_preview(photos.find(media_id)) for media_id in ids) if path is not None]
     # One is the cover, or all there is.
     picture = kept[0] if len(kept) == 1 else previews.collage(kept) if kept else None
@@ -1450,9 +1456,7 @@ def delete_album(album_id: int):
     conn.commit()
     conn.close()
 
-    thumb_path = f"static/thumbs/album_{album_id}.jpg"
-    if os.path.exists(thumb_path):
-        os.remove(thumb_path)
+    previews.forget_covers(lambda of_album, _media_id: of_album == album_id)
 
     return JSONResponse({"message": f"Album {album_id} deleted."})
 
@@ -1516,7 +1520,7 @@ def save_avatar(
     elif type == "album":
         album_id = next((album["id"] for album in db.get_albums() if album["name"] == target), None)
         if album_id is not None:
-            cover = _cropped_cover(album_id, photo.id)
+            cover = previews.cover(album_id, photo.id)
             os.makedirs(os.path.dirname(cover), exist_ok=True)
             with open(cover, "wb") as buffer:
                 shutil.copyfileobj(file.file, buffer)

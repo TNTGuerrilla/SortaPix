@@ -7,7 +7,6 @@ import shutil
 import socket
 from collections import Counter
 
-import config
 import launcher
 from database import db, folders, stack_store
 from utils import face_sources, previews
@@ -73,17 +72,6 @@ def _has_faces(name):
     return any(label == name for label, _path in utils.image.iter_identity_crops())
 
 
-def _erase_album_pictures(ids):
-    folder = os.path.join(config.THUMBNAIL_DIR, "albums")
-    if not os.path.isdir(folder):
-        return
-    for name in os.listdir(folder):
-        _album, dash, media_id = os.path.splitext(name)[0].partition("-")
-        # Without a dash it shows several photos, and is made again when needed.
-        if not dash or int(media_id) in ids:
-            os.remove(os.path.join(folder, name))
-
-
 def erase(chosen):
     """Forget the photos in {number: fingerprint}. Returns how many faces went."""
     conn = db._connect()
@@ -106,7 +94,7 @@ def erase(chosen):
     for fingerprint in gone:
         for video in (False, True):
             previews.forget(fingerprint, video)
-    _erase_album_pictures(chosen)
+    previews.forget_covers(lambda _album_id, media_id: media_id in chosen, collages=True)
     if not (launcher.ROOT / launcher.UPDATES / "journal.json").exists():
         shutil.rmtree(launcher.ROOT / launcher.UPDATES / "backup", ignore_errors=True)
     stack_store.delete_media(chosen)

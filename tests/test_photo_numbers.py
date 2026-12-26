@@ -15,15 +15,12 @@ ADDRESSES = ["/image_thumb?id={}", "/media_proxy?id={}", "/download/{}", "/metad
 
 @pytest.fixture
 def media(tmp_path, monkeypatch):
-    import config
-    import backend.api as api
     from database import folders
 
     folder, thumbs = tmp_path / "media", tmp_path / "thumbs"
     folder.mkdir()
     folders.add(folder)
-    for module in (api, config):
-        monkeypatch.setattr(module, "THUMBNAIL_DIR", str(thumbs))
+    monkeypatch.setattr("config.THUMBNAIL_DIR", str(thumbs))
     return folder
 
 

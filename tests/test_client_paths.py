@@ -58,7 +58,6 @@ def library(tmp_path, monkeypatch, empty_database):
     monkeypatch.setattr(image_utils, "PEOPLE_DIR", str(people))
     monkeypatch.setattr(api, "PEOPLE_DIR", str(people))
     monkeypatch.setattr(api, "TEMP_UPLOAD_DIR", str(staging))
-    monkeypatch.setattr(api, "THUMBNAIL_DIR", str(thumbs))
     monkeypatch.setattr(model_registry.models, "analysis_failure", lambda: None)
     shutil.copy(empty_database, root / "metadata.db")
     folders.add(media)

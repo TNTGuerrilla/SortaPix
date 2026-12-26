@@ -8,6 +8,7 @@ import cv2
 import numpy as np
 import pytest
 
+from analyzer.identities import IdentityRegistry
 from database import db, photos
 from utils import face_sources
 from utils.image import save_identity, save_identity_reference
@@ -23,7 +24,8 @@ def people(photo_library, monkeypatch):
     import utils.image
 
     monkeypatch.setattr(api, "PEOPLE_DIR", utils.image.PEOPLE_DIR)
-    monkeypatch.setattr(api, "THUMBNAIL_DIR", str(photo_library.root / "previews"))
+    # The one that the app has is shared with other tests.
+    monkeypatch.setattr("analyzer.identities.registry", IdentityRegistry())
     api._cut_face.cache_clear()
     return photo_library.root / "people"
 
@@ -78,9 +80,8 @@ def test_saved_faces_say_where_they_came_from(people):
 @pytest.mark.slow
 @pytest.mark.parametrize("video", [False, True])
 def test_a_person_found_by_analysis_has_a_source(photo_library, people, monkeypatch, video):
-    from analyzer import categorize, video_faces
+    from analyzer import categorize
     from analyzer.faces import Face
-    from analyzer.identities import IdentityRegistry
 
     monkeypatch.setattr(categorize, "identity_registry", IdentityRegistry())
     face = Face(box=np.array(BOX), score=0.9, row=None)
@@ -287,5 +288,38 @@ def test_a_cropped_cover_is_shown_while_its_photo_is(client, photo_library, peop
     assert client.get(address).content != crop
     photos.restore([first])
     assert client.get(address).content == crop
+    # Its name can be guessed, so no other address may lead to it.
+    [kept] = (photo_library.root / "previews" / "albums").glob("*-*.jpg")
+    client.delete(f"/delete_album/{album['id']}")
+    assert not kept.exists()
+
+
+def test_previews_are_not_public_files(client, monkeypatch):
+    """The default place for them is in the folder that is."""
+    from utils import previews
+
+    monkeypatch.setattr("config.THUMBNAIL_DIR", "./static/thumbs")
+    cover = previews.cover(999999999, 999999999)
+    assert os.path.commonpath([os.path.abspath("static"), os.path.abspath(cover)]) == os.path.abspath("static")
+    os.makedirs(os.path.dirname(cover), exist_ok=True)
+    try:
+        with open(cover, "wb") as file:
+            file.write(b"secret")
+        name = os.path.basename(cover)
+        for address in (f"thumbs/albums/{name}", f"THUMBS/albums/{name}", f"css/../thumbs/albums/{name}",
+                        f"thumbs%2Falbums%2F{name}", f"thumbs%5Calbums%5C{name}"):
+            assert client.get(f"/static/{address}").status_code == 404, address
+    finally:
+        os.remove(cover)
+    assert client.get("/static/style.css").status_code == 200
+
+
+def test_another_photo_can_become_the_cover(client, photo_library, people):
+    first, second = plain(photo_library, "red.png", (0, 0, 250)), plain(photo_library, "blue.png", (250, 0, 0))
+    db.create_album("Trip")
+    [album] = db.get_albums()
+    for media_id in (first, second):
+        db.add_media_to_album("Trip", media_id)
+    address = f"/album_picture/{album['id']}"
     client.post("/set_album_cover", json={"album": "Trip", "media_id": second})
     assert color(client.get(address).content)[0] > 200
