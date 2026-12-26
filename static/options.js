@@ -120,6 +120,9 @@ function takeAway(chosen) {
         const instead = next
             ? buildThumb({ ...next, stack: rest }, JSON.parse(tile.dataset.options || "{}"))
             : document.createComment("hidden");
+        // Off the page, no click closes its menu.
+        tile.querySelector(".dropdown")?.classList.add("hidden");
+        tile.classList.remove("open");
         tile.replaceWith(instead);
         return [tile, instead];
     });
