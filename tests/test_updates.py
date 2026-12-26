@@ -245,6 +245,7 @@ def test_a_download_that_never_ends_is_refused(app, monkeypatch):
 @pytest.mark.parametrize("name", [
     "../outside.py", "/etc/passwd", "C:/Windows/x.dll", "backend\\\\..\\\\..\\\\x.py", "backend/../../x.py", "a//b.py", "x.py.",
     "data/config.json", "DATA/Config.JSON", "data/media/metadata.db", "data/people/a.jpg", "data/auth.json",
+    "data/host-browsers.json",
     "data/updates/ready.json", "media/photo.jpg", "static/thumbs/x.jpg", ".venv/x.py", ".git/config",
 ])
 def test_an_update_may_not_touch_the_users_files_or_leave_the_folder(app, name):

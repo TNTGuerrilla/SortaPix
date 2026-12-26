@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 import pytest
 
+from backend import host_link
 from conftest import at
 
 pytestmark = pytest.mark.slow
@@ -271,6 +272,7 @@ def test_a_file_outside_the_library_is_not_reached(library, client, monkeypatch,
     row = add_row(library, path)
     before = snapshot(library)
 
+    client.get(host_link.create())
     method = "POST" if url.startswith("/open_directory") else "GET"
     # Starlette itself answers 404 when a decoded "/" does not fit the route.
     assert client.request(method, url.format(quote(path, safe=""))).status_code in (404, 422)
@@ -377,6 +379,7 @@ def test_a_link_or_an_image_on_another_site_cannot_act_on_this_computer(library,
 @pytest.mark.parametrize("headers", OWN)
 @pytest.mark.parametrize("action, url", ACTING_ROUTES)
 def test_the_apps_own_pages_can_scan_browse_and_open_a_folder(library, client, actions, action, url, headers):
+    client.get(host_link.create())
     response = client.post(url, headers=headers)
 
     assert response.status_code == 200

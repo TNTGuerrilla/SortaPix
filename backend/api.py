@@ -11,14 +11,14 @@ import threading
 import mimetypes
 import cv2
 from PIL import Image
+from PIL.ExifTags import TAGS
 from functools import lru_cache
 from urllib.parse import quote, urlsplit
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from fastapi.staticfiles import StaticFiles
-from fastapi.templating import Jinja2Templates
 from fastapi.responses import HTMLResponse, FileResponse, RedirectResponse, Response, JSONResponse
-from fastapi import FastAPI, File, UploadFile, Form, Request, WebSocket, WebSocketDisconnect, Query, HTTPException
+from fastapi import FastAPI, File, UploadFile, Form, Request, WebSocket, WebSocketDisconnect, Query, HTTPException, Depends
 from starlette.background import BackgroundTasks
 from database import db, folders, photos
 from utils import face_sources, previews, tag_policy
@@ -28,8 +28,9 @@ from utils.fingerprint import fingerprint
 from utils.image import (UNSTORABLE_CHARACTERS, bare_label, ensure_people_folder, path_inside,
                          read_identity_embedding, read_photo, safe_label, write_crop)
 import launcher
-from backend import auth, gallery, login, updates
+from backend import auth, gallery, host_link, login, updates
 from backend.hosts import KnownHostsOnly, parse_hosts
+from backend.pages import templates
 from backend import hidden, scanner
 from backend.scanner import periodic_scan, wait_for_models
 from analyzer.media_frames import is_supported_media
@@ -113,6 +114,8 @@ app.add_middleware(auth.LoginRequired)
 app.include_router(login.router)
 app.include_router(updates.router)
 app.include_router(hidden.router)
+app.include_router(host_link.router)
+app.add_exception_handler(host_link.NotOnHost, host_link.refuse)
 
 
 def _from_another_site(request):
@@ -159,7 +162,6 @@ class PublicFiles(StaticFiles):
 
 
 app.mount("/static", PublicFiles(directory="static"), name="static")
-templates = Jinja2Templates(directory="templates")
 
 
 active_connections = []
@@ -435,23 +437,24 @@ def update_settings(
     save_settings(new_settings)
     return RedirectResponse(url="/settings", status_code=303)
 
-@app.post("/api/browse")
-def browse_system(mode: str = "folder"):
+def _pick(mode):
+    """Let whoever sits at this computer pick a file or folder."""
     import tkinter as tk
     from tkinter import filedialog
-    
+
+    root = tk.Tk()
     try:
-        root = tk.Tk()
         root.withdraw()
         root.attributes('-topmost', True)
-        
-        if mode == "file":
-            path = filedialog.askopenfilename()
-        else:
-            path = filedialog.askdirectory()
-            
+        return filedialog.askopenfilename() if mode == "file" else filedialog.askdirectory()
+    finally:
         root.destroy()
-        return {"path": path}
+
+
+@app.post("/api/browse", dependencies=[Depends(host_link.only_on_host)])
+def browse_system(mode: str = "folder"):
+    try:
+        return {"path": _pick(mode)}
     except Exception as e:
         print(f"[GUI ERROR] Failed to open picker: {e}")
         return {"error": str(e)}
@@ -1114,7 +1117,7 @@ def get_full_metadata(media_id: int):
     if abs_path is None and unavailable is None:
         raise HTTPException(status_code=404, detail="This photo is not in the library.")
     try:
-        result = {"id": photo.id, "filename": photo.name}
+        result = {"id": photo.id, "filename": photo.name, "address": photo.path}
 
         # 1. File system metadata
         if unavailable is not None:
@@ -1200,7 +1203,7 @@ async def rename_file(request: Request):
                                       "under 200 letters."}, status_code=400)
     return JSONResponse({"message": f"{photo.name} is now called {name}."})
 
-@app.post("/open_directory")
+@app.post("/open_directory", dependencies=[Depends(host_link.only_on_host)])
 def open_directory(id: int):
     import subprocess
 

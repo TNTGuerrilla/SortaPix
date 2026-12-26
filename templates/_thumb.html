@@ -23,7 +23,7 @@
     </button>
     <div class="dropdown hidden" onclick="event.stopPropagation()">
         <button onclick="thumbAction(this, addToAlbum)">Add to Album</button>
-        <button onclick="thumbAction(this, openDirectory)">Open Folder</button>
+        <button onclick="thumbAction(this, {{ 'openDirectory' if on_host else 'copyAddress' }})">{{ "Show in Folder" if on_host else "Copy Address" }}</button>
         <button onclick="thumbAction(this, handleViewSimilar)">View Similar</button>
         <button onclick="thumbAction(this, hideMedia)">Hide</button>
         <button onclick="thumbAction(this, renameFile)">Rename</button>

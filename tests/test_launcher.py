@@ -329,7 +329,7 @@ def test_an_interrupted_update_is_undone_before_the_server_starts(tmp_path, monk
     with pytest.raises(PowerCut):
         launcher.install(root)
     seen = []
-    monkeypatch.setattr(launcher, "_run_server", lambda root: seen.append(without_leftovers(tree(root))) or 0)
+    monkeypatch.setattr(launcher, "_run_server", lambda root, *options: seen.append(without_leftovers(tree(root))) or 0)
     assert launcher.supervise(root) == 0
     assert seen == [old]
 

@@ -53,6 +53,25 @@ function openDirectory(media) {
       });
     }
     
+// Where the file is, for someone whose device is connected to the same drives.
+async function copyAddress(media) {
+    let address;
+    try {
+        const res = await fetch(`/metadata/${media.id}`);
+        address = (await res.json()).address;
+    } catch (error) {
+        console.error("Address error:", error);
+    }
+    if (!address) return customAlert("The address could not be loaded.", "Error");
+    try {
+        await navigator.clipboard.writeText(address);
+        showToast("Address copied.");
+    } catch {
+        // Browsers offer no clipboard on a plain http:// address.
+        customPrompt("Copy this address by hand:", address, "Address");
+    }
+}
+
   // Photos and videos that look like this one.
   function handleViewSimilar(media) {
     window.location.href = `/similar?id=${media.id}`;
@@ -136,7 +155,7 @@ async function hideTiles(chosen) {
 
 const THUMB_ACTIONS = [
     ["Add to Album", addToAlbum],
-    ["Open Folder", openDirectory],
+    ON_HOST ? ["Show in Folder", openDirectory] : ["Copy Address", copyAddress],
     ["View Similar", handleViewSimilar],
     ["Hide", hideMedia],
     ["Rename", renameFile],

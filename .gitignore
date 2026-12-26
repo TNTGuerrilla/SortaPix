@@ -18,6 +18,7 @@ tests/samples/
 mobileclip*.ts
 data/auth.json*
 data/password-reset-code.txt
+data/host-browsers.json*
 data/updates/
 .venv-update/
 dist/

@@ -38,6 +38,7 @@
             return response;
         };
     </script>
+    <script>const ON_HOST = {{ 'true' if on_host else 'false' }};</script>
     <script src="/static/theme.js" defer></script>
     {% block scripts %}{% endblock %}
 </head>

@@ -83,15 +83,12 @@ def test_upload_endpoint_refuses_when_only_the_face_models_failed(tmp_path, monk
 
 
 @pytest.mark.slow
-def test_an_upload_is_analyzed_and_shown(photo_library):
+def test_an_upload_is_analyzed_and_shown(categorize, photo_library):
     """The whole way, with the real models."""
     from fastapi.testclient import TestClient
-    from analyzer.registry import models
 
     import backend.api as api
 
-    models.start()
-    models.wait_all(timeout=300)
     folders.use_for_uploads(folders.listed()[0].id)
     source = make_test_jpeg(photo_library.root / "holiday.jpg")
     client = TestClient(api.app)  # which waits for the background work too

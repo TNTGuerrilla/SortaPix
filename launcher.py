@@ -15,6 +15,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -249,8 +250,28 @@ def recover(root=ROOT):
 
 # Running
 
-def _run_server(root):
-    server = subprocess.Popen([sys.executable, str(root / "main_web.py"), "--serve"], cwd=root, stdin=subprocess.PIPE)
+def is_running():
+    """Whether SortaPix is running on this computer."""
+    try:
+        socket.create_connection(("127.0.0.1", PORT), timeout=2).close()
+        return True
+    except OSError:
+        return False
+
+
+def has_screen():
+    """Whether a browser opened here would be seen by whoever started this."""
+    return "SSH_CONNECTION" not in os.environ and (
+        sys.platform in ("win32", "darwin") or any(os.environ.get(name) for name in ("DISPLAY", "WAYLAND_DISPLAY")))
+
+
+def _in_a_terminal():
+    return all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout))
+
+
+def _run_server(root, *options):
+    server = subprocess.Popen([sys.executable, str(root / "main_web.py"), "--serve", *options], cwd=root,
+                              stdin=subprocess.PIPE)
     if sys.platform != "win32":
         signal.signal(signal.SIGTERM, lambda *_: server.terminate())
     while True:
@@ -263,10 +284,12 @@ def _run_server(root):
 def supervise(root=ROOT):
     """Run the server until it stops for another reason than an update."""
     recover(root)
+    options = ["--open-browser"] if _in_a_terminal() and has_screen() else []
     while True:
-        code = _run_server(root)
+        code = _run_server(root, *options)
         if code != UPDATE_EXIT:
             return code
+        options = []  # the page that asked for the update is still open
         # Read from disk again, so it is the version that prepared the update.
         # -S leaves the packages alone, which are about to be exchanged.
         subprocess.call([sys.executable, "-S", str(root / "main_web.py"), "--install-update"], cwd=root)
@@ -293,11 +316,11 @@ def when_launcher_ends(stop):
     threading.Thread(target=watch, name="launcher-watch", daemon=True).start()
 
 
-def serve():
+def serve(open_browser=False):
     """The server itself. Returns its exit code."""
     import uvicorn
 
-    from backend import updates
+    from backend import host_link, updates
 
     server = uvicorn.Server(uvicorn.Config("backend.api:app", host=HOST, port=PORT))
     updating = threading.Event()
@@ -320,6 +343,15 @@ def serve():
             analyzer._saving.acquire(timeout=STOP_SECONDS)
         os._exit(UPDATE_EXIT)
 
+    def open_when_ready():
+        while not server.started:
+            if server.should_exit:
+                return
+            time.sleep(0.1)
+        host_link.open_browser()
+
+    if open_browser:
+        threading.Thread(target=open_when_ready, name="open-browser", daemon=True).start()
     updates.restart_to_install = stop_for_update
     when_launcher_ends(stop)
     try:
@@ -388,8 +420,13 @@ def main(arguments):
 
         run_from_terminal()
         return 0
+    if "--open" in arguments:
+        from backend.host_link import open_from_terminal
+
+        open_from_terminal()
+        return 0
     if "--serve" in arguments:
-        return serve()
+        return serve(open_browser="--open-browser" in arguments)
     if "--trial" in arguments:
         return trial()
     if "--install-update" in arguments:

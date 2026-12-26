@@ -43,7 +43,7 @@ ONE_PHOTO = {"/media_proxy", "/download/{media_id}", "/metadata/{media_id}", "/i
 # This is where hidden ones are listed.
 FOR_HIDDEN = {"/hidden"}
 NO_PHOTOS = {"/api/embedding_status", "/settings", "/map", "/custom_tags", "/custom_tags/{tag_id}", "/api/tag_names",
-             "/login", "/login/reset", "/login/off", "/updates/status",
+             "/login", "/login/reset", "/login/off", "/updates/status", "/open",
              "/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
 
 

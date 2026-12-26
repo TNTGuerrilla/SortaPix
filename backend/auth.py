@@ -109,21 +109,27 @@ def _load():
         return state
 
 
+def save_private(path, value):
+    """Store JSON that only the account running SortaPix can read. The file is
+    always complete, whoever reads it meanwhile."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    temporary = f"{path}.tmp"
+    with _open_private(temporary) as handle:
+        json.dump(value, handle, indent=4)
+    for attempt in range(10):
+        try:
+            os.replace(temporary, path)
+            break
+        except PermissionError:  # Windows, while another program reads it
+            if attempt == 9:
+                raise
+            time.sleep(0.05)
+
+
 def _save(state):
     global _cached
     with _lock:
-        os.makedirs(os.path.dirname(AUTH_FILE), exist_ok=True)
-        temporary = f"{AUTH_FILE}.tmp"
-        with _open_private(temporary) as handle:
-            json.dump(state, handle, indent=4)
-        for attempt in range(10):
-            try:
-                os.replace(temporary, AUTH_FILE)
-                break
-            except PermissionError:  # Windows, while another program reads it
-                if attempt == 9:
-                    raise
-                time.sleep(0.05)
+        save_private(AUTH_FILE, state)
         _cached = None
 
 

@@ -4,15 +4,14 @@ import os
 
 from fastapi import APIRouter, Body, Request
 from fastapi.responses import HTMLResponse, JSONResponse
-from fastapi.templating import Jinja2Templates
 from pydantic import StrictInt
 
 import utils.image
+from backend.pages import templates
 from database import db, photos
 from utils.image import bare_label
 
 router = APIRouter()
-templates = Jinja2Templates(directory="templates")
 AT_MOST = 500  # tiles in one section of the screen
 
 

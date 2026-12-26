@@ -24,8 +24,13 @@ def people(photo_library, monkeypatch):
     import utils.image
 
     monkeypatch.setattr(api, "PEOPLE_DIR", utils.image.PEOPLE_DIR)
-    # The one that the app has is shared with other tests.
-    monkeypatch.setattr("analyzer.identities.registry", IdentityRegistry())
+    # The one that the app has is shared with other tests. Imported first, or
+    # the analyzer would keep this one.
+    from analyzer import categorize
+
+    known = IdentityRegistry()
+    monkeypatch.setattr("analyzer.identities.registry", known)
+    monkeypatch.setattr(categorize, "identity_registry", known)
     api._cut_face.cache_clear()
     return photo_library.root / "people"
 
@@ -83,7 +88,6 @@ def test_a_person_found_by_analysis_has_a_source(photo_library, people, monkeypa
     from analyzer import categorize
     from analyzer.faces import Face
 
-    monkeypatch.setattr(categorize, "identity_registry", IdentityRegistry())
     face = Face(box=np.array(BOX), score=0.9, row=None)
     if video:
         monkeypatch.setattr(categorize, "PEOPLE_DIR", str(people))

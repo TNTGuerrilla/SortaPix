@@ -1,12 +1,11 @@
 """The pages for signing in, setting a password and turning the login off."""
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
 
 from backend import auth
+from backend.pages import templates
 
 router = APIRouter()
-templates = Jinja2Templates(directory="templates")
 
 
 def _page(request, mode, status=200, error=None, target="/"):

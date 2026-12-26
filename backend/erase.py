@@ -4,20 +4,11 @@ them is deleted, never a photo. Only from a terminal on the host, because there
 is no way back."""
 import os
 import shutil
-import socket
 from collections import Counter
 
 import launcher
 from database import db, folders, stack_store
 from utils import face_sources, previews
-
-
-def _is_running():
-    try:
-        socket.create_connection(("127.0.0.1", launcher.PORT), timeout=2).close()
-        return True
-    except OSError:
-        return False
 
 
 def _find():
@@ -104,7 +95,7 @@ def erase(chosen):
 
 
 def run_from_terminal():
-    if _is_running():
+    if launcher.is_running():
         print("Stop SortaPix first, then run this again.")
         return
     db.init_db()

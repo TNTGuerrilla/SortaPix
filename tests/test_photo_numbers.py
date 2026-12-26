@@ -115,3 +115,14 @@ def test_changes_need_the_number_of_a_photo_in_the_library(client, photo, addres
     assert client.post(address, json={**body, "media_id": 2 ** 70}).status_code == 404
     for wrong in ("photo.jpg", True, None, 1.5):
         assert client.post(address, json={**body, "media_id": wrong}).status_code == 400
+
+
+def test_the_details_of_a_photo_include_what_the_camera_noted(client, media):
+    from PIL import Image
+
+    media_id = add(media, "photo.jpg")
+    exif = Image.Exif()
+    exif[0x0110] = "Camera 5"
+    Image.new("RGB", (40, 30)).save(media / "photo.jpg", exif=exif)
+    about = client.get(f"/metadata/{media_id}").json()
+    assert about["dimensions"] == [40, 30] and about["exif"]["Model"] == "Camera 5"
