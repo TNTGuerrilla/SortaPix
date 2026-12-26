@@ -9,7 +9,6 @@ import hmac
 import json
 import os
 import secrets
-import stat
 import threading
 import time
 import unicodedata
@@ -56,32 +55,31 @@ def _open_private(path):
         os.remove(path)  # an existing file would keep its own permissions
     except FileNotFoundError:
         pass
-    handle = os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8")
+    handle = _open_new(path)
     _leave_to_owner(handle, path)
     return handle
 
 
 def _leave_to_owner(handle, path):
     """With sudo, a file made here would be root's, and SortaPix itself could not
-    read it any more. It goes to whoever has the folder. Only the open file
-    itself, or a link put there could give away any file of root's."""
+    read it any more. It goes to whoever has the folder. Only for a file that was
+    just made: one that was there could be a link to any file of root's."""
     if os.name != "nt" and os.geteuid() == 0:
-        info = os.fstat(handle.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise Problem(f"This should be a plain file, but is a link: {path}")
         folder = os.stat(os.path.dirname(path))
         os.fchown(handle.fileno(), folder.st_uid, folder.st_gid)
 
 
+def _open_new(path):
+    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8")
+
+
 def _open_lock(path):
-    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-    handle = os.fdopen(os.open(path, flags, 0o600), "r+b")
     try:
-        _leave_to_owner(handle, path)
-    except BaseException:
-        handle.close()
-        raise
-    return handle
+        with _open_new(path) as handle:
+            _leave_to_owner(handle, path)
+    except FileExistsError:
+        pass
+    return open(path, "r+b")
 
 
 def save_private(path, value):
