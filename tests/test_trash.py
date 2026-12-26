@@ -533,6 +533,30 @@ def test_two_folders_that_lead_to_one_file(photo_library, folder):
     assert not (photo_library.folder / ".sortapix-trash").exists() and deleted() == set()
 
 
+def test_when_it_cannot_be_put_back_it_stays_in_the_trash(photo_library, folder, monkeypatch):
+    photo_library.add("only.jpg")
+    before = files(photo_library)
+    alias = photo_library.root / "alias"
+    link_to(alias, photo_library.folder)
+    folders.add(alias)
+    second = db.insert_metadata(alias / "only.jpg", {"file": describe(alias / "only.jpg")})
+    real = trash._move
+
+    def move(source, target):
+        if folders.trash_parts(source):
+            raise PermissionError(errno.EACCES, "no")
+        real(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(trash, "_move", move)
+        with pytest.raises(trash.Problem, match="did not finish"):
+            trash.delete(second)
+    trash.finish_interrupted()
+    assert deleted() == {second}
+    trash.restore(second)
+    assert files(photo_library) == before
+
+
 def test_one_of_two_copies(photo_library, folder):
     media_id = photo_library.add("a.jpg")
     os.link(photo_library.folder / "a.jpg", photo_library.folder / "b.jpg")

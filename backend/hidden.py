@@ -58,7 +58,7 @@ async def _each(request, ids, action):
                 problem = str(error)
             except Exception as error:
                 print(f"[TRASH] {error!r}")
-                problem = "This did not finish. SortaPix sorts it out within a minute or two."
+                problem = trash.UNFINISHED
         if problem is None:
             done.append(media_id)
         else:

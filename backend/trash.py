@@ -24,6 +24,7 @@ from database import db, folders, photos
 DAYS = 30
 _DAY = 24 * 60 * 60
 PATIENCE_SEC = 15  # for another file that is being moved
+UNFINISHED = "This did not finish. SortaPix sorts it out within a minute or two."
 _lock = threading.Lock()
 
 
@@ -65,6 +66,10 @@ def delete(media_id):
             survey.moved_by_hand[media_id] = time.monotonic()
             _move_only_this(photo, place)
         except Exception as error:
+            if place is not None and _may_be_there(place):
+                # It could not be moved back. With the note, it is not lost.
+                print(f"[TRASH] {error!r}")
+                raise Problem(UNFINISHED) from error
             if place is not None:
                 try:
                     _forget_note(media_id, place)
