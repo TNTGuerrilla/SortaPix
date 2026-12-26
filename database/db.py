@@ -1790,6 +1790,8 @@ def _connect():
     user = viewer.now()
     conn.create_function("viewer", 0, lambda: user, deterministic=True)
     conn.execute("PRAGMA foreign_keys = ON;")
+    # What is deleted must not stay readable in the file.
+    conn.execute("PRAGMA secure_delete = ON;")
     return conn
 
 

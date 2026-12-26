@@ -19,6 +19,9 @@ def _find():
             SELECT ID, Path, Fingerprint, Excluded FROM Media WHERE (Excluded = 1 OR Missing_Since IS NOT NULL)
             AND ID NOT IN (SELECT Media_ID_FKey FROM Trash)
         """).fetchall()
+        deleted = conn.execute("""
+            SELECT ID, Path, Fingerprint FROM Media JOIN Trash ON Media_ID_FKey = ID WHERE Moving_To IS NULL
+        """).fetchall()
         addresses = {folders.key(path): path for (path,) in
                      conn.execute("SELECT Path FROM Folder UNION SELECT Path FROM FolderChoice")}
         rules = folders.rules(conn)
@@ -37,7 +40,17 @@ def _find():
     lines = [f"{count} {reason}" for reason, count in sorted(counts.items(), key=lambda item: item[0].casefold())]
     if missing:
         lines.append(f"{missing} whose files are missing")
-    return {row[0]: row[2] for row in rows}, lines
+    chosen = {row[0]: row[2] for row in rows}
+    # Nothing is erased after 30 days in a folder that is left out.
+    places = Counter()
+    for media_id, path, fingerprint in deleted:
+        parts = folders.trash_parts(path)
+        if parts is not None and not rules.included(os.path.join(parts[0], parts[2])):
+            chosen[media_id] = fingerprint
+            places[os.path.join(parts[0], folders.TRASH)] += 1
+    lines += [f"{count} deleted {'one' if count == 1 else 'ones'}, whose files stay in {place}"
+              for place, count in sorted(places.items())]
+    return chosen, lines
 
 
 def _forget_leftovers(people):

@@ -501,6 +501,58 @@ def test_only_what_is_in_its_box_is_ever_erased(photo_library, folder, clock, un
     assert all(photo_library.row(media_id) is not None for media_id in ids)
 
 
+def test_another_file_in_its_box_is_neither_erased_nor_restored(photo_library, folder, clock):
+    """As when two libraries used one folder, and both counted from 1."""
+    media_id = photo_library.add("a.jpg")
+    trash.delete(media_id)
+    boxed = photo_library.folder / ".sortapix-trash" / str(media_id) / "a.jpg"
+    boxed.write_bytes(b"someone else's")
+    with pytest.raises(trash.Problem, match="another file"):
+        trash.restore(media_id)
+    assert deleted() == {media_id}
+    clock.now += 31 * DAY
+    trash.empty_old()
+    assert boxed.read_bytes() == b"someone else's" and photo_library.row(media_id) is None
+
+
+def test_nothing_stays_readable_in_the_file_of_the_library(photo_library, folder, clock):
+    media_id = photo_library.add("a-very-private-place/a.jpg")
+    [photo_library.add(f"{number}.jpg") for number in range(30)]
+    photos.rename(photos.find(media_id), "a-very-private-name")
+    db.insert_metadata(photos.find(media_id).path, {"text": ["averyprivateword"]})
+    db.add_manual_face(media_id, "Averyprivateperson", [1, 1, 20, 20])
+
+    def stored():
+        with open(db.DB_PATH, "rb") as file:
+            content = file.read()
+        return [word for word in (b"a-very-private-place", b"a-very-private-name", b"averyprivateword",
+                                  b"Averyprivateperson") if word in content]
+
+    assert len(stored()) == 4
+    trash.delete(media_id)
+    clock.now += 31 * DAY
+    trash.empty_old()
+    assert stored() == []
+
+
+@pytest.mark.parametrize("why", ["unticked", "removed"])
+def test_erase_also_forgets_what_was_deleted_in_a_folder_that_is_left_out(photo_library, folder, why):
+    """Or it would be kept for good, as nothing is erased there after 30 days."""
+    media_id, kept = photo_library.add("trip/a.jpg"), photo_library.add("trip/b.jpg")
+    trash.delete(media_id)
+    trash.delete(kept)
+    if why == "unticked":
+        folders.choose(photo_library.folder / "trip", False)
+    else:
+        folders.remove(folder.id)
+    before = files(photo_library)
+    chosen, lines = erase._find()
+    assert set(chosen) == {media_id, kept}
+    assert any("2 deleted ones" in line and "stay" in line and ".sortapix-trash" in line for line in lines), lines
+    erase.erase(chosen)
+    assert photo_library.row(media_id) is None and files(photo_library) == before
+
+
 def test_one_that_cannot_be_erased_does_not_stop_the_others(photo_library, folder, clock, monkeypatch):
     first, second = photo_library.add("a.jpg"), photo_library.add("b.jpg")
     for media_id in (first, second):

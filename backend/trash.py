@@ -84,6 +84,11 @@ def restore(media_id):
         folder = _folder_in_use(path)
         if survey.behind_link(path, folder.path) or not os.path.lexists(path):
             raise Problem(f"The deleted file is no longer in its place: {path}")
+        try:
+            if not _is_the_photo(media_id, path):
+                raise Problem(f"There is another file in the place of the deleted one: {path}")
+        except OSError as error:
+            raise Problem(_why(error, folder)) from error
         wanted = os.path.join(parts[0], parts[2])
         if survey.behind_link(os.path.dirname(wanted), folder.path):
             raise Problem("The folder of this photo is a link now, so it was not restored.")
@@ -300,6 +305,12 @@ def _settle(media_id, place):
 
 # The list
 
+def _is_the_photo(media_id, path):
+    """Whether a file has the content that the library knows of a deleted photo."""
+    [row] = survey.find_rows("ID = ?", (media_id,), trashed=True)
+    return row.fingerprint == survey.fingerprint(path)
+
+
 def _in_view(path, rules):
     """Whether the place a deleted photo came from is in the library now."""
     parts = folders.trash_parts(path)
@@ -377,8 +388,9 @@ def empty_old():
                 if folder is None or survey.behind_link(path, folder.path):
                     continue
                 # The file first: if this is interrupted, the photo is still
-                # on the list, and the rest follows the next time.
-                if os.path.lexists(path):
+                # on the list, and the rest follows the next time. Another file
+                # in its place is not ours to erase.
+                if os.path.lexists(path) and _is_the_photo(media_id, path):
                     _erase_file(path)
                 erase.forget({media_id: contents.get(media_id)})
                 _remove_empty(path)
