@@ -1,6 +1,7 @@
 """Deleting files on the pages: only for users who may, and only what they see."""
 import os
 import re
+import sqlite3
 import time
 
 import pytest
@@ -73,7 +74,9 @@ def test_the_last_day_is_written_right(photo_library, anna, monkeypatch):
     media_id = photo_library.add("a.jpg")
     anna.post("/delete", json={"ids": [media_id]})
     now = time.time()
-    monkeypatch.setattr(trash, "_now", lambda: now + 29.5 * 24 * 60 * 60)
+    for day in range(1, 30):
+        monkeypatch.setattr(trash, "_now", lambda: now + day * 24 * 60 * 60 + 60)
+        trash.count_days()
     assert "1 day left" in section(anna)
 
 
@@ -121,6 +124,27 @@ def test_what_someone_else_hid_for_themselves_can_be_deleted_but_not_what_is_gon
     folders.choose(photo_library.folder, False)
     assert anna.post("/delete", json={"ids": [media_id]}).json()["done"] == []
     assert on_disk(photo_library) == {"a.jpg"}
+
+
+def test_an_unexpected_error_does_not_lose_the_others(photo_library, anna, monkeypatch):
+    first, second, third = (photo_library.add(f"{name}.jpg") for name in "abc")
+    real = trash.delete
+
+    def delete(media_id):
+        if media_id == second:
+            raise sqlite3.OperationalError("database is locked")
+        real(media_id)
+
+    monkeypatch.setattr(trash, "delete", delete)
+    answer = anna.post("/delete", json={"ids": [first, second, third]})
+    assert answer.status_code == 200 and answer.json()["done"] == [first, third]
+    [problem] = answer.json()["problems"]
+    assert problem["id"] == second and "database" not in problem["error"]
+
+
+def test_a_download_is_not_kept_for_the_next_person(photo_library, anna):
+    media_id = photo_library.add("a.jpg")
+    assert "no-cache" in anna.get(f"/download/{media_id}").headers["cache-control"]
 
 
 def test_a_drive_that_does_not_answer_holds_nothing_up(photo_library, anna, monkeypatch):

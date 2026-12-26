@@ -11,8 +11,8 @@ in the library first (Trash.Moving_To). If SortaPix ends in between, a look at
 where the file is tells what is left to do.
 """
 import errno
-import math
 import os
+import sqlite3
 import stat
 import threading
 import time
@@ -62,37 +62,57 @@ def delete(media_id):
             os.makedirs(os.path.dirname(place), exist_ok=True)
             if not _note(media_id, photo.path, place):
                 raise Problem("This photo has changed just now. Please try again.")
-            _move(photo.path, place)
-        except (OSError, Problem) as error:
+            survey.moved_by_hand[media_id] = time.monotonic()
+            _move_only_this(photo, place)
+        except Exception as error:
             if place is not None:
-                _forget_note(media_id, place)
+                try:
+                    _forget_note(media_id, place)
+                except sqlite3.Error as busy:
+                    print(f"[TRASH] {busy!r}")  # finish_interrupted does it
                 _remove_empty(place)
-            if isinstance(error, Problem):
-                raise
-            raise Problem(_why(error, folder)) from error
+            if isinstance(error, OSError):
+                raise Problem(_why(error, folder)) from error
+            raise
         _settle(media_id, place)
+
+
+def _move_only_this(photo, place):
+    """Move a file to the trash, unless another photo goes with it. Two listed
+    folders can lead to one place, such as a drive letter and the network
+    address behind it. The second photo then looks like a copy to tidy up, but
+    is the only file. Nothing but trying tells this reliably on every drive."""
+    others = [row.path for row in survey.find_rows("Fingerprint = ? AND ID != ?", (photo.fingerprint, photo.id))
+              if _may_be_there(row.path)]
+    _move(photo.path, place)
+    gone = next((path for path in others if not _may_be_there(path)), None)
+    if gone is not None:
+        _move(place, photo.path)
+        raise Problem("This file is in the library twice, because two folders on the list lead to it, so it was not "
+                      f"deleted. The other one is {gone}")
 
 
 def restore(media_id):
     """Move the file of a deleted photo back. Returns where it is now, which has
     a number in its name if there is another file. Raises Problem."""
     with moving_files():
-        path = next((path for number, path, _since, moving_to in _rows() if number == media_id and not moving_to), None)
+        path = next((path for _number, path, _days, moving_to in _rows(media_id) if not moving_to), None)
         parts = folders.trash_parts(path) if path else None
         if parts is None:
             raise Problem("This photo is not in the trash.")
-        folder = _folder_in_use(path)
-        if survey.behind_link(path, folder.path) or not os.path.lexists(path):
+        wanted = os.path.join(parts[0], parts[2])
+        folder = _folder_in_use(wanted)
+        if survey.behind_link(path, parts[0]) or not os.path.lexists(path):
             raise Problem(f"The deleted file is no longer in its place: {path}")
         try:
             if not _is_the_photo(media_id, path):
                 raise Problem(f"There is another file in the place of the deleted one: {path}")
         except OSError as error:
             raise Problem(_why(error, folder)) from error
-        wanted = os.path.join(parts[0], parts[2])
         if survey.behind_link(os.path.dirname(wanted), folder.path):
             raise Problem("The folder of this photo is a link now, so it was not restored.")
         made = []
+        survey.moved_by_hand[media_id] = time.monotonic()
         try:
             _make_folders(os.path.dirname(wanted), made)
             place = _move_back(media_id, path, wanted)
@@ -143,10 +163,9 @@ def _check_unchanged(photo, folder):
     if photo.changed:
         raise changed
     try:
-        facts = os.lstat(photo.path)
-        [row] = survey.find_rows("ID = ?", (photo.id,))
-        if (facts.st_size, facts.st_mtime_ns) != (row.size, row.date) \
-                and survey.fingerprint(photo.path) != photo.fingerprint:
+        os.lstat(photo.path)
+        # Size and date are not enough: some programs keep both.
+        if survey.fingerprint(photo.path) != photo.fingerprint:
             raise changed
     except FileNotFoundError as error:
         raise Problem(f"This photo's file was not found: {photo.path}") from error
@@ -166,6 +185,38 @@ def _why(error, folder):
 
 
 # Files and folders
+
+def _is_there(path):
+    """Unlike os.path.lexists, a drive that fails is an error, and not a file
+    that is gone."""
+    try:
+        os.lstat(path)
+        return True
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+
+
+def _may_be_there(path):
+    try:
+        return _is_there(path)
+    except OSError:
+        return True
+
+
+def _is_right_drive(top):
+    """Whether a folder has at least one of the photos that belong there. Another
+    drive can have the same address meanwhile, and what is not on that one is
+    not gone."""
+    sql, values = folders.under(top)
+    for row in survey.find_rows(f"{sql} AND Excluded = 0 AND Missing_Since IS NULL LIMIT 50", values):
+        try:
+            facts = os.lstat(row.path)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        if (facts.st_size, facts.st_mtime_ns) == (row.size, row.date):
+            return True
+    return False
+
 
 def _new_box(folder, media_id):
     """An empty folder in the trash that nothing else uses."""
@@ -219,6 +270,8 @@ def _remove_folder(path):
     try:
         os.rmdir(path)
         return True
+    except FileNotFoundError:
+        return True
     except OSError:
         return False
 
@@ -243,14 +296,15 @@ def _erase_file(path):
 
 # What the library knows
 
-def _rows():
-    """[(number, path, since, moving to)], the last deleted first."""
+def _rows(media_id=None):
+    """[(number, path, days in the trash, moving to)] of one photo or all, the
+    last deleted first."""
     conn = db._connect()
     try:
         return conn.execute("""
-            SELECT Media.ID, Path, Since, Moving_To FROM Trash JOIN Media ON Media.ID = Media_ID_FKey
-            ORDER BY Since DESC, Media.ID DESC
-        """).fetchall()
+            SELECT Media.ID, Path, Days, Moving_To FROM Trash JOIN Media ON Media.ID = Media_ID_FKey
+            WHERE ? IS NULL OR Media_ID_FKey = ? ORDER BY Since DESC, Media.ID DESC
+        """, (media_id, media_id)).fetchall()
     finally:
         conn.close()
 
@@ -262,11 +316,11 @@ def _note(media_id, path, place):
     try:
         conn.execute("BEGIN IMMEDIATE")
         noted = conn.execute("""
-            INSERT INTO Trash (Media_ID_FKey, Since, Moving_To)
-            SELECT ID, ?, ? FROM Media WHERE ID = ? AND Path = ? AND Changed = 0
+            INSERT INTO Trash (Media_ID_FKey, Since, Counted, Moving_To)
+            SELECT ID, ?, ?, ? FROM Media WHERE ID = ? AND Path = ? AND Changed = 0
               AND NOT EXISTS (SELECT 1 FROM Media WHERE Path = ?)
             ON CONFLICT (Media_ID_FKey) DO UPDATE SET Moving_To = excluded.Moving_To
-        """, (_now(), place, media_id, path, place)).rowcount
+        """, (_now(), _now(), place, media_id, path, place)).rowcount
         conn.commit()
         return noted > 0
     finally:
@@ -288,6 +342,16 @@ def _forget_note(media_id, place):
 
 def _settle(media_id, place):
     """The file has moved, so the photo follows."""
+    survey.moved_by_hand[media_id] = time.monotonic()
+    for attempt in range(3):
+        try:
+            return _follow(media_id, place)
+        except sqlite3.OperationalError:  # another program keeps the library busy
+            if attempt == 2:
+                raise
+
+
+def _follow(media_id, place):
     conn = db._connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -320,8 +384,8 @@ def _in_view(path, rules):
 def listed(limit):
     """([(photo, how many days until it is erased)], how many there are)."""
     rules = folders.rules()
-    found = [(photo, since) for photo, since in photos.deleted() if _in_view(photo.path, rules)]
-    return [(photo, max(0, math.ceil(DAYS - (_now() - since) / _DAY))) for photo, since in found[:limit]], len(found)
+    found = [(photo, days) for photo, days in photos.deleted() if _in_view(photo.path, rules)]
+    return [(photo, max(0, DAYS - days)) for photo, days in found[:limit]], len(found)
 
 
 def find(media_id):
@@ -333,38 +397,70 @@ def find(media_id):
 
 def tidy():
     finish_interrupted()
+    count_days()
     empty_old()
 
 
-def _connected_folder(path):
+def _is_connected(path):
+    """Whether the folder of a place outside the trash is listed and opens."""
     folder = folders.folder_for(path)
-    return folder if folder is not None and folder.state == folders.READY and folders.opens(folder.path) else None
+    return folder is not None and folder.state == folders.READY and folders.opens(folder.path)
+
+
+def count_days():
+    """Raise the days in the trash, by one at most. The clock alone is not to be
+    trusted with erasing a file: a Raspberry Pi has none while it is off, and
+    starts in the past."""
+    conn, now = db._connect(), _now()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("""
+            UPDATE Trash SET Days = Days + 1, Counted = CASE WHEN ? - Counted < ? THEN Counted + ? ELSE ? END
+            WHERE Moving_To IS NULL AND ? - Counted >= ?
+        """, (now, 2 * _DAY, _DAY, now, now, _DAY))
+        conn.execute("UPDATE Trash SET Counted = ? WHERE Counted > ?", (now, now))  # the clock was set back
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def finish_interrupted():
-    """Finish or undo what SortaPix was doing with a file when it ended. A
-    folder that is not connected waits for the next time."""
+    """Finish or undo what SortaPix was doing with a file when it ended. What
+    cannot be told now, as on a drive that is not connected, waits for the next
+    time."""
+    if not any(moving_to for *_, moving_to in _rows()):
+        return
     with moving_files():
-        for media_id, path, _since, moving_to in _rows():
-            if not moving_to or _connected_folder(path) is None:
-                continue
-            is_delete = folders.trash_parts(moving_to) is not None
-            boxed, outside = (moving_to, path) if is_delete else (path, moving_to)
-            in_box, is_outside = os.path.lexists(boxed), os.path.lexists(outside)
-            if in_box and is_outside and _is_one_file(boxed, outside):
-                # It ended between giving the second name and taking the first.
-                os.unlink(path)
-                in_box = is_delete
-            # Nothing but the photo is ever in its box, so that is what counts.
-            # A file outside can be another one by now.
-            if in_box == is_delete and (in_box or is_outside):
-                _settle(media_id, moving_to)
-                if not is_delete:
-                    _remove_empty(boxed)
-            else:
-                _forget_note(media_id, moving_to)
-                if is_delete:
-                    _remove_empty(boxed)
+        for media_id, path, _days, moving_to in _rows():
+            try:
+                if moving_to:
+                    _finish(media_id, path, moving_to)
+            except (OSError, sqlite3.Error) as error:
+                print(f"[TRASH] Could not finish with {path}: {error}")
+
+
+def _finish(media_id, path, moving_to):
+    is_delete = folders.trash_parts(moving_to) is not None
+    boxed, outside = (moving_to, path) if is_delete else (path, moving_to)
+    if not _is_connected(outside):
+        return
+    in_box, is_outside = _is_there(boxed), _is_there(outside)
+    if in_box and is_outside and _is_one_file(boxed, outside):
+        # It ended between giving the second name and taking the first.
+        os.unlink(path)
+        in_box = is_delete
+    # Nothing but the photo is ever in its box, so that is what counts. A file
+    # outside can be another one by now.
+    if not in_box and not is_outside:
+        return
+    if not _is_the_photo(media_id, boxed if in_box else outside) and not _is_right_drive(folders.trash_parts(boxed)[0]):
+        return
+    if in_box == is_delete:
+        _settle(media_id, moving_to)
+    else:
+        _forget_note(media_id, moving_to)
+    if not in_box:
+        _remove_empty(boxed)
 
 
 def _is_one_file(first, second):
@@ -374,26 +470,34 @@ def _is_one_file(first, second):
 
 
 def empty_old():
-    """Erase the files that were deleted 30 days ago, and what is known about
-    them. Only in folders that are listed, ticked and connected."""
+    """Erase the files that have been in the trash for 30 days, and what is known
+    about them. Only in folders that are listed, ticked and connected."""
     rules, contents = folders.rules(), {row.id: row.fingerprint for row in survey.find_rows("1", trashed=True)}
-    for media_id, path, since, moving_to in _rows():
-        if moving_to or since > _now() - DAYS * _DAY or not _in_view(path, rules):
+    for media_id, path, days, moving_to in _rows():
+        if moving_to or days < DAYS or not _in_view(path, rules):
             continue
         try:
             with moving_files():
-                if (media_id, path, since, None) not in _rows():
+                if [(media_id, path, days, None)] != _rows(media_id):
                     continue  # restored just now
-                folder = _connected_folder(path)
-                if folder is None or survey.behind_link(path, folder.path):
+                if not _erase_old(media_id, path):
                     continue
-                # The file first: if this is interrupted, the photo is still
-                # on the list, and the rest follows the next time. Another file
-                # in its place is not ours to erase.
-                if os.path.lexists(path) and _is_the_photo(media_id, path):
-                    _erase_file(path)
                 erase.forget({media_id: contents.get(media_id)})
                 _remove_empty(path)
-                print("[TRASH] Erased a file that was deleted 30 days ago.")
-        except (OSError, Problem) as error:
+                print(f"[TRASH] Erased a file that was deleted {DAYS} days ago.")
+        except (OSError, sqlite3.Error, Problem) as error:
             print(f"[TRASH] Could not erase {path}: {error}")
+
+
+def _erase_old(media_id, path):
+    """Erase a file, before what is known about it: if this is interrupted, the
+    photo is still on the list, and the rest follows the next time. Returns
+    whether the file is gone for certain."""
+    top, box, way = folders.trash_parts(path)
+    if not _is_connected(os.path.join(top, way)) or survey.behind_link(path, top):
+        return False
+    if _is_there(path) and _is_the_photo(media_id, path):
+        _erase_file(path)
+        return True
+    # Erased by hand, or another file has its place, which is not ours to erase.
+    return _is_there(os.path.join(top, folders.TRASH, box)) or _is_right_drive(top)

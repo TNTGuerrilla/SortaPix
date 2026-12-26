@@ -1,5 +1,6 @@
 """The file that holds who may use the library, and who is signed in."""
 import json
+import os
 import subprocess
 import sys
 
@@ -227,6 +228,30 @@ users.FILE, users.SCRYPT_COST = sys.argv[1], {"n": 16, "r": 8, "p": 1}
 for i in range(10):
     users.add(f"{sys.argv[2]} {i}", "correct horse")
 """
+
+
+def test_the_file_is_on_the_disk_before_it_replaces_the_old_one(anna, monkeypatch):
+    """Or a power cut could leave an empty one, and all users would be lost."""
+    steps, fsync, replace = [], os.fsync, os.replace
+    monkeypatch.setattr(users.os, "fsync", lambda handle: (steps.append("written"), fsync(handle)))
+    monkeypatch.setattr(users.os, "replace", lambda *names: (steps.append("replaced"), replace(*names)))
+    users.allow_deleting(anna.id, True)
+    assert steps == ["written", "replaced"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to open a file that is being replaced")
+def test_a_file_that_is_being_replaced_is_not_taken_for_damaged(anna, monkeypatch):
+    failures = [PermissionError(13, "in use")] * 2
+    real = open
+
+    def opened(*args, **kwargs):
+        if failures:
+            raise failures.pop()
+        return real(*args, **kwargs)
+
+    users.forget_cached()
+    monkeypatch.setattr(users, "open", opened, raising=False)
+    assert not users.is_damaged() and not failures
 
 
 def test_two_programs_do_not_undo_each_other(anna):

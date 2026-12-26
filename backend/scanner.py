@@ -130,11 +130,11 @@ async def scan_unprocessed(folder_id=None, start=None):
         _folder_id = None
 
 
-def _tidy_trash():
+def _tidy_trash(step=None):
     from backend import trash
 
     try:
-        trash.tidy()
+        (step or trash.tidy)()
     except Exception as e:
         print(f"[TRASH] Could not tidy up: {e}")
 
@@ -225,9 +225,15 @@ async def periodic_scan(initial_delay=SCAN_INITIAL_DELAY_SEC, interval_sec=SCAN_
 
 
 async def watch_folders(interval_sec=WATCH_INTERVAL_SEC):
-    """Notice folders that go away or come back, and scan the latter."""
+    """Notice folders that go away or come back, and scan the latter. Finish what
+    was interrupted while a file was deleted or restored, too."""
+    from backend import trash
+
+    tidying = in_own_thread(_tidy_trash)
     while True:
         try:
+            if tidying.done():  # it may wait for a drive that does not answer
+                tidying = in_own_thread(_tidy_trash, trash.finish_interrupted)
             for folder in await asyncio.to_thread(folders.listed):
                 if folder.id not in _checks or _checks[folder.id].done():
                     _checks[folder.id] = asyncio.create_task(_check(folder))

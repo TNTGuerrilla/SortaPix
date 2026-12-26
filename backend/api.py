@@ -423,7 +423,8 @@ async def serve_media_proxy(id: int):
 @app.get("/download/{media_id}")
 async def download_media(media_id: int):
     photo, path = await _ask_drive(media_id, _file_of)
-    return FileResponse(path, filename=photo.name, media_type='application/octet-stream')
+    return FileResponse(path, filename=photo.name, media_type='application/octet-stream',
+                        headers={"cache-control": "no-cache"})
 
 @app.get("/search_lazy")
 def search_lazy(q: str = "", person: str = "", offset: int = 0, limit: int = 50):

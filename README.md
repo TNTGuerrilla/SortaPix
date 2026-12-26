@@ -203,7 +203,9 @@ SortaPix does not move, rename, change or delete the photos and videos in your f
 
 Nobody can delete files until you allow it. Turn on the [users](#users), run `python main_web.py --users` on the computer that runs SortaPix, and choose who may. They then find "Delete file" in the options menu, and "Delete files" when several photos are selected.
 
-A deleted file moves to a folder named `.sortapix-trash` at the top of its folder, so it stays on the same drive. For 30 days, "Restore" on the Hidden page puts it back where it was, with its tags, people and albums. After that, SortaPix erases the file and everything it knows about it. This only happens while SortaPix runs, the folder is on your list, and its drive is connected.
+A deleted file moves to a folder named `.sortapix-trash` at the top of its folder, so it stays on the same drive. For 30 days, "Restore" on the Hidden page puts it back where it was, with its tags, people and albums. After that, SortaPix erases the file and everything it knows about it. Only days on which SortaPix runs count, and nothing is erased while the folder is off your list or its drive is not connected.
+
+If you ever start over with an empty library, the files in these trash folders stay there until you move or delete them yourself.
 
 SortaPix refuses to delete a file that has changed since the last scan, or that is in the folder only through a link.
 
@@ -230,9 +232,9 @@ Each person can have a name and password of their own. Everyone shares the same 
 
 With "Remember this device", a device stays signed in for 30 days, and otherwise for 8 hours.
 
-**On the computer that runs SortaPix,** `python main_web.py --users` in the project folder does everything that could lock someone out or let someone in: reset a forgotten password, remove a user or bring them back, let someone delete files, sign someone in by itself on this computer, and turn the login off or on. Nothing of this can be done from another device.
+**On the computer that runs SortaPix,** `python main_web.py --users` in the project folder does what no user can do from another device: reset a forgotten password, remove a user or bring them back, let someone delete files, sign someone in by itself on this computer, and turn the login off or on.
 
-After five wrong passwords for a name, SortaPix makes that visitor wait, longer each time.
+After five wrong passwords, SortaPix makes that visitor wait, longer each time.
 
 **What the login does not protect:** your photos are ordinary files, so whoever can open their folder can see them without SortaPix, also the hidden ones and those in the trash folder. Whoever uses the computer that runs SortaPix can give themselves a password. On a plain `http://` address, someone who can record the traffic on your network could read your password, so use `https://` or a VPN app outside your home.
 

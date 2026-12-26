@@ -55,7 +55,17 @@ def _open_private(path):
         os.remove(path)  # an existing file would keep its own permissions
     except FileNotFoundError:
         pass
-    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8")
+    handle = os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8")
+    _leave_to_owner(path)
+    return handle
+
+
+def _leave_to_owner(path):
+    """With sudo, a file made here would be root's, and SortaPix itself could not
+    read it any more. It goes to whoever has the folder."""
+    if os.name != "nt" and os.geteuid() == 0:
+        folder = os.stat(os.path.dirname(path))
+        os.chown(path, folder.st_uid, folder.st_gid)
 
 
 def save_private(path, value):
@@ -65,6 +75,9 @@ def save_private(path, value):
     temporary = f"{path}.tmp"
     with _open_private(temporary) as handle:
         json.dump(value, handle, indent=4)
+        # Or a power cut could leave the new name with nothing in it.
+        handle.flush()
+        os.fsync(handle.fileno())
     for attempt in range(10):
         try:
             os.replace(temporary, path)
@@ -97,6 +110,14 @@ def _load():
     in then, so damage never opens the library."""
     global _cached
     with _lock:
+        for _ in range(20 if os.name == "nt" else 0):
+            try:
+                open(FILE, "rb").close()
+                break
+            except PermissionError:
+                time.sleep(0.01)  # another program is just replacing it
+            except OSError:
+                break
         try:
             info = os.stat(FILE)
             # Looked at every time, because --users is a program of its own.
@@ -128,6 +149,7 @@ def _alone():
     with _lock:
         os.makedirs(os.path.dirname(FILE), exist_ok=True)
         with open(f"{FILE}.lock", "a+b") as handle:
+            _leave_to_owner(f"{FILE}.lock")
             until = time.monotonic() + PATIENCE_SEC
             while not _hold(handle):
                 if time.monotonic() > until:

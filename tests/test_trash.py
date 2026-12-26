@@ -3,8 +3,10 @@ way, there is one file and one row for it, and nothing else is touched."""
 import errno
 import os
 import shutil
+import sqlite3
 import subprocess
 import threading
+from contextlib import contextmanager
 
 import pytest
 
@@ -12,6 +14,7 @@ from backend import erase, relocate, survey, trash
 from database import db, folders, photos, stack_store, viewer
 from test_photos_are_never_changed import read_only
 from utils import previews
+from utils.fingerprint import describe
 
 DAY = 24 * 60 * 60
 
@@ -20,6 +23,13 @@ DAY = 24 * 60 * 60
 def clock(monkeypatch):
     class Clock:
         now = 1_800_000_000.0
+
+        @classmethod
+        def days(cls, number):
+            """SortaPix runs for some days, and looks at the trash on each."""
+            for _ in range(number):
+                cls.now += DAY
+                trash.count_days()
 
     monkeypatch.setattr(trash, "_now", lambda: Clock.now)
     return Clock
@@ -39,6 +49,27 @@ def files(photo_library):
 
 def deleted():
     return {photo.id for photo, _days in trash.listed(100)[0]}
+
+
+def interrupt(monkeypatch, action, media_id, step="_settle"):
+    """SortaPix ends in the middle of deleting or restoring."""
+    def interrupted(*_args):
+        raise Stopped
+
+    with monkeypatch.context() as patch:
+        patch.setattr(trash, step, interrupted)
+        with pytest.raises(Stopped):
+            getattr(trash, action)(media_id)
+
+
+@contextmanager
+def another_drive(photo_library):
+    """Meanwhile another drive has the address of the folder."""
+    aside = photo_library.folder.rename(photo_library.root / "aside")
+    photo_library.write("holiday.jpg")
+    yield
+    shutil.rmtree(photo_library.folder)
+    aside.rename(photo_library.folder)
 
 
 def link_to(place, target):
@@ -256,6 +287,35 @@ def test_a_file_that_is_not_what_the_library_knows(photo_library, folder, refuse
         trash.delete(touched)
 
 
+def test_an_edit_that_keeps_size_and_date(photo_library, folder, refused):
+    media_id = photo_library.add("a.jpg")
+    path = photo_library.folder / "a.jpg"
+    before, content = path.stat(), bytearray(path.read_bytes())
+    content[-30] ^= 1
+    path.write_bytes(content)
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    refused(media_id, "changed")
+
+
+@pytest.mark.parametrize("step", ["makedirs", "_note"])
+def test_nothing_is_left_behind_by_one_that_fails(photo_library, folder, monkeypatch, step):
+    media_id = photo_library.add("trip/a.jpg")
+    real = os.makedirs
+
+    def makedirs(path, *args, **kwargs):
+        if str(path).endswith("trip"):
+            raise FileNotFoundError(errno.ENOENT, "too long")
+        return real(path, *args, **kwargs)
+
+    def note(*_args):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(*((trash.os, "makedirs", makedirs) if step == "makedirs" else (trash, "_note", note)))
+    with pytest.raises((trash.Problem, sqlite3.OperationalError)):
+        trash.delete(media_id)
+    assert not (photo_library.folder / ".sortapix-trash").exists() and photos.is_shown(media_id)
+
+
 def test_a_place_behind_a_link(photo_library, folder, refused, untouched):
     outside = photo_library.root / "outside"
     outside.mkdir()
@@ -394,7 +454,161 @@ def test_an_analysis_that_was_under_way_does_not_bring_it_back(photo_library, fo
     assert db.insert_metadata(path, {}) not in (None, media_id)
 
 
+def test_an_undo_during_a_scan_does_not_make_it_missing(photo_library, folder, monkeypatch):
+    media_id = photo_library.add("a.jpg")
+    photo_library.add("b.jpg")
+    real = survey.walk
+
+    def walk(*args):
+        trash.delete(media_id)
+        found = real(*args)
+        trash.restore(media_id)
+        return found
+
+    monkeypatch.setattr(survey, "walk", walk)
+    survey.survey(folder)
+    assert photos.is_shown(media_id)
+
+
+@pytest.mark.parametrize("action", ["delete", "restore"])
+def test_another_drive_at_that_address_settles_nothing(photo_library, folder, monkeypatch, action):
+    media_id = photo_library.add("trip/a.jpg")
+    if action == "restore":
+        trash.delete(media_id)
+    interrupt(monkeypatch, action, media_id)
+    with another_drive(photo_library):
+        trash.finish_interrupted()
+        photo_library.write("trip/a.jpg", color=(1, 1, 1))
+        trash.finish_interrupted()
+    trash.finish_interrupted()
+    assert (media_id in deleted(), photos.is_shown(media_id)) == (action == "delete", action == "restore")
+
+
+def test_a_drive_that_fails_settles_nothing(photo_library, folder, monkeypatch):
+    first, second = photo_library.add("a.jpg"), photo_library.add("b.jpg")
+    interrupt(monkeypatch, "delete", first)
+    interrupt(monkeypatch, "delete", second)
+    real = os.lstat
+
+    def lstat(path, *args, **kwargs):
+        if str(path).endswith("a.jpg"):
+            raise OSError(errno.EIO, "the network is gone")
+        return real(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(trash.os, "lstat", lstat)
+        trash.finish_interrupted()
+        assert deleted() == {second}
+    trash.finish_interrupted()
+    assert deleted() == {first, second}
+
+
+def test_a_library_that_is_busy_for_a_moment(photo_library, folder, monkeypatch):
+    media_id = photo_library.add("a.jpg")
+    real, tries = db._connect, []
+
+    def connect():
+        if (photo_library.folder / "a.jpg").exists() or len(tries) == 2:
+            return real()
+        tries.append(1)
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(trash.db, "_connect", connect)
+    trash.delete(media_id)
+    assert deleted() == {media_id} and len(tries) == 2
+
+
+def test_two_folders_that_lead_to_one_file(photo_library, folder):
+    """Such as a drive letter and the network address behind it. What looks like
+    a copy to tidy up is the only file."""
+    media_id = photo_library.add("trip/only.jpg")
+    before = files(photo_library)
+    alias = photo_library.root / "alias"
+    link_to(alias, photo_library.folder)
+    folders.add(alias)
+    second = db.insert_metadata(alias / "trip" / "only.jpg", {"file": describe(alias / "trip" / "only.jpg")})
+    with pytest.raises(trash.Problem, match="twice"):
+        trash.delete(second)
+    assert files(photo_library) == before and photos.is_shown(media_id) and photos.is_shown(second)
+    assert not (photo_library.folder / ".sortapix-trash").exists() and deleted() == set()
+
+
+def test_one_of_two_copies(photo_library, folder):
+    media_id = photo_library.add("a.jpg")
+    os.link(photo_library.folder / "a.jpg", photo_library.folder / "b.jpg")
+    copy = photo_library.add("b.jpg")
+    trash.delete(copy)
+    assert photos.is_shown(media_id) and deleted() == {copy}
+
+
+def test_restoring_when_only_its_subfolder_is_listed_now(photo_library, folder, clock):
+    first, second = photo_library.add("trip/a.jpg"), photo_library.add("trip/b.jpg")
+    trash.delete(first)
+    trash.delete(second)
+    folders.remove(folder.id)
+    folders.add(photo_library.folder / "trip")
+    trash.restore(first)
+    assert photos.is_shown(first) and set(files(photo_library)) == {"trip/a.jpg", f".sortapix-trash/{second}/trip/b.jpg"}
+    clock.days(31)
+    trash.empty_old()
+    assert set(files(photo_library)) == {"trip/a.jpg"} and photo_library.row(second) is None
+
+
 # After 30 days
+
+def test_a_wrong_clock_erases_nothing(photo_library, folder, clock):
+    """A Raspberry Pi has none of its own, and starts in the past."""
+    first, second = photo_library.add("a.jpg"), photo_library.add("b.jpg")
+    right = clock.now
+    clock.now = right - 60 * DAY
+    trash.delete(first)
+    clock.now = right
+    trash.tidy()
+    trash.delete(second)
+    clock.now = right + 365 * DAY
+    trash.tidy()
+    clock.now = right + 60
+    trash.tidy()
+    assert deleted() == {first, second} and len(files(photo_library)) == 2
+    assert all(days >= 28 for _photo, days in trash.listed(100)[0])
+    # And it is not kept for a year because of that.
+    clock.days(30)
+    trash.empty_old()
+    assert files(photo_library) == {}
+
+
+def test_looking_often_makes_no_day_longer(photo_library, folder, clock):
+    trash.delete(photo_library.add("a.jpg"))
+    for _ in range(30 * 4 + 1):
+        clock.now += 6 * 60 * 60 + 5
+        trash.count_days()
+    assert trash.listed(100)[0][0][1] == 0
+
+
+def test_another_drive_on_that_day(photo_library, folder, clock):
+    media_id = photo_library.add("trip/a.jpg")
+    trash.delete(media_id)
+    clock.days(31)
+    with another_drive(photo_library):
+        trash.empty_old()
+        assert photo_library.row(media_id) is not None
+    trash.empty_old()
+    assert files(photo_library) == {} and photo_library.row(media_id) is None
+
+
+@pytest.mark.parametrize("what", ["the file", "the trash folder"])
+def test_one_that_was_erased_by_hand_is_forgotten(photo_library, folder, clock, what):
+    media_id = photo_library.add("a.jpg")
+    photo_library.add("b.jpg")
+    trash.delete(media_id)
+    if what == "the file":
+        os.unlink(photo_library.row(media_id)["Path"])
+    else:
+        shutil.rmtree(photo_library.folder / ".sortapix-trash")
+    clock.days(31)
+    trash.empty_old()
+    assert photo_library.row(media_id) is None and set(files(photo_library)) == {"b.jpg"}
+
 
 def test_after_30_days_the_file_and_what_was_known_are_erased(photo_library, folder, clock):
     from utils import face_sources
@@ -408,13 +622,14 @@ def test_after_30_days_the_file_and_what_was_known_are_erased(photo_library, fol
     previews.make(photos.find(media_id).path, content, False)
     trash.delete(media_id)
 
-    clock.now += 30 * DAY - 60
-    trash.empty_old()
+    clock.days(29)
+    clock.now += DAY - 60
+    trash.tidy()
     [(_photo, days)], _count = trash.listed(100)
     assert days == 1 and crop.exists()
 
     clock.now += 120
-    trash.empty_old()
+    trash.tidy()
     assert set(files(photo_library)) == {"trip/b.jpg"} and not (photo_library.folder / ".sortapix-trash").exists()
     assert photo_library.row(media_id) is None and photo_library.row(other) is not None
     assert not crop.exists() and not os.path.exists(previews.location(content, False))
@@ -439,7 +654,7 @@ def test_the_running_app_forgets_the_face_too(photo_library, folder, clock, monk
         face_sources.write(str(crop), picture=source, embedding=source)
         known.add(name, vector)
     trash.delete(media_id)
-    clock.now += 31 * DAY
+    clock.days(31)
     trash.empty_old()
     assert set(known.labels()) == {"Ben"}
 
@@ -450,7 +665,7 @@ def test_a_copy_that_stays_keeps_its_preview(photo_library, folder, clock):
     copy = photo_library.add("b.jpg")
     kept = previews.make(photos.find(copy).path, photos.find(copy).fingerprint, False)
     trash.delete(media_id)
-    clock.now += 31 * DAY
+    clock.days(31)
     trash.empty_old()
     assert photo_library.row(media_id) is None and os.path.exists(kept) and photos.is_shown(copy)
 
@@ -468,7 +683,7 @@ def test_nothing_is_erased_in_a_folder_that_is_not_in_use(photo_library, folder,
         folders.choose(photo_library.folder / "trip", False)
     else:
         folders.remove(folder.id)
-    clock.now += 100 * DAY
+    clock.days(100)
     trash.empty_old()
     assert (place / ".sortapix-trash" / str(media_id) / "trip" / "a.jpg").exists()
     assert photo_library.row(media_id) is not None
@@ -495,7 +710,7 @@ def test_only_what_is_in_its_box_is_ever_erased(photo_library, folder, clock, un
     conn.close()
     shutil.rmtree(box / str(ids[2]))
     link_to(box / str(ids[2]), outside)
-    clock.now += 31 * DAY
+    clock.days(31)
     with untouched(outside), untouched(photo_library.folder):
         trash.empty_old()
     assert all(photo_library.row(media_id) is not None for media_id in ids)
@@ -510,7 +725,7 @@ def test_another_file_in_its_box_is_neither_erased_nor_restored(photo_library, f
     with pytest.raises(trash.Problem, match="another file"):
         trash.restore(media_id)
     assert deleted() == {media_id}
-    clock.now += 31 * DAY
+    clock.days(31)
     trash.empty_old()
     assert boxed.read_bytes() == b"someone else's" and photo_library.row(media_id) is None
 
@@ -530,7 +745,7 @@ def test_nothing_stays_readable_in_the_file_of_the_library(photo_library, folder
 
     assert len(stored()) == 4
     trash.delete(media_id)
-    clock.now += 31 * DAY
+    clock.days(31)
     trash.empty_old()
     assert stored() == []
 
@@ -565,7 +780,7 @@ def test_one_that_cannot_be_erased_does_not_stop_the_others(photo_library, folde
         real(path)
 
     monkeypatch.setattr(trash, "_erase_file", erase_file)
-    clock.now += 31 * DAY
+    clock.days(31)
     trash.empty_old()
     assert photo_library.row(first) is not None and photo_library.row(second) is None
     monkeypatch.undo()
@@ -575,7 +790,7 @@ def test_a_write_protected_file_is_erased_as_well(photo_library, folder, clock):
     media_id = photo_library.add("a.jpg")
     os.chmod(photo_library.folder / "a.jpg", 0o444)
     trash.delete(media_id)
-    clock.now += 31 * DAY
+    clock.days(31)
     trash.empty_old()
     assert files(photo_library) == {} and photo_library.row(media_id) is None
 

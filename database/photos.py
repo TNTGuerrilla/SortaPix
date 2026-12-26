@@ -170,11 +170,12 @@ def missing(limit):
 
 
 def deleted():
-    """[(photo, since when)] whose file is in the trash, the last deleted first."""
+    """[(photo, for how many days)] whose file is in the trash, the last deleted
+    first."""
     conn = db._connect()
     try:
         return [(_photo(row), row[6]) for row in conn.execute(f"""
-            SELECT {_COLUMNS}, Since FROM Media JOIN Trash ON Media_ID_FKey = Media.ID
+            SELECT {_COLUMNS}, Days FROM Media JOIN Trash ON Media_ID_FKey = Media.ID
             WHERE Moving_To IS NULL AND {_MAY_BE_NAMED} ORDER BY Since DESC, Media.ID DESC
         """)]
     finally:

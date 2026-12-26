@@ -17,7 +17,7 @@ WAYS = ["hidden", "excluded", "missing", "deleted"]
 TAKE_OUT = {"hidden": "INSERT INTO HiddenMedia (Media_ID_FKey) VALUES (?)",
             "excluded": "UPDATE Media SET Excluded = 1 WHERE ID = ?",
             "missing": "UPDATE Media SET Missing_Since = 1 WHERE ID = ?",
-            "deleted": "INSERT INTO Trash (Media_ID_FKey, Since) VALUES (?, 1)"}
+            "deleted": "INSERT INTO Trash (Media_ID_FKey, Since, Counted) VALUES (?, 1, 1)"}
 
 # Every address that lists photos, with one to try.
 LISTS_PHOTOS = {

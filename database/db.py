@@ -112,11 +112,14 @@ def init_db():
         """)
 
     # Photos whose file was deleted, see backend/trash.py. Moving_To is where
-    # the file is about to go, while it is on its way there or back.
+    # the file is about to go, while it is on its way there or back. Days is how
+    # many it has been there, and Counted when that was last raised.
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS Trash (
             Media_ID_FKey INTEGER PRIMARY KEY,
             Since REAL NOT NULL,
+            Days INTEGER NOT NULL DEFAULT 0,
+            Counted REAL NOT NULL,
             Moving_To TEXT,
             FOREIGN KEY (Media_ID_FKey) REFERENCES Media(ID) ON DELETE CASCADE
         )

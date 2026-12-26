@@ -185,6 +185,11 @@ def look(folder):
     return folders.READY if not known or any(os.path.lexists(row.path) for row in known) else folders.EMPTY
 
 
+# {number: when} for photos that were deleted or restored. A survey may have
+# looked for them just before or after that.
+moved_by_hand = {}
+
+
 def find_rows(sql, values=(), trashed=False):
     """What the library has stored. Of deleted photos, or of all others."""
     conn = db._connect()
@@ -316,6 +321,7 @@ def survey(folder, start=None):
     if behind_link(top, folder.path):
         return Survey()
 
+    started = time.monotonic()
     # Before the walk, so that a photo stored meanwhile is not taken for missing.
     inside = find_rows(*folders.under(top))
     rules = folders.rules()
@@ -355,18 +361,19 @@ def survey(folder, start=None):
     back = [row for row in [*same, *at_place.unsure, *(row for _file, row in [*dates, *changed])] if row.missing]
     result.moved, result.missing, result.back = len(moved), len(missing), len(back)
     at = {file.path: file for file in files}
-    _store(folder, top == folder.path, [(at[path], row) for path, row in moved.items()], missing, back, dates,
+    _store(folder, started, top == folder.path, [(at[path], row) for path, row in moved.items()], missing, back, dates,
            changed, [row for row in same if row.changed], result.online_only)
     return result
 
 
-def _store(folder, whole, moved, missing, back, dates, changed, unchanged, online_only):
+def _store(folder, started, whole, moved, missing, back, dates, changed, unchanged, online_only):
     conn = db._connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
         rules = folders.rules(conn)
-        # What was deleted during the survey, or is just coming back, is left alone.
-        deleted, coming = set(), set()
+        # What was deleted or restored during the survey, or is just on its way,
+        # is left alone.
+        deleted, coming = {media_id for media_id, when in list(moved_by_hand.items()) if when >= started}, set()
         for media_id, moving_to in conn.execute("SELECT Media_ID_FKey, Moving_To FROM Trash"):
             deleted.add(media_id)
             coming.add(folders.key(moving_to or ""))

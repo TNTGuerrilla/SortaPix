@@ -72,6 +72,30 @@ def test_a_folder_that_goes_and_comes_back_is_noticed_and_scanned(photo_library,
     assert state() == "ready" and scans == [folder.id]
 
 
+def test_an_interrupted_delete_is_finished_without_waiting_for_a_scan(photo_library, folder, scans, monkeypatch):
+    from backend import trash
+
+    ids = [photo_library.add(f"{name}.jpg") for name in "ab"]
+    with monkeypatch.context() as patch:
+        patch.setattr(trash, "_settle", lambda *_args: 1 / 0)
+        for media_id in ids:
+            with pytest.raises(ZeroDivisionError):
+                trash.delete(media_id)
+    watch(lambda: trash.listed(9)[1] == 2)
+
+    # Also later, once a drive is back.
+    def interrupt(after=[]):
+        if not after:
+            after.append(1)
+            with monkeypatch.context() as patch:
+                patch.setattr(trash, "_settle", lambda *_args: 1 / 0)
+                with pytest.raises(ZeroDivisionError):
+                    trash.restore(ids[0])
+        return trash.listed(9)[1] == 1 and photos.is_shown(ids[0])
+    watch(interrupt)
+    assert scans == []
+
+
 def test_a_folder_that_stays_connected_is_not_scanned_each_time(photo_library, folder, scans, monkeypatch):
     photo_library.add("a.jpg")
     looks = []
