@@ -17,16 +17,20 @@ function toggleDropdown(button) {
     }
 }
 
-// add file to album
-async function addToAlbum(filename) {
-    filename = decodeURIComponent(filename);
+// The preview of one photo or video.
+function previewUrl(media) {
+    return `/${media.video ? "video_thumb" : "image_thumb"}?id=${media.id}`;
+}
+
+// add a photo to an album
+async function addToAlbum(media) {
     const album = await customPrompt("Enter album name to add this media to:");
     if (!album) return;
     
     fetch(`/add_to_album`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ filename, album })
+      body: JSON.stringify({ media_id: media.id, album })
     })
     .then(res => res.json())
     .then(data => {
@@ -37,47 +41,9 @@ async function addToAlbum(filename) {
     });
 }
 
-// set file as album cover
-async function setAsAlbumCover(filename) {
-    filename = decodeURIComponent(filename);
-    let album = await customPrompt("Enter album name to set this as cover for:");
-    if (!album) return;
-    
-    // Use the cropper
-    if (typeof openCropModal === 'function') {
-        openCropModal(filename, 'album', album);
-    } else {
-        customAlert("Cropper not available.", "Error");
-    }
-}
-
-// set file as profile picture
-async function setAsProfilePicture(filename) {
-    filename = decodeURIComponent(filename);
-    let person = null;
-    
-    // Try to guess person from URL
-    const match = window.location.pathname.match(/\/people\/(.+)/);
-    if (match) {
-        person = decodeURIComponent(match[1]);
-    } else {
-        person = await customPrompt("Enter person name to set this as profile picture for:");
-    }
-    
-    if (!person) return;
-
-    // Use the cropper
-    if (typeof openCropModal === 'function') {
-        openCropModal(filename, 'person', person);
-    } else {
-        customAlert("Cropper not available.", "Error");
-    }
-}
-
 // open file location
-function openDirectory(filename) {
-    filename = decodeURIComponent(filename);
-    fetch(`/open_directory?path=${encodeURIComponent(filename)}`, { method: "POST" })
+function openDirectory(media) {
+    fetch(`/open_directory?id=${media.id}`, { method: "POST" })
     .then(res => res.json())
     .then(data => {
         if (data.error) {
@@ -88,16 +54,15 @@ function openDirectory(filename) {
     }
     
   // Photos and videos that look like this one.
-  function handleViewSimilar(filename) {
-    window.location.href = `/similar?path=${encodeURIComponent(decodeURIComponent(filename))}`;
+  function handleViewSimilar(media) {
+    window.location.href = `/similar?id=${media.id}`;
   }
   
   
   // delete file
-  async function deleteFile(filename) {
-      filename = decodeURIComponent(filename);
-      if (!(await customConfirm(`Are you sure you want to delete "${filename}"?`))) return;
-      fetch(`/delete/${encodeURIComponent(filename)}`, { method: "DELETE" })
+  async function deleteFile(media) {
+      if (!(await customConfirm(`Are you sure you want to delete "${media.name}"?`))) return;
+      fetch(`/delete/${media.id}`, { method: "DELETE" })
       .then(res => res.json())
       .then(async data => {
           await customAlert(data.message || "File deleted");
@@ -106,14 +71,13 @@ function openDirectory(filename) {
     }
     
     // rename file
-    async function renameFile(filename) {
-        filename = decodeURIComponent(filename);
-        const newName = await customPrompt("Enter new filename (with extension):", filename);
-        if (!newName || newName === filename) return;
+    async function renameFile(media) {
+        const newName = await customPrompt("Enter new filename (with extension):", media.name);
+        if (!newName || newName === media.name) return;
         fetch(`/rename_file`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ old_name: filename, new_name: newName })
+            body: JSON.stringify({ id: media.id, new_name: newName })
         }).then(res => res.json()).then(async data => {
             if (data.error) return customAlert(data.error, "Error");
             await customAlert(data.message || "File renamed");
@@ -122,26 +86,48 @@ function openDirectory(filename) {
     }
     
 
-// The inside of a gallery tile: thumbnail, options button, and dropdown.
-// Built with DOM calls and closures, so a file name holding quotes or
-// markup is only ever data (never parsed as HTML or JavaScript).
-function fillThumb(thumb, normalizedPath, isVideo) {
-    const encodedPath = encodeURIComponent(normalizedPath);
+const THUMB_ACTIONS = [
+    ["Add to Album", addToAlbum],
+    ["Open Folder", openDirectory],
+    ["View Similar", handleViewSimilar],
+    ["Delete", deleteFile],
+    ["Rename", renameFile],
+];
+
+// A button in the menu of a tile that came with the page.
+function thumbAction(button, action) {
+    action(tileMedia(button.closest(".thumb")));
+}
+
+// One gallery tile. Built with DOM calls and closures, so a file name holding
+// quotes or markup is only ever data (never parsed as HTML or JavaScript).
+function buildThumb(media, options = {}) {
+    const stack = media.stack || [];
+    const thumb = document.createElement("div");
+    thumb.className = "thumb";
+    thumb.dataset.id = media.id;
+    thumb.dataset.name = media.name;
+    thumb.dataset.video = media.video;
+    thumb.dataset.stack = JSON.stringify(stack);
+    thumb.onclick = () => openMedia(media.id, media.video, options);
+
     const img = document.createElement("img");
     img.loading = "lazy";
-    if (isVideo) {
-        img.alt = "video";
-        img.src = `/video_thumb?path=${encodedPath}`;
-        img.onerror = () => { img.onerror = null; img.src = "/static/video-placeholder.png"; };
-    } else {
-        img.alt = "media";
-        img.src = `/image_thumb?path=${encodedPath}`;
-    }
+    img.alt = media.video ? "video" : "media";
+    img.src = previewUrl(media);
+    if (media.video) img.onerror = () => { img.onerror = null; img.src = "/static/video-placeholder.png"; };
     thumb.appendChild(img);
-    if (isVideo) {
+    if (media.video) {
         const badge = document.createElement("div");
         badge.className = "video-badge";
         badge.appendChild(materialIcon("play_circle", "16px"));
+        thumb.appendChild(badge);
+    }
+    if (stack.length) {
+        const badge = document.createElement("div");
+        badge.className = "stack-badge";
+        badge.title = `${stack.length + 1} photos stacked`;
+        badge.append(materialIcon("stacks", "16px"), String(stack.length + 1));
         thumb.appendChild(badge);
     }
     const overlay = document.createElement("div");
@@ -157,20 +143,14 @@ function fillThumb(thumb, normalizedPath, isVideo) {
     const dropdown = document.createElement("div");
     dropdown.className = "dropdown hidden";
     dropdown.onclick = (event) => event.stopPropagation();
-    const actions = [
-        ["Add to Album", addToAlbum],
-        ["Open Folder", openDirectory],
-        ["View Similar", handleViewSimilar],
-        ["Delete", deleteFile],
-        ["Rename", renameFile],
-    ];
-    for (const [label, action] of actions) {
+    for (const [label, action] of THUMB_ACTIONS) {
         const item = document.createElement("button");
         item.textContent = label;
-        item.onclick = () => action(encodedPath);
+        item.onclick = () => action(media);
         dropdown.appendChild(item);
     }
     thumb.appendChild(dropdown);
+    return thumb;
 }
 
 function materialIcon(name, size) {
@@ -203,17 +183,7 @@ function materialIcon(name, size) {
                 gallery = firstGroup.querySelector('.gallery');
             }
             
-            const normalizedPath = data.path.replace(/\\/g, '/'); // Ensure forward slashes for JS
-            const isVideo = /\.(mp4|mov|avi|mkv)$/i.test(normalizedPath);
-
-            const thumb = document.createElement("div");
-            thumb.className = "thumb";
-            thumb.dataset.path = normalizedPath;
-            thumb.dataset.stack = "[]";
-            // normalizedPath is already decoded, as showModal expects.
-            thumb.onclick = () => showModal(normalizedPath, isVideo);
-            fillThumb(thumb, normalizedPath, isVideo);
-            gallery.prepend(thumb); // Add new item to top
+            gallery.prepend(buildThumb(data));
     }
 };
 

@@ -14,7 +14,7 @@ import mimetypes
 from PIL import Image
 from PIL.ExifTags import TAGS
 from datetime import datetime
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from fastapi.staticfiles import StaticFiles
@@ -22,9 +22,9 @@ from fastapi.templating import Jinja2Templates
 from fastapi.responses import HTMLResponse, FileResponse, RedirectResponse, Response, JSONResponse
 from fastapi import FastAPI, File, UploadFile, Form, Request, WebSocket, WebSocketDisconnect, Query, HTTPException
 from starlette.background import BackgroundTasks
-from database import db
+from database import db, photos
 from utils import tag_policy
-from config import settings, save_settings, PEOPLE_DIR, PERMANENT_MEDIA_DIR, DB_PATH
+from config import settings, save_settings, PEOPLE_DIR, PERMANENT_MEDIA_DIR
 from utils.image import (UNSTORABLE_CHARACTERS, bare_label, ensure_people_folder, path_inside,
                          read_identity_embedding, safe_label, write_crop)
 import launcher
@@ -37,7 +37,7 @@ from analyzer.registry import models, faces_failure_message
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Run before startup
-    if not os.path.exists(DB_PATH):
+    if not os.path.exists(db.DB_PATH):
         print("[DB INIT] metadata.db not found. Creating...")
     db.init_db()  # Always safe to call
     if launcher.trying:
@@ -140,7 +140,6 @@ app.mount("/faces", StaticFiles(directory="data/people"), name="faces")
 
 # Configuration
 TEMP_UPLOAD_DIR = "./data/uploads_temp"
-PERMANENT_DIR = "./media"  # Replace with actual UNC or mount path
 THUMBNAIL_DIR = "./static/thumbs"
 
 # Setup static and templates
@@ -301,44 +300,43 @@ def _write_blacklist(names):
         json.dump(names, f)
 
 
-def _library_path(path):
-    """The absolute path of a file named relative to the library, or None when
-    it is outside. A leading slash and either kind of slash are accepted."""
-    if not isinstance(path, str):
-        return None
-    return path_inside(PERMANENT_MEDIA_DIR, path.replace("\\", "/").lstrip("/"))
+def _file_of(photo):
+    """The absolute path of a photo or video of the library, or None when its
+    file is not there."""
+    path = path_inside(PERMANENT_MEDIA_DIR, photo.path)
+    return path if path is not None and os.path.exists(path) else None
+
+
+def _photo_file(media_id):
+    """(photo, absolute path) for a photo number in an address."""
+    photo = photos.find(media_id)
+    path = _file_of(photo) if photo is not None else None
+    if path is None:
+        raise HTTPException(status_code=404, detail="This photo is not in the library.")
+    return photo, path
+
+
+async def _photo_named_in(data):
+    """(photo, None) for the `media_id` of a request body, or (None, error)."""
+    media_id = data.get("media_id") if isinstance(data, dict) else None
+    if type(media_id) is not int:
+        return None, JSONResponse({"error": "media_id must be a whole number"}, status_code=400)
+    photo = await asyncio.to_thread(photos.find, media_id)
+    if photo is None:
+        return None, JSONResponse({"error": "This photo is not in the library."}, status_code=404)
+    return photo, None
+
 
 @app.get("/media_proxy")
-def serve_media_proxy(path: str):
-    decoded_path = unquote(path)
-    normalized_path = os.path.normpath(decoded_path).replace("\\", "/").lstrip("/")
-
-    full_path = path_inside(PERMANENT_MEDIA_DIR, normalized_path)
-    print(f"[DEBUG] Requested path: '{path}', Decoded: '{decoded_path}', Normalized: '{normalized_path}', Full: '{full_path}'")
-
-    if full_path is None:
-        print(f"[SECURITY ALERT] Forbidden access to: '{normalized_path}'")
-        return Response(status_code=403, content="Forbidden")
-
-    if not os.path.exists(full_path):
-        print(f"[ERROR] File not found: '{full_path}'")
-        return Response(status_code=404, content="Not Found")
-
-    return FileResponse(full_path)
-
-@app.get("/media/{filename}")
-def serve_media(filename: str):
-    path = path_inside(PERMANENT_DIR, filename)
-    if path is None:
-        return Response(status_code=403, content="Forbidden")
+def serve_media_proxy(id: int):
+    _photo, path = _photo_file(id)
     return FileResponse(path)
 
-@app.get("/download/{filename}")
-def download_media(filename: str):
-    path = path_inside(PERMANENT_DIR, filename)
-    if path is None:
-        return Response(status_code=403, content="Forbidden")
-    return FileResponse(path, filename=filename, media_type='application/octet-stream')
+
+@app.get("/download/{media_id}")
+def download_media(media_id: int):
+    photo, path = _photo_file(media_id)
+    return FileResponse(path, filename=photo.name, media_type='application/octet-stream')
 
 @app.get("/search_lazy")
 def search_lazy(q: str = "", person: str = "", offset: int = 0, limit: int = 50):
@@ -663,29 +661,25 @@ async def edit_tag(request: Request):
     if not isinstance(data, dict):
         return JSONResponse({"error": "request body must be a JSON object"}, status_code=400)
 
-    media_path = data.get("media_path")
     action = data.get("action")
     tag = tag_policy.normalize_user_tag(data.get("tag"))
-
-    if not isinstance(media_path, str) or not media_path:
-        return JSONResponse({"error": "media_path must be a non-empty string"}, status_code=400)
     if tag is None or action not in db.TAG_ACTIONS:
         return JSONResponse(
             {
-                "error": f"media_path, a tag of 1 to {tag_policy.MAX_USER_TAG_LENGTH} characters with no comma, "
+                "error": f"a tag of 1 to {tag_policy.MAX_USER_TAG_LENGTH} characters with no comma, "
                          "and an action of add, remove, or confirm are required"
             },
             status_code=400,
         )
 
+    photo, error = await _photo_named_in(data)
+    if error:
+        return error
     try:
-        found = db.set_object_tag(media_path, tag, action)
+        await asyncio.to_thread(db.set_object_tag, photo.id, tag, action)
     except Exception as e:
-        print(f"[DB ERROR] Failed to {action} tag {tag!r} on {media_path!r}: {e}")
+        print(f"[DB ERROR] Failed to {action} tag {tag!r} on photo {photo.id}: {e}")
         return JSONResponse({"error": "internal error"}, status_code=500)
-
-    if not found:
-        return JSONResponse({"error": f"Media not found: {media_path}"}, status_code=404)
     return JSONResponse({"ok": True})
 
 def _is_json(request):
@@ -713,14 +707,11 @@ def _fits_sqlite(*ids):
 
 
 @app.get("/api/stack")
-async def get_stack(path: str = ""):
+def get_stack(id: int):
     from database import stack_store
 
-    def members():
-        media_id = db.media_id_for_path(path)
-        return stack_store.stack_paths(media_id) if media_id is not None else []
-
-    return JSONResponse({"members": await asyncio.to_thread(members)})
+    photo = photos.find(id)
+    return JSONResponse({"members": stack_store.stack_members(photo.id) if photo else []})
 
 
 async def _stack_action(request, action):
@@ -728,13 +719,10 @@ async def _stack_action(request, action):
     data, error = await _json_object(request)
     if error:
         return error
-    path = data.get("path")
-    if not isinstance(path, str) or not path:
-        return JSONResponse({"error": "path is required"}, status_code=400)
-    media_id = await asyncio.to_thread(db.media_id_for_path, path)
-    if media_id is None:
-        return JSONResponse({"error": "This photo is not in the library."}, status_code=404)
-    changed = await asyncio.to_thread(getattr(stack_store, action), media_id)
+    photo, error = await _photo_named_in(data)
+    if error:
+        return error
+    changed = await asyncio.to_thread(getattr(stack_store, action), photo.id)
     return JSONResponse({"ok": True, "changed": bool(changed)})
 
 
@@ -754,18 +742,17 @@ async def stack_these(request: Request):
     data, error = await _json_object(request)
     if error:
         return error
-    paths = data.get("paths")
-    if not isinstance(paths, list) or not all(isinstance(p, str) and p for p in paths):
-        return JSONResponse({"error": "paths must be a list of photo paths"}, status_code=400)
-    unique = list(dict.fromkeys(paths))
+    ids = data.get("ids")
+    if not isinstance(ids, list) or not all(type(i) is int for i in ids):
+        return JSONResponse({"error": "ids must be a list of photo numbers"}, status_code=400)
+    unique = list(dict.fromkeys(ids))
     if len(unique) < 2:
         return JSONResponse({"error": "Pick at least two photos to stack."}, status_code=400)
 
     def run():
-        ids = [db.media_id_for_path(p) for p in unique]
-        if any(i is None for i in ids):
+        if any(photos.find(i) is None for i in unique):
             raise ValueError("One of these photos is no longer in the library.")
-        stack_store.stack_together(ids)
+        stack_store.stack_together(unique)
 
     try:
         await asyncio.to_thread(run)
@@ -871,7 +858,7 @@ async def add_custom_tag_example(request: Request):
     data, error = await _json_object(request)
     if error:
         return error
-    media_path, box = data.get("media_path"), data.get("box")
+    box = data.get("box")
     # "name" may hold several names separated by commas; "names" is a list.
     if "names" in data:
         names = data["names"]
@@ -879,13 +866,15 @@ async def add_custom_tag_example(request: Request):
     else:
         names = data.get("name")
         names_ok = isinstance(names, str)
-    if (not isinstance(media_path, str) or not names_ok or not isinstance(box, list)
-            or len(box) != 4
+    if (not names_ok or not isinstance(box, list) or len(box) != 4
             or not all(isinstance(c, (int, float)) and not isinstance(c, bool) and math.isfinite(c) for c in box)):
-        return JSONResponse({"error": "media_path, a name (or a names list), and a box of four finite numbers "
+        return JSONResponse({"error": "a name (or a names list) and a box of four finite numbers "
                                       "are required"}, status_code=400)
+    photo, error = await _photo_named_in(data)
+    if error:
+        return error
     try:
-        added = await asyncio.to_thread(custom_tags.add_examples, names, media_path, box)
+        added = await asyncio.to_thread(custom_tags.add_examples, names, photo.id, box)
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
     except LookupError as e:
@@ -913,24 +902,23 @@ def tag_names(prefix: str = ""):
 @app.post("/correct_face_instance")
 async def correct_face_instance(request: Request):
     data = await request.json()
-    media_path = data.get("media_path")
     new_name = data.get("new_name")
     old_name = data.get("old_name")
     box = data.get("box") # [x1, y1, x2, y2]
 
-    if not media_path or not new_name or not box:
+    if not new_name or not box:
         return JSONResponse({"error": "Missing parameters"}, status_code=400)
     try:
         new_name = safe_label(new_name)
     except ValueError:
         return _unusable_name(new_name)
-    full_path = _library_path(media_path)
-    if full_path is None:
-        return JSONResponse({"error": "This photo is not in the library."}, status_code=400)
+    photo, error = await _photo_named_in(data)
+    if error:
+        return error
 
     # 1. Update Database
     try:
-        db.correct_face_tag(media_path, old_name, new_name, box)
+        await asyncio.to_thread(db.correct_face_tag, photo.id, old_name, new_name, box)
     except Exception as e:
         print(f"[DB ERROR] Failed to correct face tag: {e}")
         return JSONResponse({"error": str(e)}, status_code=500)
@@ -943,7 +931,7 @@ async def correct_face_instance(request: Request):
         # The decode and crop happen on the worker thread as well, since
         # a full-resolution photo can cost 100 to 400ms to decode.
         learned, _ = await asyncio.to_thread(
-            _learn_on_worker, new_name, full_path, box, check_image=True
+            _learn_on_worker, new_name, _file_of(photo) or "", box, check_image=True
         )
         if not learned:
             # The correction is already saved; only the training step was skipped,
@@ -962,27 +950,27 @@ async def correct_face_instance(request: Request):
 @app.post("/manual_add_face")
 async def manual_add_face(request: Request):
     data = await request.json()
-    media_path = data.get("media_path")
     name = data.get("name")
     box = data.get("box") # [x1, y1, x2, y2]
 
-    if not media_path or not name or not box:
+    if not name or not box:
         return JSONResponse({"error": "Missing parameters"}, status_code=400)
     try:
         name = safe_label(name)
     except ValueError:
         return _unusable_name(name)
-    full_path = _library_path(media_path)
-    if full_path is None:
-        return JSONResponse({"error": "This photo is not in the library."}, status_code=400)
+    photo, error = await _photo_named_in(data)
+    if error:
+        return error
 
     try:
-        if not os.path.exists(full_path):
+        full_path = _file_of(photo)
+        if full_path is None:
             raise FileNotFoundError("Image not found on disk")
         
         # 1. Update Database with new Face
         # add_manual_face inserts one face entry without running a full scan
-        db.add_manual_face(media_path, name, box)
+        await asyncio.to_thread(db.add_manual_face, photo.id, name, box)
 
         # 2. Extract Crop for Training and Train Model
         # learn_face saves its own reference crop plus a matching .npy
@@ -1042,15 +1030,15 @@ async def not_a_face(request: Request):
     from analyzer.identities import UNNAMED_LABEL_PATTERN
 
     data = await request.json()
-    media_path = data.get("media_path")
     box = data.get("box") # [x1, y1, x2, y2]
 
-    if not media_path or not _is_box(box):
+    if not _is_box(box):
         return JSONResponse({"error": "Missing parameters"}, status_code=400)
-    if _library_path(media_path) is None:
-        return JSONResponse({"error": "This photo is not in the library."}, status_code=400)
+    photo, error = await _photo_named_in(data)
+    if error:
+        return error
 
-    unseen = db.reject_face(media_path.replace("\\", "/").lstrip("/"), box)
+    unseen = await asyncio.to_thread(db.reject_face, photo.id, box)
     if unseen is None:
         return JSONResponse({"error": "This face is no longer on the photo."}, status_code=404)
 
@@ -1087,25 +1075,11 @@ def safe_exif_value(value):
         except:
             return None
 
-@app.get("/metadata/{filename:path}")
-def get_full_metadata(filename: str):
-    from config import PERMANENT_MEDIA_DIR
-    from database import db
-    from PIL import Image
-    from PIL.ExifTags import TAGS
-    import mimetypes, os, sqlite3
-    from urllib.parse import unquote
-
+@app.get("/metadata/{media_id}")
+def get_full_metadata(media_id: int):
+    photo, abs_path = _photo_file(media_id)
     try:
-        filename = unquote(filename)
-        rel_path = os.path.normpath(filename).replace("\\", "/").lstrip("/")
-        abs_path = path_inside(PERMANENT_MEDIA_DIR, rel_path)
-
-        if abs_path is None or not os.path.exists(abs_path):
-            print(f"[METADATA ERROR] File not found or access denied: {rel_path}")
-            return JSONResponse({"error": f"File not found or access denied: {filename}"}, status_code=404)
-
-        result = {"filename": rel_path}
+        result = {"id": photo.id, "filename": photo.path}
 
         # 1. File system metadata
         try:
@@ -1117,30 +1091,17 @@ def get_full_metadata(filename: str):
             print(f"[METADATA WARN] Failed to get file stats: {e}")
 
         # 2. DB metadata (faces, objects, scenes, etc.)
-        # DB stores relative paths like 'folder/file.jpg'. Ensure slashes match.
-        db_path_query = rel_path.replace("\\", "/")
         try:
-            db_data = db.get_metadata(db_path_query)
+            db_data = db.get_metadata(photo.id)
             if db_data:
                 result["suggestions"] = db_data.pop("suggestions", [])
                 result["tags"] = db_data
-            else:
-                 print(f"[METADATA INFO] No DB tags found for {db_path_query}")
         except Exception as e:
             print(f"[METADATA WARN] DB query failed: {e}")
 
         # GPS from DB
         try:
-            conn = sqlite3.connect(DB_PATH)
-            cursor = conn.cursor()
-            cursor.execute("""
-                SELECT GPS.Latitude, GPS.Longitude
-                FROM Media
-                JOIN GPS ON Media.ID = GPS.Media_ID_FKey
-                WHERE Media.Path = ?
-            """, (db_path_query,))
-            gps_row = cursor.fetchone()
-            conn.close()
+            gps_row = db.gps_of(photo.id)
 
             if gps_row:
                 result["gps"] = {
@@ -1185,101 +1146,53 @@ def get_full_metadata(filename: str):
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
-@app.delete("/delete/{filename}")
-def delete_file(filename: str):
-    from config import PERMANENT_MEDIA_DIR, PEOPLE_DIR
-    import os
-
-    media_root = os.path.abspath(PERMANENT_MEDIA_DIR)
-    abs_path = os.path.abspath(os.path.join(PERMANENT_MEDIA_DIR, filename))
-    try:
-        contained = os.path.commonpath([abs_path, media_root]) == media_root
-    except ValueError:
-        contained = False  # different drives on Windows, so it cannot be under the root
-    if not contained:
-        return JSONResponse({"error": "Invalid path"}, status_code=400)
-
-    thumb_dir = os.path.abspath(os.path.join("static", "thumbs"))
-    thumb_path = os.path.abspath(os.path.join(thumb_dir, f"{os.path.splitext(filename)[0]}.jpg"))
-    try:
-        thumb_contained = os.path.commonpath([thumb_path, thumb_dir]) == thumb_dir
-    except ValueError:
-        thumb_contained = False
-    if not thumb_contained:
-        return JSONResponse({"error": "Invalid path"}, status_code=400)
-
-    if os.path.exists(abs_path):
-        os.remove(abs_path)
-        db.delete_metadata(filename)
-        if os.path.exists(thumb_path):
-            os.remove(thumb_path)
-        return JSONResponse({"message": f"{filename} deleted."})
-    return JSONResponse({"error": "File not found"}, status_code=404)
+@app.delete("/delete/{media_id}")
+def delete_file(media_id: int):
+    photo, path = _photo_file(media_id)
+    os.remove(path)
+    db.delete_metadata(photo.path)
+    return JSONResponse({"message": f"{photo.name} deleted."})
 
 
 @app.post("/rename_file")
 async def rename_file(request: Request):
-    import sqlite3
     data = await request.json()
-    old_name = data.get("old_name")
+    photo, error = await _photo_named_in({"media_id": data.get("id")})
+    if error:
+        return error
     new_name = data.get("new_name")
-
-    if not old_name or not new_name:
+    if not isinstance(new_name, str) or not new_name:
         return JSONResponse({"error": "Missing parameters"}, status_code=400)
 
-    old_path = path_inside(PERMANENT_DIR, old_name)
-    new_path = path_inside(PERMANENT_DIR, new_name)
-    if old_path is None or new_path is None:
+    old_path = _file_of(photo)
+    if old_path is None:
+        return JSONResponse({"error": "Original file not found"}, status_code=404)
+    folder = os.path.dirname(old_path)
+    new_path = path_inside(folder, new_name)
+    if new_path is None or os.path.dirname(new_path) != folder:
         return JSONResponse({"error": "Invalid path"}, status_code=400)
 
     # Otherwise a web page uploaded as a photo could be turned back into one.
     same_kind = os.path.splitext(old_path)[1].lower() == os.path.splitext(new_path)[1].lower()
     if not same_kind and not is_supported_media(new_path):
         return JSONResponse({"error": "The new name must end like a photo or video, such as .jpg."}, status_code=400)
-
-    if not os.path.exists(old_path):
-        return JSONResponse({"error": "Original file not found"}, status_code=404)
-
     if os.path.exists(new_path):
         return JSONResponse({"error": "Target name already exists"}, status_code=400)
 
-    # Rename file
     os.rename(old_path, new_path)
-
-    # Rename associated thumbnail
-    old_thumb = os.path.join(THUMBNAIL_DIR, f"{os.path.splitext(old_name)[0]}.jpg")
-    new_thumb = os.path.join(THUMBNAIL_DIR, f"{os.path.splitext(new_name)[0]}.jpg")
-    if os.path.exists(old_thumb):
-        os.rename(old_thumb, new_thumb)
-
-    # Update database row to match new file path
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("UPDATE Media SET Path = ? WHERE Path = ?", (new_name, old_name))
-    conn.commit()
-    conn.close()
-
-    return JSONResponse({"message": f"{old_name} renamed to {new_name}"})
+    conn = db._connect()
+    try:
+        conn.execute("UPDATE Media SET Path = ? WHERE ID = ?", (db.to_media_relative(new_path), photo.id))
+        conn.commit()
+    finally:
+        conn.close()
+    return JSONResponse({"message": f"{photo.name} renamed to {os.path.basename(new_path)}"})
 
 @app.post("/open_directory")
-def open_directory(path: str):
+def open_directory(id: int):
     import subprocess
-    import os
-    from config import PERMANENT_MEDIA_DIR
-    from urllib.parse import unquote
 
-    # Decode and normalize path relative to media directory
-    decoded_path = unquote(path)
-    rel_path = os.path.normpath(decoded_path).replace("\\", "/").lstrip("/")
-    abs_path = path_inside(PERMANENT_MEDIA_DIR, rel_path)
-
-    # Security check: ensure we are inside the media directory
-    if abs_path is None:
-        return JSONResponse({"error": "Forbidden path"}, status_code=403)
-
-    if not os.path.exists(abs_path):
-        return JSONResponse({"error": f"Path not found: {abs_path}"}, status_code=404)
-
+    _photo, abs_path = _photo_file(id)
     try:
         if os.name == "nt":
             subprocess.Popen(["explorer", "/select,", abs_path])
@@ -1295,9 +1208,9 @@ def open_directory(path: str):
         return JSONResponse({"error": str(e)}, status_code=500)
     
 @app.get("/similar", response_class=HTMLResponse)
-async def similar_page(request: Request, path: str = ""):
+async def similar_page(request: Request, id: int = 0):
     from backend import similar
-    status, groups = await asyncio.to_thread(similar.similar_page, path)
+    status, groups = await asyncio.to_thread(similar.similar_page, id)
     return templates.TemplateResponse(request, "results.html", {
         "request": request,
         "grouped_results": groups,
@@ -1308,9 +1221,9 @@ async def similar_page(request: Request, path: str = ""):
 
 
 @app.get("/similar_lazy")
-async def similar_lazy(path: str = "", offset: int = 0, limit: int = 50):
+async def similar_lazy(id: int = 0, offset: int = 0, limit: int = 50):
     from backend import similar
-    return JSONResponse(content=await asyncio.to_thread(similar.similar_lazy, path, offset, limit))
+    return JSONResponse(content=await asyncio.to_thread(similar.similar_lazy, id, offset, limit))
 
 
 @app.websocket("/ws/updates")
@@ -1333,8 +1246,8 @@ async def media_updates_socket(websocket: WebSocket):
 def build_media_message(path):
     """Websocket payload for a newly available media file.
 
-    Returns None when the path escapes PERMANENT_MEDIA_DIR or does not exist,
-    so callers never broadcast something a client cannot fetch.
+    Returns None for a path outside the media folder, without a file, or not
+    in the library, so callers never broadcast something a client cannot fetch.
     """
     abs_path = os.path.abspath(path)
 
@@ -1350,15 +1263,18 @@ def build_media_message(path):
         print(f"[SECURITY] Refusing to broadcast unsafe path: {rel_path}")
         return None
 
-    return {"type": "new_media", "path": rel_path}
+    photo = photos.find(db.media_id_for_path(abs_path))
+    if photo is None:
+        return None
+    return {"type": "new_media", "id": photo.id, "name": photo.name, "video": photo.video}
 
 
 async def broadcast_new_media(path):
-    message = build_media_message(path)
+    message = await asyncio.to_thread(build_media_message, path)
     if message is None:
         return
 
-    print(f"[BROADCAST] New file available: {message['path']}")
+    print(f"[BROADCAST] New file available: {message['name']}")
     payload = json.dumps(message)
 
     for ws in list(active_connections):
@@ -1394,10 +1310,6 @@ async def blacklist_person(request: Request):
 
 @app.get("/person_details/{name}")
 def person_details(name: str):
-    import sqlite3
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-
     paths = db.search_faces_only(name)
     if not paths:
         return JSONResponse({"error": f"No media for {name}"}, status_code=404)
@@ -1407,9 +1319,6 @@ def person_details(name: str):
 
     sizes = []
     timestamps = []
-
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
 
     for p in paths:
         abs_path = os.path.join(PERMANENT_MEDIA_DIR, p)
@@ -1511,14 +1420,15 @@ async def merge_people(request: Request):
 @app.post("/add_to_album")
 async def add_to_album(request: Request):
     data = await request.json()
-    filename = data.get("filename")
     album = data.get("album")
-
-    if not filename or not album:
+    if not album:
         return JSONResponse({"error": "Missing fields"}, status_code=400)
+    photo, error = await _photo_named_in(data)
+    if error:
+        return error
 
     db.create_album(album)  # Create album if it doesn't exist
-    db.add_media_to_album(album, filename)  # Associate the file with the album
+    db.add_media_to_album(album, photo.id)  # Associate the file with the album
 
     return JSONResponse({"message": f"Added to album: {album}"})
 
@@ -1526,28 +1436,29 @@ async def add_to_album(request: Request):
 async def set_album_cover(request: Request):
     data = await request.json()
     album = data.get("album")
-    filename = data.get("filename")
-    if not album or not filename:
+    if not album:
         return JSONResponse({"error": "Missing parameters"}, status_code=400)
-    db.set_album_cover(album, filename)
+    photo, error = await _photo_named_in(data)
+    if error:
+        return error
+    db.set_album_cover(album, photo.id)
     return JSONResponse({"message": f"Album cover set for {album}"})
 
 @app.post("/set_profile_picture")
 async def set_profile_picture(request: Request):
     data = await request.json()
     person = data.get("person")
-    filename = data.get("filename")
-    if not person or not filename:
+    if not person:
         return JSONResponse({"error": "Missing parameters"}, status_code=400)
-    db.set_person_profile_picture(person, filename)
+    photo, error = await _photo_named_in(data)
+    if error:
+        return error
+    db.set_person_profile_picture(person, photo.id)
     return JSONResponse({"message": f"Profile picture set for {person}"})
 
 @app.delete("/delete_album/{album_id}")
 def delete_album(album_id: int):
-    import sqlite3
-    from config import DB_PATH
-
-    conn = sqlite3.connect(DB_PATH)
+    conn = db._connect()
     cursor = conn.cursor()
 
     # Remove all associated media first
@@ -1596,12 +1507,15 @@ async def combine_albums(request: Request):
     return JSONResponse({"message": f"Combined into {new_name}"})
 
 @app.post("/api/save_avatar")
-async def save_avatar(
+def save_avatar(
     file: UploadFile = File(...),
     type: str = Form(...),
     target: str = Form(...),
-    original_path: str = Form(...)
+    original_id: int = Form(...)
 ):
+    if photos.find(original_id) is None:
+        return JSONResponse({"error": "This photo is not in the library."}, status_code=404)
+
     # Save the cropped image
     if type == "person":
         try:
@@ -1614,12 +1528,11 @@ async def save_avatar(
             shutil.copyfileobj(file.file, buffer)
         
         # Link this media item as the official profile source in DB
-        db.set_person_profile_picture(target, original_path)
+        db.set_person_profile_picture(target, original_id)
         
     elif type == "album":
         # For albums, we'll store the cover in thumbs but also record the source
-        import sqlite3
-        conn = sqlite3.connect(DB_PATH)
+        conn = db._connect()
         cursor = conn.cursor()
         cursor.execute("SELECT ID FROM Album WHERE Name = ?", (target,))
         row = cursor.fetchone()
@@ -1630,7 +1543,7 @@ async def save_avatar(
             with open(save_path, "wb") as buffer:
                 shutil.copyfileobj(file.file, buffer)
             
-            db.set_album_cover(target, original_path)
+            db.set_album_cover(target, original_id)
         conn.close()
 
     return {"message": "Success"}
@@ -1646,8 +1559,7 @@ def get_person_avatar(name: str):
 
 @app.get("/search_area", response_class=HTMLResponse)
 def search_area(request: Request, lat: float = Query(...), lng: float = Query(...), radius: float = Query(5.0)):
-    paths = db.search_by_location(lat, lng, radius_km=radius)
-    grouped = gallery.nearby_groups(paths)
+    grouped = gallery.nearby_groups(db.search_by_location(lat, lng, radius_km=radius))
     return templates.TemplateResponse(request, "results.html", {
         "request": request,
         "grouped_results": grouped
@@ -1681,32 +1593,23 @@ def generate_image_thumbnail(image_path, size=(320, 240)):
         return None
 
 @app.get("/image_thumb")
-def get_image_thumbnail(path: str):
+def get_image_thumbnail(id: int):
     import io
     from fastapi.responses import FileResponse
     from config import PERMANENT_MEDIA_DIR, THUMBNAIL_DIR
     from utils.image import generate_image_thumbnail
     import hashlib
 
-    # Validate path
-    decoded = unquote(path)
-    rel_path = os.path.normpath(decoded).replace("\\", "/").lstrip("/")
-    full_path = path_inside(PERMANENT_MEDIA_DIR, rel_path)
-    if full_path is None:
-        return JSONResponse({"error": "Invalid path"}, status_code=403)
-    
+    photo, full_path = _photo_file(id)
+
     # Calculate cache path
-    # Use a hash of the relative path to avoid issues with deep directories or special chars
-    path_hash = hashlib.md5(rel_path.encode('utf-8')).hexdigest()
+    path_hash = hashlib.md5(photo.path.encode('utf-8')).hexdigest()
     cache_filename = f"{path_hash}.jpg"
     cache_path = os.path.join(THUMBNAIL_DIR, "images", cache_filename)
 
     # Return cached if exists
     if os.path.exists(cache_path):
         return FileResponse(cache_path)
-
-    if not os.path.exists(full_path):
-        return JSONResponse({"error": "File not found"}, status_code=404)
 
     # Generate and save
     thumb = generate_image_thumbnail(full_path, output_path=cache_path)
@@ -1716,31 +1619,23 @@ def get_image_thumbnail(path: str):
     return FileResponse(cache_path)
 
 @app.get("/video_thumb")
-def get_video_thumbnail(path: str):
+def get_video_thumbnail(id: int):
     import io
     from fastapi.responses import FileResponse
     from config import PERMANENT_MEDIA_DIR, THUMBNAIL_DIR
     from utils.image import extract_video_thumbnail
     import hashlib
 
-    # Validate path
-    decoded = unquote(path)
-    rel_path = os.path.normpath(decoded).replace("\\", "/").lstrip("/")
-    full_path = path_inside(PERMANENT_MEDIA_DIR, rel_path)
-    if full_path is None:
-        return JSONResponse({"error": "Invalid path"}, status_code=403)
+    photo, full_path = _photo_file(id)
 
     # Calculate cache path
-    path_hash = hashlib.md5(rel_path.encode('utf-8')).hexdigest()
+    path_hash = hashlib.md5(photo.path.encode('utf-8')).hexdigest()
     cache_filename = f"{path_hash}.jpg"
     cache_path = os.path.join(THUMBNAIL_DIR, "videos", cache_filename)
 
     # Return cached if exists
     if os.path.exists(cache_path):
         return FileResponse(cache_path)
-
-    if not os.path.exists(full_path):
-        return JSONResponse({"error": "File not found"}, status_code=404)
 
     # Generate and save
     thumb = extract_video_thumbnail(full_path, output_path=cache_path)
@@ -1749,10 +1644,3 @@ def get_video_thumbnail(path: str):
         return JSONResponse({"error": "Thumbnail generation failed"}, status_code=500)
 
     return FileResponse(cache_path)
-
-def normalize_rel_path(path: str) -> str:
-    decoded = unquote(path)
-    rel = os.path.normpath(decoded).replace("\\", "/")
-    if ".." in rel or rel.startswith("/"):
-        raise HTTPException(status_code=403, detail="Forbidden path")
-    return rel

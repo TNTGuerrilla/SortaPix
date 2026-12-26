@@ -2,6 +2,7 @@ import os
 import json
 import sqlite3
 import numpy as np
+from analyzer.media_frames import is_video_path
 from config import DB_PATH, PEOPLE_DIR, PERMANENT_MEDIA_DIR
 from utils import tag_policy, text_words
 
@@ -784,25 +785,19 @@ def search_faces_only(query, limit=100, offset=0):
     conn.close()
     return results
 
-def get_metadata(filename):
-    """
-    Get metadata for a file by querying normalized tables.
-    """
+def _media_exists(cursor, media_id):
+    return cursor.execute("SELECT 1 FROM Media WHERE ID = ?", (media_id,)).fetchone() is not None
+
+
+def get_metadata(media_id):
+    """The tags and faces of one photo or video, or None when it is not in
+    the library."""
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
 
-    # 1. Get Media ID
-    # Ensure consistent path usage (relative, forward slashes)
-    rel_path = filename.replace("\\", "/")
-    cursor.execute("SELECT ID FROM Media WHERE Path = ?", (rel_path,))
-    row = cursor.fetchone()
-    
-    if not row:
+    if not _media_exists(cursor, media_id):
         conn.close()
-        print(f"[DB] No media found for path: {rel_path}")
         return None
-    
-    media_id = row[0]
 
     # Specific fetch for faces with boxes
     cursor.execute("""
@@ -933,36 +928,31 @@ def create_album(name):
     conn.commit()
     conn.close()
 
-def add_media_to_album(album, path):
-    path = path.replace("\\", "/")
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    cursor.execute("SELECT ID FROM Album WHERE Name = ?", (album,))
-    result = cursor.fetchone()
-    if result:
-        album_id = result[0]
-        # Get Media ID
-        cursor.execute("SELECT ID FROM Media WHERE Path = ?", (path,))
-        media_row = cursor.fetchone()
-        if media_row:
-            media_id = media_row[0]
-            cursor.execute("INSERT OR IGNORE INTO AlbumXREFMedia (Album_ID_FKey, Media_ID_FKey) VALUES (?, ?)", (album_id, media_id))
-    conn.commit()
-    conn.close()
+def add_media_to_album(album, media_id):
+    conn = _connect()
+    try:
+        conn.execute("""
+            INSERT INTO AlbumXREFMedia (Album_ID_FKey, Media_ID_FKey)
+            SELECT Album.ID, Media.ID FROM Album, Media
+            WHERE Album.Name = ? AND Media.ID = ? AND NOT EXISTS (
+                SELECT 1 FROM AlbumXREFMedia X WHERE X.Album_ID_FKey = Album.ID AND X.Media_ID_FKey = Media.ID)
+        """, (album, media_id))
+        conn.commit()
+    finally:
+        conn.close()
 
 def get_albums():
     from utils.image import generate_album_preview
     result = []
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
-    cursor.execute("SELECT Album.ID, Album.Name, Media.Path FROM Album LEFT JOIN Media ON Album.Cover_Media_ID_FKey = Media.ID")
+    cursor.execute("SELECT ID, Name, Cover_Media_ID_FKey FROM Album")
     albums = cursor.fetchall()
 
-    for album_id, name, cover_path in albums:
-        if cover_path:
+    for album_id, name, cover_id in albums:
+        if cover_id:
             # Use custom cover
-            cover_path_normalized = cover_path.replace('\\', '/')
-            thumb_path = f"/image_thumb?path={cover_path_normalized}"
+            thumb_path = f"/image_thumb?id={cover_id}"
         else:
             # Generate preview from first 4 items
             cursor.execute("""
@@ -999,40 +989,28 @@ def get_album_name(album_id):
         conn.close()
     return row[0] if row else None
 
-def set_album_cover(album_name, media_path):
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    
-    # Get Media ID
-    cursor.execute("SELECT ID FROM Media WHERE Path = ?", (media_path.replace("\\", "/"),))
-    media = cursor.fetchone()
-    
-    if media:
-        cursor.execute("UPDATE Album SET Cover_Media_ID_FKey = ? WHERE Name = ?", (media[0], album_name))
-        
-    conn.commit()
-    conn.close()
+def set_album_cover(album_name, media_id):
+    conn = _connect()
+    try:
+        conn.execute("UPDATE Album SET Cover_Media_ID_FKey = ? WHERE Name = ?", (media_id, album_name))
+        conn.commit()
+    finally:
+        conn.close()
 
-def set_person_profile_picture(person_name, media_path):
-    conn = sqlite3.connect(DB_PATH)
-    cursor = conn.cursor()
-    
-    # Get Media ID
-    cursor.execute("SELECT ID FROM Media WHERE Path = ?", (media_path.replace("\\", "/"),))
-    media = cursor.fetchone()
-    
-    if media:
-        cursor.execute("UPDATE Person SET Profile_Media_ID_FKey = ? WHERE Description = ?", (media[0], person_name))
-        
-    conn.commit()
-    conn.close()
+def set_person_profile_picture(person_name, media_id):
+    conn = _connect()
+    try:
+        conn.execute("UPDATE Person SET Profile_Media_ID_FKey = ? WHERE Description = ?", (media_id, person_name))
+        conn.commit()
+    finally:
+        conn.close()
 
 def get_all_gps_locations():
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
 
     cursor.execute("""
-        SELECT Media.Path, GPS.Latitude, GPS.Longitude, Media.Modified
+        SELECT Media.ID, Media.Path, GPS.Latitude, GPS.Longitude, Media.Modified
         FROM Media
         JOIN GPS ON Media.ID = GPS.Media_ID_FKey
         WHERE GPS.Latitude IS NOT NULL AND GPS.Longitude IS NOT NULL
@@ -1044,10 +1022,11 @@ def get_all_gps_locations():
 
     return sorted([
         {
-            "path": row[0],
-            "lat": row[1],
-            "lng": row[2],
-            "modified": row[3]
+            "id": row[0],
+            "video": is_video_path(row[1]),
+            "lat": row[2],
+            "lng": row[3],
+            "modified": row[4]
         } for row in results
     ], key=lambda x: x["modified"], reverse=True)
 def convert_to_degrees(value):
@@ -1126,6 +1105,15 @@ def extract_gps(gps_info):
         print(f"[GPS] Extraction error: {e}")
         return None
     
+def gps_of(media_id):
+    """(latitude, longitude) of one photo or video, or None."""
+    conn = _connect()
+    try:
+        return conn.execute("SELECT Latitude, Longitude FROM GPS WHERE Media_ID_FKey = ?", (media_id,)).fetchone()
+    finally:
+        conn.close()
+
+
 def search_by_location(lat, lng, radius_km=5.0):
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
@@ -1137,7 +1125,7 @@ def search_by_location(lat, lng, radius_km=5.0):
     max_lng = lng + delta_deg
 
     cursor.execute("""
-        SELECT Media.Path, GPS.Latitude, GPS.Longitude
+        SELECT Media.ID, GPS.Latitude, GPS.Longitude
         FROM Media
         JOIN GPS ON Media.ID = GPS.Media_ID_FKey
         WHERE GPS.Latitude BETWEEN ? AND ? AND GPS.Longitude BETWEEN ? AND ?
@@ -1275,7 +1263,7 @@ def combine_albums(album1_name, album2_name, new_album_name):
     conn.commit()
     conn.close()
 
-def correct_face_tag(media_path, old_name, new_name, box):
+def correct_face_tag(media_id, old_name, new_name, box):
     """
     Updates the person assignment for a specific face in a media file.
     Creates the new person if they don't exist.
@@ -1284,21 +1272,16 @@ def correct_face_tag(media_path, old_name, new_name, box):
     cursor = conn.cursor()
     cursor.execute("PRAGMA foreign_keys = ON;")
 
-    # 1. Get Media ID
-    rel_path = media_path.replace("\\", "/")
-    cursor.execute("SELECT ID FROM Media WHERE Path = ?", (rel_path,))
-    media_row = cursor.fetchone()
-    if not media_row:
+    if not _media_exists(cursor, media_id):
         conn.close()
-        raise ValueError(f"Media not found: {media_path}")
-    media_id = media_row[0]
+        raise ValueError(f"Media not found: {media_id}")
 
-    # 2. Get/Create New Person ID
+    # 1. Get/Create New Person ID
     cursor.execute("INSERT OR IGNORE INTO Person (Description) VALUES (?)", (new_name,))
     cursor.execute("SELECT ID FROM Person WHERE Description = ?", (new_name,))
     new_person_id = cursor.fetchone()[0]
 
-    # 3. Find the specific row in MediaXREFPerson
+    # 2. Find the specific row in MediaXREFPerson
     # If old_name is provided, use it to narrow down.
     # If box is provided, use it to be precise.
     
@@ -1329,7 +1312,7 @@ def correct_face_tag(media_path, old_name, new_name, box):
     conn.commit()
     conn.close()
 
-def add_manual_face(media_path, name, box):
+def add_manual_face(media_id, name, box):
     """
     Manually inserts a face record for a media file.
     Useful for pets or missed detections.
@@ -1338,21 +1321,16 @@ def add_manual_face(media_path, name, box):
     cursor = conn.cursor()
     cursor.execute("PRAGMA foreign_keys = ON;")
 
-    # 1. Get Media ID
-    rel_path = media_path.replace("\\", "/")
-    cursor.execute("SELECT ID FROM Media WHERE Path = ?", (rel_path,))
-    media_row = cursor.fetchone()
-    if not media_row:
+    if not _media_exists(cursor, media_id):
         conn.close()
-        raise ValueError(f"Media not found: {media_path}")
-    media_id = media_row[0]
+        raise ValueError(f"Media not found: {media_id}")
 
-    # 2. Get/Create Person ID
+    # 1. Get/Create Person ID
     cursor.execute("INSERT OR IGNORE INTO Person (Description) VALUES (?)", (name,))
     cursor.execute("SELECT ID FROM Person WHERE Description = ?", (name,))
     person_id = cursor.fetchone()[0]
 
-    # 3. Insert Face Record
+    # 2. Insert Face Record
     # We set Confidence to 1.0 because a human manually added it
     x1, y1, x2, y2 = [int(c) for c in box]
     cursor.execute("""
@@ -1384,7 +1362,7 @@ def rejected_face_boxes(media_path):
         conn.close()
 
 
-def reject_face(media_path, box):
+def reject_face(media_id, box):
     """Remove the face saved at exactly this box in one photo, and remember
     the box so that analyzing the photo again does not bring it back.
 
@@ -1398,10 +1376,9 @@ def reject_face(media_path, box):
         faces = cursor.execute("""
             SELECT X.ID, X.Media_ID_FKey, P.ID, P.Description
             FROM MediaXREFPerson X
-            JOIN Media M ON M.ID = X.Media_ID_FKey
             JOIN Person P ON P.ID = X.Person_ID_FKey
-            WHERE M.Path = ? AND X.Box_X1 = ? AND X.Box_Y1 = ? AND X.Box_X2 = ? AND X.Box_Y2 = ?
-        """, (to_media_relative(media_path), *box)).fetchall()
+            WHERE X.Media_ID_FKey = ? AND X.Box_X1 = ? AND X.Box_Y1 = ? AND X.Box_X2 = ? AND X.Box_Y2 = ?
+        """, (media_id, *box)).fetchall()
         if not faces:
             return None
 
@@ -1473,7 +1450,7 @@ def _upsert_user_object_tag(cursor, media_id, tag):
     """, (media_id, tag_id))
 
 
-def set_object_tag(media_path, tag, action):
+def set_object_tag(media_id, tag, action):
     """Apply one user edit to one object tag on one photo.
 
     add: the tag is set to Source 'user', Confidence 1.0, Model NULL, whether
@@ -1496,11 +1473,8 @@ def set_object_tag(media_path, tag, action):
     cursor = conn.cursor()
     cursor.execute("PRAGMA foreign_keys = ON;")
     try:
-        cursor.execute("SELECT ID FROM Media WHERE Path = ?", (to_media_relative(media_path),))
-        row = cursor.fetchone()
-        if not row:
+        if not _media_exists(cursor, media_id):
             return False
-        media_id = row[0]
 
         if action == "add":
             _upsert_user_object_tag(cursor, media_id, tag)

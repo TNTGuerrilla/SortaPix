@@ -10,8 +10,8 @@
         <div class="date-group">
             <div class="date-label">{{ group.date }}</div>
             <div class="gallery">
-                {% for path in group.paths %}
-                {{ thumb(path, group.stacks.get(path) if group.stacks else None) }}
+                {% for tile in group.tiles %}
+                {{ thumb(tile) }}
                 {% endfor %}
             </div>
         </div>

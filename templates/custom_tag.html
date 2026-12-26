@@ -35,9 +35,6 @@ document.addEventListener("DOMContentLoaded", () => {
     const tagId = {{ tag.id }};
     const grid = document.getElementById("ct-grid");
     const examples = document.getElementById("ct-examples");
-    const isVideo = p => /\.(mp4|mov|avi|mkv)$/i.test(p);
-    const thumbUrl = p => `/${isVideo(p) ? "video_thumb" : "image_thumb"}?path=${encodeURIComponent(p)}`;
-
     async function post(url, body) {
         const res = await fetch(url, {
             method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
@@ -47,12 +44,12 @@ document.addEventListener("DOMContentLoaded", () => {
         return data;
     }
 
-    function thumb(path) {
+    function thumb(id, video) {
         const img = document.createElement("img");
         img.loading = "lazy";
         img.alt = "";
-        img.src = thumbUrl(path);
-        img.addEventListener("click", () => openMedia(path, isVideo(path), {}));
+        img.src = previewUrl({ id, video });
+        img.addEventListener("click", () => openMedia(id, video, {}));
         return img;
     }
 
@@ -89,7 +86,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 if (!res.ok) { customAlert("Could not remove the example."); return; }
                 load();
             });
-            item.append(thumb(ex.path), remove);
+            item.append(thumb(ex.media_id, false), remove);
             examples.appendChild(item);
         });
 
@@ -104,7 +101,7 @@ document.addEventListener("DOMContentLoaded", () => {
         data.items.forEach((item, index) => {
             const cell = document.createElement("div");
             cell.className = "ct-item" + (item.removed ? " removed" : "");
-            cell.appendChild(thumb(item.path));
+            cell.appendChild(thumb(item.media_id, item.video));
             if (item.removed) {
                 const badge = document.createElement("span");
                 badge.className = "ct-badge";

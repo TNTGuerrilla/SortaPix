@@ -29,7 +29,11 @@ def stack(*ids):
     stack_store.stack_together(list(ids))
 
 
-HOME = "SELECT ID AS Media_ID, Path, Modified, 0.0 AS Score FROM Media"
+HOME = "SELECT ID AS Media_ID, Modified, 0.0 AS Score FROM Media"
+
+
+def names(items):
+    return [item["name"] for item in items]
 
 
 def test_a_stack_is_one_tile_shown_by_its_earliest_member(scratch_db):
@@ -37,8 +41,8 @@ def test_a_stack_is_one_tile_shown_by_its_earliest_member(scratch_db):
     other = add("other.jpg", 500.0)
     stack(b1, b2, b3)
     tiles = stack_store.fold_page(HOME, [])
-    assert [t["path"] for t in tiles] == ["other.jpg", "b1.jpg"]
-    assert tiles[1]["stack"] == ["b2.jpg", "b3.jpg"]
+    assert names(tiles) == ["other.jpg", "b1.jpg"]
+    assert names(tiles[1]["stack"]) == ["b2.jpg", "b3.jpg"]
     assert tiles[0]["stack"] == []
     assert stack_store.count_tiles(HOME, []) == 2
 
@@ -48,42 +52,42 @@ def test_paging_counts_tiles_so_a_stack_never_splits(scratch_db):
     stack(ids[0], ids[1], ids[2])
     first = stack_store.fold_page(HOME, [], limit=2, offset=0)
     second = stack_store.fold_page(HOME, [], limit=2, offset=2)
-    assert [t["path"] for t in first] == ["p4.jpg", "p3.jpg"]
-    assert [t["path"] for t in second] == ["p0.jpg"]
-    assert second[0]["stack"] == ["p1.jpg", "p2.jpg"]
+    assert names(first) == ["p4.jpg", "p3.jpg"]
+    assert names(second) == ["p0.jpg"]
+    assert names(second[0]["stack"]) == ["p1.jpg", "p2.jpg"]
 
 
 def test_only_members_in_the_view_fold(scratch_db):
     a, b, c = add("a.jpg", 1.0), add("b.jpg", 2.0), add("c.jpg", 3.0)
     stack(a, b, c)
-    view = "SELECT ID AS Media_ID, Path, Modified, 0.0 AS Score FROM Media WHERE ID IN (?, ?)"
+    view = "SELECT ID AS Media_ID, Modified, 0.0 AS Score FROM Media WHERE ID IN (?, ?)"
     tiles = stack_store.fold_page(view, [b, c])
-    assert tiles == [{"path": "b.jpg", "modified": 2.0, "stack": ["c.jpg"]}]
+    assert tiles == [{"id": b, "name": "b.jpg", "video": False, "modified": 2.0,
+                      "stack": [{"id": c, "name": "c.jpg", "video": False}]}]
 
 
 def test_score_order_uses_the_best_member(scratch_db):
     a, b, c = add("a.jpg", 1.0), add("b.jpg", 2.0), add("c.jpg", 3.0)
     stack(a, b)
-    view = ("SELECT ID AS Media_ID, Path, Modified, "
+    view = ("SELECT ID AS Media_ID, Modified, "
             "CASE ID WHEN ? THEN 0.9 WHEN ? THEN 0.1 ELSE 0.5 END AS Score FROM Media")
     tiles = stack_store.fold_page(view, [b, a], order="score")
-    assert [t["path"] for t in tiles] == ["a.jpg", "c.jpg"]
+    assert names(tiles) == ["a.jpg", "c.jpg"]
 
 
 def test_fold_ids_keeps_rank_order_and_excludes_keys(scratch_db):
     a, b, c = add("a.jpg", 1.0), add("b.jpg", 2.0), add("c.jpg", 3.0)
     stack(a, b)
     tiles = stack_store.fold_ids([c, b, a])
-    assert [(t["path"], t["stack"]) for t in tiles] == [("c.jpg", []), ("a.jpg", ["b.jpg"])]
+    assert [(t["name"], names(t["stack"])) for t in tiles] == [("c.jpg", []), ("a.jpg", ["b.jpg"])]
     blocked = stack_store.stack_keys([a])
-    assert [t["path"] for t in stack_store.fold_ids([c, b], exclude_keys=blocked)] == ["c.jpg"]
+    assert names(stack_store.fold_ids([c, b], exclude_keys=blocked)) == ["c.jpg"]
 
 
-def test_group_tiles_records_stacks(scratch_db):
-    tiles = [{"path": "x.jpg", "modified": 0.0, "stack": ["y.jpg"]},
-             {"path": "z.jpg", "modified": 0.0, "stack": []}]
-    groups = gallery.group_tiles(tiles, "Tagged")
-    assert groups == [{"date": "Tagged", "paths": ["x.jpg", "z.jpg"], "stacks": {"x.jpg": ["y.jpg"]}}]
+def test_consecutive_tiles_with_one_label_share_a_group():
+    tiles = [{"id": 1, "day": "a"}, {"id": 2, "day": "a"}, {"id": 3, "day": "b"}]
+    assert gallery.group_tiles(tiles, lambda tile: tile["day"], is_album=True) == [
+        {"date": "a", "tiles": tiles[:2], "is_album": True}, {"date": "b", "tiles": tiles[2:], "is_album": True}]
 
 
 def test_person_pages_fold_and_group_by_day(scratch_db):
@@ -97,8 +101,8 @@ def test_person_pages_fold_and_group_by_day(scratch_db):
     conn.close()
     stack(a, b)
     groups = gallery.person_groups("Carol", 50, 0)
-    assert len(groups) == 1 and groups[0]["paths"] == ["a.jpg"]
-    assert groups[0]["stacks"] == {"a.jpg": ["b.jpg"]}
+    assert len(groups) == 1 and names(groups[0]["tiles"]) == ["a.jpg"]
+    assert names(groups[0]["tiles"][0]["stack"]) == ["b.jpg"]
     assert groups[0]["person_name"] == "Carol"
     assert groups[0]["date"] != "Unknown"
 
@@ -122,11 +126,11 @@ def test_tag_search_folds_stacks_and_looks_like_excludes_them(scratch_db, monkey
 
     assert search.tag_count("cat") == 2
     page = search.tag_results("cat", 50, 0)
-    assert sorted(t["path"] for t in page) == ["b.jpg", "d.jpg"]
+    assert sorted(names(page)) == ["b.jpg", "d.jpg"]
     # Only the tagged members fold: untagged a is not in the Tagged view.
-    assert {t["path"]: t["stack"] for t in page} == {"b.jpg": ["c.jpg"], "d.jpg": []}
-    assert search.tag_results("cat", 1, 1)[0]["path"] in ("b.jpg", "d.jpg")
-    assert {search.tag_results("cat", 1, 0)[0]["path"], search.tag_results("cat", 1, 1)[0]["path"]} == \
+    assert {t["name"]: names(t["stack"]) for t in page} == {"b.jpg": ["c.jpg"], "d.jpg": []}
+    assert search.tag_results("cat", 1, 1)[0]["name"] in ("b.jpg", "d.jpg")
+    assert {search.tag_results("cat", 1, 0)[0]["name"], search.tag_results("cat", 1, 1)[0]["name"]} == \
         {"b.jpg", "d.jpg"}
 
     class FakeIndex:
@@ -138,4 +142,4 @@ def test_tag_search_folds_stacks_and_looks_like_excludes_them(scratch_db, monkey
     monkeypatch.setattr(embeddings, "embed_text", lambda text, loaded: [1.0])
     monkeypatch.setattr(semantic_index, "index", FakeIndex())
     looks = search.description_results("cat", search.tag_ids("cat"))
-    assert [t["path"] for t in looks] == ["e.jpg"]
+    assert names(looks) == ["e.jpg"]

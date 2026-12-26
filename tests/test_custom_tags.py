@@ -25,6 +25,10 @@ def add_media(scratch, name, objects=None, model="yoloe-26s"):
     return db.media_id_for_path(name)
 
 
+def number(name):
+    return db.media_id_for_path(name)
+
+
 def rows(scratch, tag):
     conn = sqlite3.connect(scratch["db"])
     found = conn.execute("""
@@ -145,8 +149,8 @@ def test_pre_c2_detector_row_survives_repeated_reapply(scratch_db):
 def test_user_decisions_are_never_touched(scratch_db):
     a = add_media(scratch_db, "a.jpg")
     b = add_media(scratch_db, "b.jpg")
-    db.set_object_tag("a.jpg", "hamster", "remove")
-    db.set_object_tag("b.jpg", "hamster", "add")
+    db.set_object_tag(number("a.jpg"), "hamster", "remove")
+    db.set_object_tag(number("b.jpg"), "hamster", "add")
     db.apply_custom_tag("hamster", "custom:m", {a: 0.99, b: 0.2})
     got = {path: source for path, _, source, *_ in rows(scratch_db, "hamster")}
     assert got == {"a.jpg": "rejected", "b.jpg": "user"}
@@ -302,7 +306,7 @@ def test_an_example_reuses_a_tag_whatever_the_case(scratch_db, fake_models):
     library(scratch_db, [[1, 0]])
     cv2.imwrite(str(scratch_db["media"] / "0.jpg"), np.full((64, 64, 3), 100, np.uint8))
     tag_id = custom_tags.create_tag("koozie")
-    assert custom_tags.add_example("Koozie", "0.jpg", [4, 4, 40, 40]) == tag_id
+    assert custom_tags.add_example("Koozie", number("0.jpg"), [4, 4, 40, 40]) == tag_id
     assert db.object_tag_rows("koozie")[0][2] == "user"
     assert db.object_tag_rows("Koozie") == []
 
@@ -322,7 +326,7 @@ def test_an_example_reuses_a_tag_created_by_a_concurrent_request(scratch_db, fak
         return None if len(calls) == 1 else real_lookup(name)
 
     monkeypatch.setattr(db, "get_custom_tag_by_name", lookup_before_the_other_request_committed)
-    assert custom_tags.add_example("koozie", "0.jpg", [4, 4, 40, 40]) == tag_id
+    assert custom_tags.add_example("koozie", number("0.jpg"), [4, 4, 40, 40]) == tag_id
 
 
 def photo_to_box(scratch, fake_models, names):
@@ -351,7 +355,7 @@ def test_one_box_with_several_names_makes_one_example_each(scratch_db, fake_mode
     add_media(scratch_db, "other.jpg", {"tractor": 0.9})  # the detector's spelling
     existing = custom_tags.create_tag("rust")
     embeds = count_embeds(monkeypatch)
-    added = custom_tags.add_examples("Farmall, Tractor ,rust", "0.jpg", [4, 4, 40, 40])
+    added = custom_tags.add_examples("Farmall, Tractor ,rust", number("0.jpg"), [4, 4, 40, 40])
     assert [name for _id, name in added] == ["Farmall", "tractor", "rust"]
     assert added[2][0] == existing
     assert len(embeds) == 1  # the box is cropped and embedded once
@@ -366,14 +370,14 @@ def test_one_box_with_several_names_makes_one_example_each(scratch_db, fake_mode
 
 def test_several_names_also_come_as_a_list(scratch_db, fake_models):
     photo_to_box(scratch_db, fake_models, ["Farmall", "tractor"])
-    added = custom_tags.add_examples(["Farmall", " tractor "], "0.jpg", [4, 4, 40, 40])
+    added = custom_tags.add_examples(["Farmall", " tractor "], number("0.jpg"), [4, 4, 40, 40])
     assert [name for _id, name in added] == ["Farmall", "tractor"]
 
 
 def test_repeated_names_collapse_to_the_first_spelling(scratch_db, fake_models, monkeypatch):
     photo_to_box(scratch_db, fake_models, ["Farmall", "rust"])
     embeds = count_embeds(monkeypatch)
-    added = custom_tags.add_examples("Farmall, rust, farmall, , FARMALL,", "0.jpg", [4, 4, 40, 40])
+    added = custom_tags.add_examples("Farmall, rust, farmall, , FARMALL,", number("0.jpg"), [4, 4, 40, 40])
     assert [name for _id, name in added] == ["Farmall", "rust"]
     assert len(embeds) == 1
     assert [len(db.list_custom_tag_examples(tag_id)) for tag_id, _name in added] == [1, 1]
@@ -384,7 +388,7 @@ def test_one_bad_name_saves_none_of_them(scratch_db, fake_models, monkeypatch):
     photo_to_box(scratch_db, fake_models, ["Farmall", "tractor"])
     embeds = count_embeds(monkeypatch)
     with pytest.raises(ValueError):
-        custom_tags.add_examples(["Farmall", "x" * 65, "tractor"], "0.jpg", [4, 4, 40, 40])
+        custom_tags.add_examples(["Farmall", "x" * 65, "tractor"], number("0.jpg"), [4, 4, 40, 40])
     assert embeds == []
     assert db.list_custom_tags() == []
     assert db.object_tag_rows("Farmall") == [] and db.object_tag_rows("tractor") == []
@@ -397,14 +401,14 @@ def test_no_names_at_all_is_an_error(scratch_db, fake_models):
     photo_to_box(scratch_db, fake_models, [])
     for empty in [" , ,", "", []]:
         with pytest.raises(ValueError):
-            custom_tags.add_examples(empty, "0.jpg", [4, 4, 40, 40])
+            custom_tags.add_examples(empty, number("0.jpg"), [4, 4, 40, 40])
     assert db.list_custom_tags() == []
 
 
 def test_several_names_reuse_tags_whatever_the_case(scratch_db, fake_models):
     photo_to_box(scratch_db, fake_models, ["koozie", "Can"])
     koozie = custom_tags.create_tag("koozie")
-    added = custom_tags.add_examples("KOOZIE, Can", "0.jpg", [4, 4, 40, 40])
+    added = custom_tags.add_examples("KOOZIE, Can", number("0.jpg"), [4, 4, 40, 40])
     assert added[0] == (koozie, "koozie")
     assert db.object_tag_rows("KOOZIE") == []
     assert [t["name"] for t in db.list_custom_tags()] == ["Can", "koozie"]
@@ -435,7 +439,7 @@ def test_line_applies_the_tag_to_that_photo_and_everything_above(scratch_db, fak
 def test_rejected_photos_are_dimmed_and_never_tagged(scratch_db, fake_models):
     fake_models["a photo of koozie."] = np.array([1.0, 0.0], np.float32)
     ids = library(scratch_db, [[1, 0], [0.8, 0.6], [0, 1]])
-    db.set_object_tag("0.jpg", "koozie", "remove")
+    db.set_object_tag(number("0.jpg"), "koozie", "remove")
     tag_id = custom_tags.create_tag("koozie")
     custom_tags.set_line(tag_id, ids[1])
     result = custom_tags.ranking(tag_id)
@@ -449,8 +453,8 @@ def test_ranking_reports_a_line_even_when_nothing_counts_above_it(scratch_db, fa
     ids = library(scratch_db, [[1, 0], [0.8, 0.6], [0, 1]])
     tag_id = custom_tags.create_tag("koozie")
     custom_tags.set_line(tag_id, ids[1])
-    db.set_object_tag("0.jpg", "koozie", "remove")
-    db.set_object_tag("1.jpg", "koozie", "remove")
+    db.set_object_tag(number("0.jpg"), "koozie", "remove")
+    db.set_object_tag(number("1.jpg"), "koozie", "remove")
     result = custom_tags.ranking(tag_id)
     assert (result["has_line"], result["line_after"], result["above_count"]) == (True, 1, 0)
 
@@ -468,7 +472,7 @@ def test_an_example_finds_what_the_phrase_misses(scratch_db, fake_models, tmp_pa
     fake_models["a photo of dually."] = np.array([1.0, 0.0], np.float32)
     ids = library(scratch_db, [[1, 0], [0, 1], [0.1, 0.99]])
     cv2.imwrite(str(scratch_db["media"] / "1.jpg"), np.full((64, 64, 3), 100, np.uint8))
-    tag_id = custom_tags.add_example("dually", "1.jpg", [4, 4, 40, 40])
+    tag_id = custom_tags.add_example("dually", number("1.jpg"), [4, 4, 40, 40])
     assert db.get_custom_tag(tag_id)["name"] == "dually"
     assert (ids[1], 1.0, "user") in db.object_tag_rows("dually")  # you pointed at it
     # The fake crop embeds as [0, 1]. The phrase alone ranks photo 1 last
@@ -483,18 +487,18 @@ def test_tiny_boxes_are_refused(scratch_db, fake_models):
     library(scratch_db, [[1, 0]])
     cv2.imwrite(str(scratch_db["media"] / "0.jpg"), np.full((64, 64, 3), 100, np.uint8))
     with pytest.raises(ValueError):
-        custom_tags.add_example("dot", "0.jpg", [10, 10, 14, 14])
+        custom_tags.add_example("dot", number("0.jpg"), [10, 10, 14, 14])
 
 
 def test_examples_on_videos_unreadable_or_unknown_photos_are_clear_errors(scratch_db, fake_models):
     add_media(scratch_db, "clip.mp4")
     with pytest.raises(ValueError, match="photos"):
-        custom_tags.add_example("koozie", "clip.mp4", [4, 4, 40, 40])
+        custom_tags.add_example("koozie", number("clip.mp4"), [4, 4, 40, 40])
     add_media(scratch_db, "broken.jpg")  # not an image at all
     with pytest.raises(ValueError, match="could not be read"):
-        custom_tags.add_example("koozie", "broken.jpg", [4, 4, 40, 40])
+        custom_tags.add_example("koozie", number("broken.jpg"), [4, 4, 40, 40])
     with pytest.raises(LookupError, match="has not been analyzed yet"):
-        custom_tags.add_example("koozie", "elsewhere.jpg", [4, 4, 40, 40])
+        custom_tags.add_example("koozie", number("elsewhere.jpg"), [4, 4, 40, 40])
     assert db.list_custom_tags() == []
 
 
@@ -530,7 +534,7 @@ def test_delete_keeps_user_decisions(scratch_db, fake_models):
     ids = library(scratch_db, [[1, 0], [0.8, 0.6], [0, 1]])
     tag_id = custom_tags.create_tag("koozie")
     custom_tags.set_line(tag_id, ids[1])
-    db.set_object_tag("2.jpg", "koozie", "add")
+    db.set_object_tag(number("2.jpg"), "koozie", "add")
     assert custom_tags.delete_tag(tag_id)
     assert db.get_custom_tag(tag_id) is None
     assert db.object_tag_rows("koozie") == [(ids[2], 1.0, "user")]
@@ -629,7 +633,7 @@ def test_a_deleted_example_photo_reapplies_the_tag(scratch_db, fake_models):
     fake_models["a photo of tractor."] = np.array([1.0, 0.0], np.float32)
     ids = library(scratch_db, [[1, 0], [0.8, 0.6], [0.6, 0.8], [0, 1], [0.1, 0.99]])
     cv2.imwrite(str(scratch_db["media"] / "3.jpg"), np.full((64, 64, 3), 100, np.uint8))
-    tag_id = custom_tags.add_example("tractor", "3.jpg", [4, 4, 40, 40])  # crop embeds as [0, 1]
+    tag_id = custom_tags.add_example("tractor", number("3.jpg"), [4, 4, 40, 40])  # crop embeds as [0, 1]
     custom_tags.set_line(tag_id, ids[1])
     assert ids[4] in shown("tractor")  # found only through the example
 
@@ -708,7 +712,7 @@ def test_model_change_reapplies_once_the_library_is_re_embedded(scratch_db, swit
     vectors = [[1, 0], [0.8, 0.6], [0.6, 0.8], [0, 1], [0.1, 0.99]]
     ids = library(scratch_db, vectors)
     cv2.imwrite(str(scratch_db["media"] / "3.jpg"), np.full((64, 64, 3), 100, np.uint8))
-    tag_id = custom_tags.add_example("tractor", "3.jpg", [4, 4, 40, 40])
+    tag_id = custom_tags.add_example("tractor", number("3.jpg"), [4, 4, 40, 40])
     custom_tags.set_line(tag_id, ids[1])
     before = shown("tractor")
 
@@ -878,11 +882,11 @@ def test_a_failed_write_for_one_name_saves_none_of_them(scratch_db, fake_models,
 
     monkeypatch.setattr(db, "_upsert_user_object_tag", fail_second)
     with pytest.raises(sqlite3.OperationalError):
-        custom_tags.add_examples("Farmall, tractor", "0.jpg", [4, 4, 40, 40])
+        custom_tags.add_examples("Farmall, tractor", number("0.jpg"), [4, 4, 40, 40])
     monkeypatch.setattr(db, "_upsert_user_object_tag", real)
     assert all(db.list_custom_tag_examples(t["id"]) == [] for t in db.list_custom_tags())
     assert rows(scratch_db, "Farmall") == [] and rows(scratch_db, "tractor") == []
-    custom_tags.add_examples("Farmall, tractor", "0.jpg", [4, 4, 40, 40])  # the user retries
+    custom_tags.add_examples("Farmall, tractor", number("0.jpg"), [4, 4, 40, 40])  # the user retries
     state = {t["name"]: len(db.list_custom_tag_examples(t["id"])) for t in db.list_custom_tags()}
     assert state == {"Farmall": 1, "tractor": 1}
 
@@ -900,9 +904,9 @@ def test_a_retry_after_a_failed_rescore_adds_no_duplicate_example(scratch_db, fa
 
     monkeypatch.setattr(custom_tags, "rescore_tag", fail_second)
     with pytest.raises(sqlite3.OperationalError):
-        custom_tags.add_examples("Farmall, tractor", "0.jpg", [4, 4, 40, 40])
+        custom_tags.add_examples("Farmall, tractor", number("0.jpg"), [4, 4, 40, 40])
     monkeypatch.setattr(custom_tags, "rescore_tag", real)
-    custom_tags.add_examples("Farmall, tractor", "0.jpg", [4, 4, 40, 40])  # the user retries
+    custom_tags.add_examples("Farmall, tractor", number("0.jpg"), [4, 4, 40, 40])  # the user retries
     state = {t["name"]: len(db.list_custom_tag_examples(t["id"])) for t in db.list_custom_tags()}
     assert state == {"Farmall": 1, "tractor": 1}
 
@@ -914,8 +918,8 @@ def test_an_unreadable_example_is_tried_once_after_a_model_change(scratch_db, sw
     ids = library(scratch_db, vectors)
     for name in ("3.jpg", "4.jpg"):
         cv2.imwrite(str(scratch_db["media"] / name), np.full((64, 64, 3), 100, np.uint8))
-    tag_id = custom_tags.add_example("tractor", "3.jpg", [4, 4, 40, 40])
-    custom_tags.add_example("tractor", "4.jpg", [4, 4, 40, 40])
+    tag_id = custom_tags.add_example("tractor", number("3.jpg"), [4, 4, 40, 40])
+    custom_tags.add_example("tractor", number("4.jpg"), [4, 4, 40, 40])
     custom_tags.set_line(tag_id, ids[1])
     good, bad = db.list_custom_tag_examples(tag_id)
     (scratch_db["media"] / "4.jpg").write_bytes(b"not an image any more")
@@ -954,7 +958,7 @@ def test_rename_reports_a_skipped_custom_tag_rename(scratch_db):
 def test_a_rename_between_resolving_the_name_and_the_boxed_write_uses_the_new_name(
         scratch_db, fake_models, monkeypatch):
     photo_to_box(scratch_db, fake_models, ["Farmall"])
-    custom_tags.add_examples("Farmall", "0.jpg", [4, 4, 40, 40])
+    custom_tags.add_examples("Farmall", number("0.jpg"), [4, 4, 40, 40])
     real = db.add_boxed_examples
 
     def rename_first(*args, **kwargs):
@@ -962,7 +966,7 @@ def test_a_rename_between_resolving_the_name_and_the_boxed_write_uses_the_new_na
         return real(*args, **kwargs)
 
     monkeypatch.setattr(db, "add_boxed_examples", rename_first)
-    added = custom_tags.add_examples("Farmall", "0.jpg", [50, 4, 90, 40])
+    added = custom_tags.add_examples("Farmall", number("0.jpg"), [50, 4, 90, 40])
     monkeypatch.setattr(db, "add_boxed_examples", real)
     assert [name for _id, name in added] == ["Bessie"]
     assert rows(scratch_db, "Farmall") == []
@@ -972,7 +976,7 @@ def test_a_rename_between_resolving_the_name_and_the_boxed_write_uses_the_new_na
 def test_a_delete_between_resolving_the_name_and_the_boxed_write_raises_lookup_error(
         scratch_db, fake_models, monkeypatch):
     photo_to_box(scratch_db, fake_models, ["Farmall"])
-    tag_id = custom_tags.add_example("Farmall", "0.jpg", [4, 4, 40, 40])
+    tag_id = custom_tags.add_example("Farmall", number("0.jpg"), [4, 4, 40, 40])
     real = db.add_boxed_examples
 
     def delete_first(*args, **kwargs):
@@ -982,7 +986,7 @@ def test_a_delete_between_resolving_the_name_and_the_boxed_write_raises_lookup_e
     before = rows(scratch_db, "Farmall")
     monkeypatch.setattr(db, "add_boxed_examples", delete_first)
     with pytest.raises(LookupError):
-        custom_tags.add_examples("Farmall", "0.jpg", [50, 4, 90, 40])
+        custom_tags.add_examples("Farmall", number("0.jpg"), [50, 4, 90, 40])
     monkeypatch.setattr(db, "add_boxed_examples", real)
     assert rows(scratch_db, "Farmall") == before  # the second box left nothing behind
     assert db.get_custom_tag(tag_id) is None

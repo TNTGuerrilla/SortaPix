@@ -2,15 +2,14 @@
 examples, scoring new photos, and background maintenance.
 """
 import json
-import mimetypes
 import os
 
 import numpy as np
 
 from analyzer import custom_tag_scoring as scoring
 from analyzer import embeddings, semantic_index
-from analyzer.media_frames import load_oriented_bgr
-from database import db
+from analyzer.media_frames import is_video_path, load_oriented_bgr
+from database import db, photos
 from utils import tag_policy
 
 RANKING_LIMIT = 300
@@ -146,30 +145,28 @@ def _tag_names(names):
     return list(unique.values())
 
 
-def add_example(name, media_path, box):
+def add_example(name, media_id, box):
     """add_examples for callers that want the first tag's id only."""
-    return add_examples(name, media_path, box)[0][0]
+    return add_examples(name, media_id, box)[0][0]
 
 
-def add_examples(names, media_path, box):
+def add_examples(names, media_id, box):
     """Box an object on one photo under one or more names ("Farmall, tractor",
     or a list). For each name: creates the tag if new, stores the example, and
     tags that photo as the user's own decision. Every name and the photo are
     checked before anything is written, and the box is embedded once for all.
     Returns [(tag id, stored name), ...] in the order given."""
     cleaned = _tag_names(names)
-    media_id = db.media_id_for_path(media_path)
-    if media_id is None:
+    photo = photos.find(media_id)
+    if photo is None:
         raise LookupError("This photo has not been analyzed yet, so it cannot be tagged. "
                           "Try again once the scan has finished.")
-    mime, _encoding = mimetypes.guess_type(media_path)
-    if mime and mime.startswith("video"):
+    if photo.video:
         raise ValueError("Objects can be boxed on photos only, not on videos.")
     loaded = embeddings.image_model_if_ready()
     if loaded is None:
         raise RuntimeError("Description search is not ready yet.")
-    rel_path = db.to_media_relative(media_path)
-    vector, clamped = _crop_vector(rel_path, box, loaded)
+    vector, clamped = _crop_vector(photo.path, box, loaded)
     tag_ids = []
     for clean in cleaned:
         tag = db.get_custom_tag_by_name(clean)
@@ -302,7 +299,7 @@ def ranking(tag_id, limit=RANKING_LIMIT):
     model = embeddings.active_model_name()
     result = {"id": tag["id"], "name": tag["name"], "phrase": tag["phrase"], "items": [],
               "has_line": tag["threshold"] is not None, "line_after": None, "above_count": 0, "pending": False,
-              "examples": [{"id": e["id"], "path": e["path"]} for e in db.list_custom_tag_examples(tag_id)]}
+              "examples": [{"id": e["id"], "media_id": e["media_id"]} for e in db.list_custom_tag_examples(tag_id)]}
     scored = library_scores(tag, model, save=False) if model else None
     if scored is None:
         result["pending"] = True
@@ -315,8 +312,8 @@ def ranking(tag_id, limit=RANKING_LIMIT):
     for index in top:
         media_id = int(media[index])
         if media_id in paths:
-            result["items"].append({"media_id": media_id, "path": paths[media_id], "score": float(z[index]),
-                                    "removed": media_id in rejected})
+            result["items"].append({"media_id": media_id, "video": is_video_path(paths[media_id]),
+                                    "score": float(z[index]), "removed": media_id in rejected})
     if threshold is not None:
         # The divider goes after the last photo at or above the line, or
         # before the first photo (-1) when none reaches it.

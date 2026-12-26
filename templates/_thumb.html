@@ -1,23 +1,20 @@
-{#- One gallery tile. `stack` lists the other folded members;
-    `options` is a dict passed to openMedia as a JS object. It is written
-    with tojson (which escapes < > & and ') and forceescape (for "), so
-    album and person names stay data inside the double-quoted onclick. -#}
-{% macro thumb(path, stack=None, options=None) -%}
-{%- set rel = path | replace('\\', '/') -%}
-{%- set enc = rel | urlencode -%}
-{%- set video = rel.lower().endswith(('.mp4', '.mov', '.avi', '.mkv')) -%}
-<div class="thumb" data-path="{{ rel }}" data-stack='{{ (stack or []) | tojson }}' onclick="openMedia('{{ enc }}', {{ 'true' if video else 'false' }}, {{ (options or {}) | tojson | forceescape }})">
-    {% if video %}
-    <img src="/video_thumb?path={{ enc }}" alt="video" loading="lazy" onerror="this.src='/static/video-placeholder.png'">
+{#- One gallery tile, for a tile of backend/gallery.py. `options` is a dict
+    passed to openMedia as a JS object. It is written with tojson (which
+    escapes < > & and ') and forceescape (for "), so album and person names
+    stay data inside the double-quoted onclick. -#}
+{% macro thumb(tile, options=None) -%}
+<div class="thumb" data-id="{{ tile.id }}" data-name="{{ tile.name }}" data-video="{{ tile.video | tojson }}" data-stack='{{ tile.stack | tojson }}' onclick="openMedia({{ tile.id }}, {{ tile.video | tojson }}, {{ (options or {}) | tojson | forceescape }})">
+    {% if tile.video %}
+    <img src="/video_thumb?id={{ tile.id }}" alt="video" loading="lazy" onerror="this.src='/static/video-placeholder.png'">
     <div class="video-badge">
         <span class="material-symbols-outlined" style="font-size: 16px;">play_circle</span>
     </div>
     {% else %}
-    <img src="/image_thumb?path={{ enc }}" alt="media" loading="lazy">
+    <img src="/image_thumb?id={{ tile.id }}" alt="media" loading="lazy">
     {% endif %}
-    {% if stack %}
-    <div class="stack-badge" title="{{ stack | length + 1 }} photos stacked">
-        <span class="material-symbols-outlined" style="font-size: 16px;">stacks</span>{{ stack | length + 1 }}
+    {% if tile.stack %}
+    <div class="stack-badge" title="{{ tile.stack | length + 1 }} photos stacked">
+        <span class="material-symbols-outlined" style="font-size: 16px;">stacks</span>{{ tile.stack | length + 1 }}
     </div>
     {% endif %}
     <div class="thumb-overlay"></div>
@@ -25,11 +22,11 @@
         <span class="material-symbols-outlined" style="font-size: 18px;">more_vert</span>
     </button>
     <div class="dropdown hidden" onclick="event.stopPropagation()">
-        <button onclick="addToAlbum('{{ enc }}')">Add to Album</button>
-        <button onclick="openDirectory('{{ enc }}')">Open Folder</button>
-        <button onclick="handleViewSimilar('{{ enc }}')">View Similar</button>
-        <button onclick="deleteFile('{{ enc }}')">Delete</button>
-        <button onclick="renameFile('{{ enc }}')">Rename</button>
+        <button onclick="thumbAction(this, addToAlbum)">Add to Album</button>
+        <button onclick="thumbAction(this, openDirectory)">Open Folder</button>
+        <button onclick="thumbAction(this, handleViewSimilar)">View Similar</button>
+        <button onclick="thumbAction(this, deleteFile)">Delete</button>
+        <button onclick="thumbAction(this, renameFile)">Rename</button>
     </div>
 </div>
 {%- endmacro %}

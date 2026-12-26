@@ -69,8 +69,13 @@ def test_a_manually_added_face_gets_a_thumbnail_under_a_non_ascii_name(tmp_path,
     people.mkdir()
     (tmp_path / "photo.jpg").write_bytes(b"only its existence is checked")
 
+    conn = api.db._connect()
+    photo = conn.execute("INSERT INTO Media (Path, Modified, Size) VALUES ('photo.jpg', 0, 1)").lastrowid
+    conn.commit()
+    conn.close()
+
     async def body():
-        return {"media_path": "photo.jpg", "name": label, "box": [0, 0, 70, 80]}
+        return {"media_id": photo, "name": label, "box": [0, 0, 70, 80]}
 
     monkeypatch.setattr(api, "PEOPLE_DIR", str(people))
     monkeypatch.setattr(api, "PERMANENT_MEDIA_DIR", str(tmp_path))

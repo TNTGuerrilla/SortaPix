@@ -10,6 +10,10 @@ import pytest
 from database import db
 
 
+def number(name):
+    return db.media_id_for_path(name)
+
+
 @pytest.fixture
 def scratch_db(tmp_path, monkeypatch):
     media_dir = tmp_path / "media"
@@ -168,7 +172,7 @@ def no_overrides(tmp_path, monkeypatch):
 def test_metadata_shows_confident_tags_and_suggests_the_rest(scratch_db, no_overrides):
     path = make_media_file(scratch_db, "a.jpg")
     db.insert_metadata(path, {"objects": {"cat": 0.61, "bed": 0.9, "chair": 0.36, "balloon": 0.25}})
-    meta = db.get_metadata("a.jpg")
+    meta = db.get_metadata(number("a.jpg"))
     assert meta["objects"] == ["bed", "cat"]
     assert meta["suggestions"] == [
         {"tag": "chair", "confidence": 0.36},
@@ -181,7 +185,7 @@ def test_user_tags_show_first_and_rejected_tags_vanish(scratch_db, no_overrides)
     db.insert_metadata(path, {"objects": {"cat": 0.9, "hamster": 0.95, "chair": 0.3}})
     set_source(scratch_db["db"], "a.jpg", "chair", "user")
     set_source(scratch_db["db"], "a.jpg", "hamster", "rejected")
-    meta = db.get_metadata("a.jpg")
+    meta = db.get_metadata(number("a.jpg"))
     assert meta["objects"] == ["chair", "cat"]
     assert meta["suggestions"] == []
 
@@ -189,7 +193,7 @@ def test_user_tags_show_first_and_rejected_tags_vanish(scratch_db, no_overrides)
 def test_legacy_tags_without_confidence_still_show(scratch_db, no_overrides):
     path = make_media_file(scratch_db, "a.jpg")
     db.insert_metadata(path, {"objects": ["thing"]})
-    meta = db.get_metadata("a.jpg")
+    meta = db.get_metadata(number("a.jpg"))
     assert meta["objects"] == ["thing"]
     assert meta["suggestions"] == []
 
@@ -197,7 +201,7 @@ def test_legacy_tags_without_confidence_still_show(scratch_db, no_overrides):
 def test_scenes_use_the_scene_threshold(scratch_db, no_overrides):
     path = make_media_file(scratch_db, "a.jpg")
     db.insert_metadata(path, {"scenes": {"kitchen": 0.25, "office": 0.16}})
-    assert db.get_metadata("a.jpg")["scenes"] == ["kitchen"]
+    assert db.get_metadata(number("a.jpg"))["scenes"] == ["kitchen"]
 
 
 def test_common_objects_for_a_face_ignore_hidden_tags(scratch_db, no_overrides):
@@ -324,8 +328,8 @@ def test_search_paginates(scratch_db):
 
 def test_add_creates_a_user_tag(scratch_db, no_overrides):
     tag_photo(scratch_db, "a.jpg", {"cat": 0.9})
-    assert db.set_object_tag("a.jpg", "pet hamster", "add") is True
-    assert db.get_metadata("a.jpg")["objects"] == ["pet hamster", "cat"]
+    assert db.set_object_tag(number("a.jpg"), "pet hamster", "add") is True
+    assert db.get_metadata(number("a.jpg"))["objects"] == ["pet hamster", "cat"]
     assert ("pet hamster", 1.0, "user", None) in object_rows(scratch_db["db"], "a.jpg")
 
 
@@ -333,42 +337,42 @@ def test_add_on_an_existing_ai_row_overwrites_its_confidence_and_model(scratch_d
     """Add always writes 1.0/user/NULL, whether or not a row existed:
     this is what tells add apart from confirm for the model's own suggestion."""
     tag_photo(scratch_db, "a.jpg", {"chair": 0.3}, object_model="yolov8s-world")
-    db.set_object_tag("a.jpg", "chair", "add")
+    db.set_object_tag(number("a.jpg"), "chair", "add")
     assert object_rows(scratch_db["db"], "a.jpg") == [("chair", 1.0, "user", None)]
 
 
 def test_confirm_promotes_a_suggestion_and_keeps_its_score(scratch_db, no_overrides):
     tag_photo(scratch_db, "a.jpg", {"chair": 0.36})
-    db.set_object_tag("a.jpg", "chair", "confirm")
+    db.set_object_tag(number("a.jpg"), "chair", "confirm")
     assert object_rows(scratch_db["db"], "a.jpg") == [("chair", 0.36, "user", None)]
-    assert db.get_metadata("a.jpg")["suggestions"] == []
+    assert db.get_metadata(number("a.jpg"))["suggestions"] == []
 
 
 def test_confirm_on_a_tag_with_no_row_behaves_like_add(scratch_db, no_overrides):
     tag_photo(scratch_db, "a.jpg", {"cat": 0.9})
-    db.set_object_tag("a.jpg", "ghost", "confirm")
+    db.set_object_tag(number("a.jpg"), "ghost", "confirm")
     assert ("ghost", 1.0, "user", None) in object_rows(scratch_db["db"], "a.jpg")
 
 
 def test_remove_keeps_existing_confidence_and_model(scratch_db, no_overrides):
     tag_photo(scratch_db, "a.jpg", {"chair": 0.3}, object_model="yolov8s-world")
-    db.set_object_tag("a.jpg", "chair", "remove")
+    db.set_object_tag(number("a.jpg"), "chair", "remove")
     assert object_rows(scratch_db["db"], "a.jpg") == [("chair", 0.3, "rejected", "yolov8s-world")]
 
 
 def test_remove_rejects_and_survives_reanalysis(scratch_db, no_overrides):
     tag_photo(scratch_db, "a.jpg", {"hamster": 0.8, "cat": 0.9})
-    db.set_object_tag("a.jpg", "hamster", "remove")
+    db.set_object_tag(number("a.jpg"), "hamster", "remove")
     db.insert_metadata(make_media_file(scratch_db, "a.jpg"), {"objects": {"hamster": 0.95, "cat": 0.9}})
-    assert db.get_metadata("a.jpg")["objects"] == ["cat"]
+    assert db.get_metadata(number("a.jpg"))["objects"] == ["cat"]
     assert db.search_metadata("hamster") == []
 
 
 def test_removing_a_tag_the_model_never_found_blocks_it_later(scratch_db, no_overrides):
     tag_photo(scratch_db, "a.jpg", {"cat": 0.9})
-    db.set_object_tag("a.jpg", "dinosaur", "remove")
+    db.set_object_tag(number("a.jpg"), "dinosaur", "remove")
     db.insert_metadata(make_media_file(scratch_db, "a.jpg"), {"objects": {"dinosaur": 0.99}})
-    assert "dinosaur" not in db.get_metadata("a.jpg")["objects"]
+    assert "dinosaur" not in db.get_metadata(number("a.jpg"))["objects"]
 
 
 def test_rename_tag_keeps_the_decided_row_on_conflict(scratch_db):
@@ -376,13 +380,13 @@ def test_rename_tag_keeps_the_decided_row_on_conflict(scratch_db):
     photo already has an ai row for; the reverse (ai old, decided new) must
     keep the decided new row too."""
     tag_photo(scratch_db, "a.jpg", {"dog": 0.9, "puppy": 0.9})
-    db.set_object_tag("a.jpg", "puppy", "remove")
+    db.set_object_tag(number("a.jpg"), "puppy", "remove")
     db.rename_tag("puppy", "dog")
     rows = {tag: (confidence, source) for tag, confidence, source, _ in object_rows(scratch_db["db"], "a.jpg")}
     assert rows == {"dog": (0.9, "rejected")}
 
     tag_photo(scratch_db, "b.jpg", {"dog": 0.9, "puppy": 0.9})
-    db.set_object_tag("b.jpg", "dog", "remove")
+    db.set_object_tag(number("b.jpg"), "dog", "remove")
     db.rename_tag("puppy", "dog")
     rows = {tag: (confidence, source) for tag, confidence, source, _ in object_rows(scratch_db["db"], "b.jpg")}
     assert rows == {"dog": (0.9, "rejected")}
@@ -392,28 +396,28 @@ def test_rename_tag_keeps_target_when_both_are_decided(scratch_db):
     """When both old and target labels have decided rows (user or rejected),
     keep the target row and discard the old row."""
     tag_photo(scratch_db, "a.jpg", {"dog": 0.9, "puppy": 0.8})
-    db.set_object_tag("a.jpg", "puppy", "add")
-    db.set_object_tag("a.jpg", "dog", "remove")
+    db.set_object_tag(number("a.jpg"), "puppy", "add")
+    db.set_object_tag(number("a.jpg"), "dog", "remove")
     db.rename_tag("puppy", "dog")
     rows = {tag: (confidence, source) for tag, confidence, source, _ in object_rows(scratch_db["db"], "a.jpg")}
     assert rows == {"dog": (0.9, "rejected")}
 
     tag_photo(scratch_db, "b.jpg", {"dog": 0.9, "puppy": 0.8})
-    db.set_object_tag("b.jpg", "puppy", "remove")
-    db.set_object_tag("b.jpg", "dog", "add")
+    db.set_object_tag(number("b.jpg"), "puppy", "remove")
+    db.set_object_tag(number("b.jpg"), "dog", "add")
     db.rename_tag("puppy", "dog")
     rows = {tag: (confidence, source) for tag, confidence, source, _ in object_rows(scratch_db["db"], "b.jpg")}
     assert rows == {"dog": (1.0, "user")}
 
 
 def test_unknown_photo_returns_false(scratch_db):
-    assert db.set_object_tag("missing.jpg", "cat", "add") is False
+    assert db.set_object_tag(number("missing.jpg"), "cat", "add") is False
 
 
 def test_unknown_action_raises(scratch_db):
     tag_photo(scratch_db, "a.jpg", {"cat": 0.9})
     with pytest.raises(ValueError):
-        db.set_object_tag("a.jpg", "cat", "delete")
+        db.set_object_tag(number("a.jpg"), "cat", "delete")
 
 
 @pytest.mark.slow
@@ -431,13 +435,13 @@ def test_tags_endpoint(scratch_db, no_overrides, monkeypatch):
     tag_photo(scratch_db, "a.jpg", {"cat": 0.9})
     client = TestClient(api.app)
 
-    ok = client.post("/tags", json={"media_path": "a.jpg", "tag": " pet  hamster ", "action": "add"})
+    ok = client.post("/tags", json={"media_id": number("a.jpg"), "tag": " pet  hamster ", "action": "add"})
     assert ok.status_code == 200 and ok.json() == {"ok": True}
-    assert "pet hamster" in db.get_metadata("a.jpg")["objects"]
+    assert "pet hamster" in db.get_metadata(number("a.jpg"))["objects"]
 
-    assert client.post("/tags", json={"media_path": "a.jpg", "tag": "cat", "action": "delete"}).status_code == 400
-    assert client.post("/tags", json={"media_path": "a.jpg", "tag": "   ", "action": "add"}).status_code == 400
-    assert client.post("/tags", json={"media_path": "nope.jpg", "tag": "cat", "action": "add"}).status_code == 404
+    assert client.post("/tags", json={"media_id": number("a.jpg"), "tag": "cat", "action": "delete"}).status_code == 400
+    assert client.post("/tags", json={"media_id": number("a.jpg"), "tag": "   ", "action": "add"}).status_code == 400
+    assert client.post("/tags", json={"media_id": 999, "tag": "cat", "action": "add"}).status_code == 404
 
 
 @pytest.mark.slow
@@ -456,7 +460,7 @@ def test_tags_endpoint_rejects_non_json_content_type(scratch_db, no_overrides, m
     tag_photo(scratch_db, "a.jpg", {"cat": 0.9})
     client = TestClient(api.app)
 
-    body = '{"media_path": "a.jpg", "tag": "dog", "action": "remove"}'
+    body = '{"media_id": %d, "tag": "dog", "action": "remove"}' % number("a.jpg")
     res = client.post("/tags", content=body, headers={"Content-Type": "text/plain"})
     assert res.status_code == 415
     assert [r[0] for r in object_rows(scratch_db["db"], "a.jpg")] == ["cat"]
@@ -492,7 +496,7 @@ def test_tags_endpoint_rejects_bad_bodies(scratch_db, no_overrides, monkeypatch)
     assert client.post("/tags", content="[]", headers=headers).status_code == 400
     assert client.post("/tags", content="null", headers=headers).status_code == 400
 
-    # Non-string media_path must not reach os.path or leak internals.
-    res = client.post("/tags", json={"media_path": [1], "tag": "cat", "action": "add"})
+    # A list must not reach the database or leak internals.
+    res = client.post("/tags", json={"media_id": [1], "tag": "cat", "action": "add"})
     assert res.status_code == 400
-    assert "PathLike" not in res.json()["error"]
+    assert res.json()["error"] == "media_id must be a whole number"

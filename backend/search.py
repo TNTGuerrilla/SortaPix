@@ -14,7 +14,7 @@ def _tags(q):
     return [tag.strip() for tag in q.split(",") if tag.strip()]
 
 
-TAG_VIEW = "SELECT Media_ID, Path, Modified, Score FROM ranked"
+TAG_VIEW = "SELECT Media_ID, Modified, Score FROM ranked"
 
 
 def tag_results(q, limit, offset):

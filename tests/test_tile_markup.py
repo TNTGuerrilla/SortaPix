@@ -48,10 +48,14 @@ def tile_options(html):
     found = []
     for tag, attrs in parse(html).elements:
         if tag == "div" and "thumb" in (attrs.get("class") or "").split():
-            match = re.fullmatch(r"openMedia\('([^']*)', (true|false), (.*)\)", attrs["onclick"], re.S)
+            match = re.fullmatch(r"openMedia\((\d+), (true|false), (.*)\)", attrs["onclick"], re.S)
             assert match, attrs["onclick"]
             found.append(json.loads(match.group(3)))
     return found
+
+
+def tile(name, stack=()):
+    return {"id": 7, "name": name, "video": False, "stack": list(stack)}
 
 
 def request():
@@ -60,30 +64,34 @@ def request():
 
 def test_thumb_options_survive_quotes_and_markup():
     template = env().from_string('{% from "_thumb.html" import thumb %}'
-                                 '{{ thumb("a\'b.jpg", None, {"album": name}) }}{{ thumb("c.jpg") }}')
-    html = template.render(name=NASTY)
+                                 '{{ thumb(named, {"album": name}) }}{{ thumb(plain) }}')
+    named = tile(NASTY, [{"id": 8, "name": NASTY, "video": False}])
+    html = template.render(name=NASTY, named=named, plain=tile("c.jpg"))
     assert "<script>" not in html
+    [first, _second] = [attrs for tag, attrs in parse(html).elements if "data-id" in attrs]
+    assert first["data-id"] == "7" and first["data-name"] == NASTY
+    assert json.loads(first["data-stack"]) == named["stack"]
     assert tile_options(html) == [{"album": NASTY}, {}]
 
 
 def test_results_page_album_name_is_data():
     html = env().get_template("results.html").render(
         request=request(),
-        grouped_results=[{"date": NASTY, "paths": ["a.jpg"], "stacks": {}, "is_album": True}])
+        grouped_results=[{"date": NASTY, "tiles": [tile("a.jpg")], "is_album": True}])
     assert tile_options(html) == [{"album": NASTY}]
 
 
 def test_results_page_non_album_group_passes_an_empty_album():
     html = env().get_template("results.html").render(
         request=request(),
-        grouped_results=[{"date": "2020-01-01", "paths": ["a.jpg"], "stacks": {}, "is_album": False}])
+        grouped_results=[{"date": "2020-01-01", "tiles": [tile("a.jpg")], "is_album": False}])
     assert tile_options(html) == [{"album": ""}]
 
 
 def test_profile_page_person_name_is_data():
     html = env().get_template("profile.html").render(
         request=request(), person_name=NASTY,
-        grouped_results=[{"date": "2020-01-01", "paths": ["a.jpg"], "stacks": {}}])
+        grouped_results=[{"date": "2020-01-01", "tiles": [tile("a.jpg")]}])
     assert tile_options(html) == [{"person": NASTY}]
     page = parse(html)
     handlers = [attrs["onclick"] for tag, attrs in page.elements
@@ -104,24 +112,22 @@ def test_lazy_and_live_tiles_build_handlers_without_markup():
         assert not re.search(r'on\w+="[^"]*\$\{', source), name
         assert "addToAlbum('${" not in source, name
     options = (ROOT / "static/options.js").read_text(encoding="utf-8")
-    assert "item.onclick = () => action(encodedPath)" in options
+    assert "item.onclick = () => action(media)" in options
 
 
-def test_viewer_face_rename_is_not_shadowed_and_sends_the_stored_path():
+def test_viewer_face_rename_is_not_shadowed():
     """options.js loads after modal.js and defines renamePerson for the
-    profile page, so the viewer's face rename needs its own name. Tile
-    paths are already decoded; decoding again breaks a name with %."""
+    profile page, so the viewer's face rename needs its own name."""
     modal = (ROOT / "static/modal.js").read_text(encoding="utf-8")
     assert "function renamePerson" not in modal
     assert "correctFaceName(label, box)" in modal
-    assert "decodeURIComponent(currentPath)" not in modal
 
 
 def test_stack_strip_moves_off_a_videos_controls():
     modal = (ROOT / "static/modal.js").read_text(encoding="utf-8")
     css = (ROOT / "static/style.css").read_text(encoding="utf-8")
-    assert "renderStackStrip(mediaContainer, path, isVideo)" in modal
-    assert '(isVideo ? " over-video" : "")' in modal
+    assert "renderStackStrip(mediaContainer, media)" in modal
+    assert '(shown.video ? " over-video" : "")' in modal
     rule = re.search(r"\.stack-strip\.over-video\s*\{([^}]*)\}", css)
     assert rule and "bottom: auto" in rule.group(1) and "top:" in rule.group(1)
 

@@ -4,8 +4,12 @@ import pytest
 from backend import search
 
 
-def tiles(paths):
-    return [{"path": p, "modified": 0.0, "stack": []} for p in paths]
+def tiles(names):
+    return [{"id": i, "name": name, "video": False, "modified": 0.0, "stack": []} for i, name in enumerate(names)]
+
+
+def sections(groups):
+    return [(group["date"], [tile["name"] for tile in group["tiles"]]) for group in groups]
 
 
 def fake_tags(monkeypatch, tagged, ids=None):
@@ -45,25 +49,25 @@ def halves(monkeypatch):
 
 
 def test_tagged_then_looks_like(halves):
-    assert search.combined_search("dog", 50, 0) == [
-        {"date": "Tagged", "paths": ["t1.jpg", "t2.jpg"], "stacks": {}},
-        {"date": "Looks like", "paths": ["d1.jpg", "d2.jpg", "d3.jpg"], "stacks": {}},
+    assert sections(search.combined_search("dog", 50, 0)) == [
+        ("Tagged", ["t1.jpg", "t2.jpg"]),
+        ("Looks like", ["d1.jpg", "d2.jpg", "d3.jpg"]),
     ]
     assert halves["exclude"] == {1, 2}
 
 
 def test_pages_run_across_both_sections(halves):
-    assert search.combined_search("dog", 2, 1) == [
-        {"date": "Tagged", "paths": ["t2.jpg"], "stacks": {}},
-        {"date": "Looks like", "paths": ["d1.jpg"], "stacks": {}},
+    assert sections(search.combined_search("dog", 2, 1)) == [
+        ("Tagged", ["t2.jpg"]),
+        ("Looks like", ["d1.jpg"]),
     ]
-    assert search.combined_search("dog", 10, 4) == [{"date": "Looks like", "paths": ["d3.jpg"], "stacks": {}}]
+    assert sections(search.combined_search("dog", 10, 4)) == [("Looks like", ["d3.jpg"])]
     assert search.combined_search("dog", 10, 99) == []
 
 
 def test_a_page_inside_tagged_does_not_run_description_search(halves):
-    assert search.combined_search("dog", 1, 0) == [{"date": "Tagged", "paths": ["t1.jpg"], "stacks": {}}]
-    assert search.combined_search("dog", 1, 1) == [{"date": "Tagged", "paths": ["t2.jpg"], "stacks": {}}]
+    assert sections(search.combined_search("dog", 1, 0)) == [("Tagged", ["t1.jpg"])]
+    assert sections(search.combined_search("dog", 1, 1)) == [("Tagged", ["t2.jpg"])]
     assert halves["description"] == 0
 
 
@@ -72,14 +76,8 @@ def test_tagged_pages_come_from_the_database_not_a_fixed_list(monkeypatch):
     tagged = [f"t{i}.jpg" for i in range(1500)]
     calls = fake_tags(monkeypatch, tagged)
     monkeypatch.setattr(search, "description_results", lambda q, exclude_ids: [])
-    assert search.combined_search("dog", 50, 1400) == [{"date": "Tagged", "paths": tagged[1400:1450], "stacks": {}}]
+    assert sections(search.combined_search("dog", 50, 1400)) == [("Tagged", tagged[1400:1450])]
     assert calls["pages"] == [(50, 1400)]
-
-
-def test_backslashes_are_normalized(monkeypatch):
-    fake_tags(monkeypatch, ["folder\\a.jpg"])
-    monkeypatch.setattr(search, "description_results", lambda q, exclude_ids: [])
-    assert search.combined_search("a", 10, 0) == [{"date": "Tagged", "paths": ["folder/a.jpg"], "stacks": {}}]
 
 
 def test_description_is_skipped_when_search_is_off(monkeypatch):
@@ -89,7 +87,7 @@ def test_description_is_skipped_when_search_is_off(monkeypatch):
     assert search.description_results("kids at the beach", set()) == []
 
 
-def test_description_excludes_tagged_and_maps_ids_to_paths(monkeypatch, tmp_path):
+def test_description_excludes_tagged_and_makes_tiles(monkeypatch, tmp_path):
     import sqlite3
 
     import numpy as np
@@ -120,7 +118,7 @@ def test_description_excludes_tagged_and_maps_ids_to_paths(monkeypatch, tmp_path
     # The index is asked to skip tagged media, and a tagged id it still
     # returns is dropped when the ids become tiles.
     assert search.description_results("kids at the beach", {3}) == [
-        {"path": "seven.jpg", "modified": 7.0, "stack": []}]
+        {"id": 7, "name": "seven.jpg", "video": False, "modified": 7.0, "stack": []}]
     assert seen["exclude_ids"] == {3}
 
 
@@ -163,7 +161,7 @@ def test_tagged_results_do_not_wait_for_the_text_tower(halves, monkeypatch):
 
     started = []
     monkeypatch.setattr(embeddings, "start_text_model", lambda: started.append(True))
-    assert search.combined_search("dog", 1, 0) == [{"date": "Tagged", "paths": ["t1.jpg"], "stacks": {}}]
+    assert sections(search.combined_search("dog", 1, 0)) == [("Tagged", ["t1.jpg"])]
     assert started == [True]  # the load begins, so Looks like is ready for the next pages
     assert halves["description"] == 0
 
@@ -215,6 +213,8 @@ def big_library(tmp_path, monkeypatch):
         [(media_id, db.pack_vector(rng.normal(size=4)))
          for (media_id,) in conn.execute("SELECT ID FROM Media").fetchall()])
     conn.commit()
+    tagged, others = ({row[0] for row in conn.execute("SELECT ID FROM Media WHERE Path LIKE ?", (like,))}
+                      for like in ("tagged/%", "other/%"))
     conn.close()
 
     monkeypatch.setattr(embeddings, "active_model_name", lambda: "m")
@@ -222,7 +222,7 @@ def big_library(tmp_path, monkeypatch):
     monkeypatch.setattr(embeddings, "embed_text", lambda text, loaded=None: np.array([1, 0, 0, 0], np.float32))
     monkeypatch.setattr(embeddings, "probabilities", lambda cosines, loaded=None: (np.asarray(cosines) + 1) / 2)
     monkeypatch.setattr(semantic_index, "index", semantic_index.SemanticIndex())
-    return set(tagged), set(others)
+    return tagged, others
 
 
 def test_every_tag_match_is_reachable_and_looks_like_never_repeats_one(big_library):
@@ -234,7 +234,7 @@ def test_every_tag_match_is_reachable_and_looks_like_never_repeats_one(big_libra
         if not page:
             break
         for group in page:
-            seen[group["date"]].extend(group["paths"])
+            seen[group["date"]].extend(tile["id"] for tile in group["tiles"])
         offset += 50
 
     assert set(seen["Tagged"]) == tagged
@@ -246,8 +246,8 @@ def test_every_tag_match_is_reachable_and_looks_like_never_repeats_one(big_libra
 def test_the_page_across_the_boundary_is_contiguous(big_library):
     everything = []
     for offset in range(0, 1300, 50):
-        everything += [p for group in search.combined_search("red", 50, offset) for p in group["paths"]]
-    straddling = [p for group in search.combined_search("red", 20, 1090) for p in group["paths"]]
+        everything += [tile["id"] for group in search.combined_search("red", 50, offset) for tile in group["tiles"]]
+    straddling = [tile["id"] for group in search.combined_search("red", 20, 1090) for tile in group["tiles"]]
     assert straddling == everything[1090:1110]
     assert [g["date"] for g in search.combined_search("red", 20, 1090)] == ["Tagged", "Looks like"]
 
@@ -305,15 +305,15 @@ def test_a_search_started_while_loading_never_shows_looks_like_mid_ranking(monke
                         lambda ids, exclude_keys=(): tiles([f"d{i}.jpg" for i in ids]))
 
     # Loading: page 0 is Tagged only, and the pages after it are empty.
-    assert search.combined_search("red car", 50, 0) == [
-        {"date": "Tagged", "paths": ["t1.jpg", "t2.jpg", "t3.jpg"], "stacks": {}}]
+    assert sections(search.combined_search("red car", 50, 0)) == [
+        ("Tagged", ["t1.jpg", "t2.jpg", "t3.jpg"])]
     for offset in (3, 10, 50):
         assert search.combined_search("red car", 50, offset) == []
 
     # Ready: the next page after the 3 shown starts at the best match.
     tower["loaded"] = {"name": "m", "scale": 1.0, "bias": 0.0}
     page = search.combined_search("red car", 50, 3)
-    assert page == [{"date": "Looks like", "paths": [f"d{i}.jpg" for i in ranked[:50]], "stacks": {}}]
+    assert sections(page) == [("Looks like", [f"d{i}.jpg" for i in ranked[:50]])]
 
 
 def test_the_lazy_loader_advances_by_what_it_rendered():

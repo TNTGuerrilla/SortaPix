@@ -270,7 +270,7 @@
             // and a person. Album and nearby pages render everything at once.
             const pagePath = window.location.pathname;
             const pageQuery = new URL(window.location.href).searchParams.get('q') || '';
-            const pageSimilar = new URL(window.location.href).searchParams.get('path') || '';
+            const pageSimilar = new URL(window.location.href).searchParams.get('id') || '';
             const pagePerson = pagePath.match(/^\/people\/(.+)/);
             if (!(pagePath === '/' || pagePerson || (pagePath === '/search' && pageQuery.trim())
                 || (pagePath === '/similar' && pageSimilar))) return;
@@ -305,7 +305,7 @@
                             fetchUrl = `/search_lazy?offset=${offset}&person=${encodeURIComponent(personName)}`;
                         }
                         if (path === '/similar') {
-                            fetchUrl = `/similar_lazy?offset=${offset}&path=${encodeURIComponent(url.searchParams.get('path') || '')}`;
+                            fetchUrl = `/similar_lazy?offset=${offset}&id=${encodeURIComponent(url.searchParams.get('id') || '')}`;
                         }
 
                         const response = await fetch(fetchUrl);
@@ -313,7 +313,7 @@
                         
                         const data = await response.json();
                         
-                        const returned = (data || []).reduce((n, group) => n + group.paths.length, 0);
+                        const returned = (data || []).reduce((n, group) => n + group.tiles.length, 0);
                         if (returned > 0) {
                             renderGroups(data);
                             offset += returned;
@@ -357,57 +357,24 @@
                         container.appendChild(groupDiv);
                     }
 
-                    group.paths.forEach(path => {
-                        gallery.appendChild(createThumb(path, group.is_album, group.person_name, (group.stacks || {})[path] || []));
+                    group.tiles.forEach(tile => {
+                        gallery.appendChild(buildThumb(tile, thumbOptions(group)));
                     });
                 });
             }
 
-            function createThumb(path, isAlbumGroup = false, personName = null, stack = []) {
-                const isVideo = /\.(mp4|mov|avi|mkv)$/i.test(path);
-                const normalizedPath = path.replace(/\\/g, '/');
-                const encodedPath = encodeURIComponent(normalizedPath);
-
-                const div = document.createElement('div');
-                div.className = 'thumb';
-                div.dataset.path = normalizedPath;
-                div.dataset.stack = JSON.stringify(stack);
-                
-                let options = {};
-                if (isAlbumGroup) {
-                    const lastGroup = document.querySelector('.date-group:last-of-type .date-label');
-                    options.album = lastGroup ? lastGroup.textContent.trim() : '';
-                }
-                if (personName) {
-                    options.person = personName;
-                } else {
-                    // Try to get person from URL if on profile
-                    const match = window.location.pathname.match(/\/people\/(.+)/);
-                    if (match) options.person = decodeURIComponent(match[1]);
-                }
-
-                div.onclick = () => openMedia(encodedPath, isVideo, options);
-                
-                fillThumb(div, normalizedPath, isVideo);
-                if (stack.length) {
-                    const badge = document.createElement('div');
-                    badge.className = 'stack-badge';
-                    badge.title = `${stack.length + 1} photos stacked`;
-                    const icon = document.createElement('span');
-                    icon.className = 'material-symbols-outlined';
-                    icon.style.fontSize = '16px';
-                    icon.textContent = 'stacks';
-                    badge.append(icon, String(stack.length + 1));
-                    div.insertBefore(badge, div.querySelector('.thumb-overlay'));
-                }
-                return div;
+            // Only the main page, a person's page, searches and similar photos load more.
+            function thumbOptions(group) {
+                if (group.person_name) return { person: group.person_name };
+                const match = window.location.pathname.match(/\/people\/(.+)/);
+                return match ? { person: decodeURIComponent(match[1]) } : {};
             }
         })();
     </script>
     <script>
-        function openMedia(path, isVideo, options = {}) {
+        function openMedia(id, isVideo, options = {}) {
             if (typeof showModal === 'function') {
-                showModal(decodeURIComponent(path), isVideo, options);
+                showModal(id, isVideo, options);
             } else {
                 console.error("showModal function not found. Is modal.js loaded?");
             }

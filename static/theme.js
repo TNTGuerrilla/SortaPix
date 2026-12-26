@@ -135,37 +135,4 @@ window.addEventListener("load", () => {
         layoutGallery();
     });
     observer.observe(document.body, { childList: true, subtree: true });
-  
-    // Map init
-    const mapEl = document.getElementById("map");
-    if (mapEl && typeof L !== "undefined") {
-      if (!L.DomUtil.get("map")._leaflet_id) {
-        const map = L.map("map").setView([20, 0], 2);
-        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-            attribution: "&copy; OpenStreetMap contributors",
-        }).addTo(map);
-        const markerCluster = L.markerClusterGroup();
-        map.addLayer(markerCluster);
-        fetch("/map_data")
-            .then((res) => res.json())
-            .then((locations) => {
-            locations.forEach((loc) => {
-                const thumb = loc.path.endsWith(".mp4")
-                ? `/video_thumb?path=${encodeURIComponent(loc.path)}`
-                : `/image_thumb?path=${encodeURIComponent(loc.path)}`;
-                const marker = L.marker([loc.lat, loc.lng]);
-                const isVideo = loc.path.match(/\.(mp4|mov|avi|mkv)$/i);
-                marker.bindPopup(`
-                    <div style="text-align: center;">
-                        <img src="${thumb}" style="width: 150px; border-radius: 8px; margin-bottom: 8px; cursor: pointer;" 
-                             onclick="openMedia('${encodeURIComponent(loc.path)}', ${!!isVideo})"
-                             onerror="this.src='/static/video-placeholder.png'"><br>
-                        <a href="/search_area?lat=${loc.lat}&lng=${loc.lng}&radius=5" style="color: #19CFFF; text-decoration: none; font-weight: 500;">View Nearby</a>
-                    </div>
-                `);
-                markerCluster.addLayer(marker);
-            });
-            });
-      }
-    }
 });

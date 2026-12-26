@@ -108,13 +108,13 @@ def test_stack_together_needs_two_existing_media(scratch_db):
         stack_store.stack_together([a, 999])
 
 
-def test_stack_paths_lists_earliest_first(scratch_db):
+def test_stack_members_are_listed_earliest_first(scratch_db):
     late, early = add("late.jpg", 2000.0), add("early.jpg", 1000.0)
     stack_store.replace_auto_links(late, [(early, "copy", 0.98)], None)
-    assert stack_store.stack_paths(late) == ["early.jpg", "late.jpg"]
+    assert [m["id"] for m in stack_store.stack_members(late)] == [early, late]
     lone = add("lone.jpg")
-    assert stack_store.stack_paths(lone) == ["lone.jpg"]
-    assert stack_store.stack_paths(999) == []
+    assert stack_store.stack_members(lone) == [{"id": lone, "name": "lone.jpg", "video": False}]
+    assert stack_store.stack_members(999) == []
 
 
 def test_deleting_a_media_rebuilds_its_former_stack(scratch_db):

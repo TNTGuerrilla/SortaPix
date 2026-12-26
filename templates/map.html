@@ -99,7 +99,7 @@
                 const iconHtml = `
                     <div class="custom-pin">
                         <span class="material-symbols-outlined pin-icon">location_on</span>
-                        <img src="/image_thumb?path=${encodeURIComponent(item.path)}" class="pin-thumb" onerror="this.src='/static/video-placeholder.png'">
+                        <img src="/${item.video ? 'video_thumb' : 'image_thumb'}?id=${item.id}" class="pin-thumb" onerror="this.src='/static/video-placeholder.png'">
                     </div>
                 `;
                 
@@ -116,9 +116,9 @@
                 // Popup with image
                 const popupContent = `
                     <div style="text-align: center;">
-                        <img src="/image_thumb?path=${encodeURIComponent(item.path)}" style="width: 200px; border-radius: 8px; margin-bottom: 8px;">
+                        <img src="/${item.video ? 'video_thumb' : 'image_thumb'}?id=${item.id}" style="width: 200px; border-radius: 8px; margin-bottom: 8px;">
                         <br>
-                        <button onclick="openMedia('${encodeURIComponent(item.path.replace(/\\/g, '/'))}', ${/\.(mp4|mov|avi|mkv)$/i.test(item.path)})" class="icon-btn" style="width: auto; padding: 4px 12px; font-size: 12px; margin: 0 auto;">
+                        <button onclick="openMedia(${item.id}, ${item.video})" class="icon-btn" style="width: auto; padding: 4px 12px; font-size: 12px; margin: 0 auto;">
                             View
                         </button>
                     </div>

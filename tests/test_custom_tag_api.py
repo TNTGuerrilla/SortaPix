@@ -26,6 +26,15 @@ def client(tmp_path, monkeypatch):
 JSON = {"Content-Type": "application/json"}
 
 
+@pytest.fixture
+def photo(client):
+    conn = db._connect()
+    media_id = conn.execute("INSERT INTO Media (Path, Modified, Size) VALUES ('photo.jpg', 0, 1)").lastrowid
+    conn.commit()
+    conn.close()
+    return media_id
+
+
 def test_create_list_and_delete(client):
     created = client.post("/api/custom_tags", json={"name": "koozie", "phrase": "a foam can sleeve"})
     assert created.status_code == 200
@@ -63,66 +72,66 @@ def test_ids_too_large_for_sqlite_are_not_found(client):
     assert client.post(f"/api/custom_tags/{tag_id}/line", json={"media_id": huge}).status_code == 400
 
 
-def test_example_errors_map_to_status_codes(client, monkeypatch):
+def test_example_errors_map_to_status_codes(client, photo, monkeypatch):
     from analyzer import custom_tags
 
     def raiser(exc):
-        def fake(names, media_path, box):
+        def fake(names, media_id, box):
             raise exc
         return fake
 
-    body = {"media_path": "a.jpg", "box": [0, 0, 10, 10], "name": "koozie"}
+    body = {"media_id": photo, "box": [0, 0, 10, 10], "name": "koozie"}
     monkeypatch.setattr(custom_tags, "add_examples", raiser(ValueError("tiny box")))
     assert client.post("/api/custom_tag_examples", json=body).status_code == 400
     monkeypatch.setattr(custom_tags, "add_examples", raiser(LookupError("missing")))
     assert client.post("/api/custom_tag_examples", json=body).status_code == 404
     monkeypatch.setattr(custom_tags, "add_examples", raiser(RuntimeError("not ready")))
     assert client.post("/api/custom_tag_examples", json=body).status_code == 503
-    assert client.post("/api/custom_tag_examples", json={"media_path": "a.jpg", "name": "k"}).status_code == 400
+    assert client.post("/api/custom_tag_examples", json={"media_id": photo, "name": "k"}).status_code == 400
 
 
-def test_example_rejects_non_finite_box_values(client, monkeypatch):
+def test_example_rejects_non_finite_box_values(client, photo, monkeypatch):
     from analyzer import custom_tags
 
     calls = []
-    monkeypatch.setattr(custom_tags, "add_examples", lambda names, media_path, box: calls.append(box))
+    monkeypatch.setattr(custom_tags, "add_examples", lambda names, media_id, box: calls.append(box))
 
     for bad in ["NaN", "Infinity", "-Infinity"]:
-        body = '{"media_path": "a.jpg", "name": "k", "box": [0, 0, %s, 10]}' % bad
+        body = '{"media_id": %d, "name": "k", "box": [0, 0, %s, 10]}' % (photo, bad)
         response = client.post("/api/custom_tag_examples", content=body, headers=JSON)
         assert response.status_code == 400
     assert calls == []
 
 
-def test_example_with_several_names_returns_every_tag(client, monkeypatch):
+def test_example_with_several_names_returns_every_tag(client, photo, monkeypatch):
     from analyzer import custom_tags
 
     seen = []
 
-    def fake(names, media_path, box):
+    def fake(names, media_id, box):
         seen.append(names)
         return [(7, "Farmall"), (8, "tractor")]
 
     monkeypatch.setattr(custom_tags, "add_examples", fake)
-    body = {"media_path": "a.jpg", "box": [0, 0, 10, 10], "name": "Farmall, Tractor"}
+    body = {"media_id": photo, "box": [0, 0, 10, 10], "name": "Farmall, Tractor"}
     response = client.post("/api/custom_tag_examples", json=body)
     assert response.status_code == 200
     assert response.json() == {"tags": [{"tag_id": 7, "name": "Farmall"}, {"tag_id": 8, "name": "tractor"}],
                                "tag_id": 7, "name": "Farmall"}
-    body = {"media_path": "a.jpg", "box": [0, 0, 10, 10], "names": ["Farmall", "Tractor"]}
+    body = {"media_id": photo, "box": [0, 0, 10, 10], "names": ["Farmall", "Tractor"]}
     assert client.post("/api/custom_tag_examples", json=body).status_code == 200
     assert seen == ["Farmall, Tractor", ["Farmall", "Tractor"]]
     for bad in [{"names": "Farmall"}, {"names": ["ok", 3]}, {"names": []}, {"name": 5}, {}]:
-        body = {"media_path": "a.jpg", "box": [0, 0, 10, 10], **bad}
+        body = {"media_id": photo, "box": [0, 0, 10, 10], **bad}
         assert client.post("/api/custom_tag_examples", json=body).status_code == 400
     assert len(seen) == 2
 
 
-def test_example_with_one_name_still_works(client, monkeypatch):
+def test_example_with_one_name_still_works(client, photo, monkeypatch):
     from analyzer import custom_tags
 
-    monkeypatch.setattr(custom_tags, "add_examples", lambda names, media_path, box: [(3, "koozie")])
-    body = {"media_path": "a.jpg", "box": [0, 0, 10, 10], "name": "Koozie"}
+    monkeypatch.setattr(custom_tags, "add_examples", lambda names, media_id, box: [(3, "koozie")])
+    body = {"media_id": photo, "box": [0, 0, 10, 10], "name": "Koozie"}
     response = client.post("/api/custom_tag_examples", json=body)
     assert response.json() == {"tags": [{"tag_id": 3, "name": "koozie"}], "tag_id": 3, "name": "koozie"}
 

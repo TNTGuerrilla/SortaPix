@@ -5,7 +5,7 @@
     let bar = null;
 
     function tiles() {
-        return Array.from(document.querySelectorAll('.gallery .thumb[data-path]'));
+        return Array.from(document.querySelectorAll('.gallery .thumb[data-id]'));
     }
 
     function selected() {
@@ -51,7 +51,7 @@
     // Capture phase: a click on a tile in select mode never opens the viewer.
     document.addEventListener('click', e => {
         if (!active) return;
-        const tile = e.target.closest('.gallery .thumb[data-path]');
+        const tile = e.target.closest('.gallery .thumb[data-id]');
         if (!tile) return;
         e.preventDefault();
         e.stopPropagation();
@@ -77,15 +77,11 @@
     }, true);
 
     async function stackSelected() {
-        const paths = [];
-        selected().forEach(t => {
-            paths.push(t.dataset.path);
-            try { JSON.parse(t.dataset.stack || '[]').forEach(p => paths.push(p)); } catch (err) { /* ignore */ }
-        });
+        const ids = selected().map(tileMedia).flatMap(media => [media.id, ...media.stack.map(m => m.id)]);
         const res = await fetch('/api/stacks', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ paths: [...new Set(paths)] })
+            body: JSON.stringify({ ids: [...new Set(ids)] })
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) { customAlert('Error: ' + (data.error || res.statusText)); return; }

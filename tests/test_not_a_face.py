@@ -70,8 +70,14 @@ def faces_in(name):
     return rows
 
 
-def reject(client, box=TIRE, path="photo.jpg"):
-    return client.post("/not_a_face", json={"media_path": path, "box": box})
+def number(name="photo.jpg"):
+    from database import db
+
+    return db.media_id_for_path(name)
+
+
+def reject(client, box=TIRE, media_id=None):
+    return client.post("/not_a_face", json={"media_id": media_id or number(), "box": box})
 
 
 def test_only_the_chosen_box_is_removed(library, client):
@@ -82,7 +88,7 @@ def test_only_the_chosen_box_is_removed(library, client):
 def test_a_face_the_user_named_can_be_removed_too(library, client):
     from database import db
 
-    db.correct_face_tag("photo.jpg", "Person 7", "Known Person", TIRE)
+    db.correct_face_tag(number(), "Person 7", "Known Person", TIRE)
     assert reject(client).status_code == 200
     assert faces_in("photo.jpg") == [("Known Person", 100)]
 
@@ -133,7 +139,7 @@ def test_drawing_a_face_there_again_undoes_the_removal(library, client):
     from database import db
 
     reject(client)
-    db.add_manual_face("photo.jpg", "Known Person", [405, 402, 598, 601])
+    db.add_manual_face(number(), "Known Person", [405, 402, 598, 601])
 
     assert db.rejected_face_boxes("photo.jpg") == []
 
@@ -144,17 +150,17 @@ def test_an_incomplete_box_is_refused(library, client, box):
     assert len(faces_in("photo.jpg")) == 2
 
 
-@pytest.mark.parametrize("box, path", [([1, 1, 9, 9], "photo.jpg"), (TIRE, "missing.jpg")])
-def test_a_face_that_is_not_there_changes_nothing(library, client, box, path):
+@pytest.mark.parametrize("box, media_id", [([1, 1, 9, 9], None), (TIRE, 999)])
+def test_a_face_that_is_not_there_changes_nothing(library, client, box, media_id):
     from database import db
 
-    assert reject(client, box, path).status_code == 404
+    assert reject(client, box, media_id).status_code == 404
     assert len(faces_in("photo.jpg")) == 2
     assert db.rejected_face_boxes("photo.jpg") == []
 
 
-def test_a_photo_outside_the_library_is_refused(library, client):
-    assert reject(client, path="../photo.jpg").status_code == 400
+def test_a_path_is_refused(library, client):
+    assert reject(client, media_id="../photo.jpg").status_code == 400
 
 
 def test_analyzing_again_does_not_bring_the_tire_back(library, client, categorize, monkeypatch):

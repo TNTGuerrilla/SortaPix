@@ -2,34 +2,33 @@
 
 let currentCropper = null;
 let currentGallery = {
-    paths: [],
-    stacks: [],
-    shownPath: null,
+    tiles: [],
+    shown: null,
     currentIndex: -1,
     options: {}
 };
 
-function isVideoPath(path) {
-    return /\.(mp4|mov|avi|mkv)$/i.test(path);
+// What a gallery tile stands for: one photo or video, and the others folded
+// into its stack.
+function tileMedia(tile) {
+    let stack = [];
+    try { stack = JSON.parse(tile.dataset.stack || "[]"); } catch (e) { /* a tile without a stack */ }
+    return { id: Number(tile.dataset.id), name: tile.dataset.name, video: tile.dataset.video === "true", stack };
 }
 
-function showModal(path, isVideo, options = {}) {
-    // The gallery on screen, as tiles: each tile's path and its folded stack.
+function showModal(id, isVideo, options = {}) {
     // Rebuilt on every open so lazily loaded tiles are included.
-    const tiles = Array.from(document.querySelectorAll('.thumb[data-path]'));
-    currentGallery.paths = tiles.map(t => t.dataset.path);
-    currentGallery.stacks = tiles.map(t => {
-        try { return JSON.parse(t.dataset.stack || "[]"); } catch (e) { return []; }
-    });
-    currentGallery.currentIndex = currentGallery.paths.indexOf(path);
+    currentGallery.tiles = Array.from(document.querySelectorAll('.thumb[data-id]')).map(tileMedia);
+    currentGallery.currentIndex = currentGallery.tiles.findIndex(t => t.id === id);
     currentGallery.options = options;
-    renderModalContent(path, isVideo, options);
+    // The map and other pages without tiles open a photo by its number alone.
+    renderModalContent(currentGallery.tiles[currentGallery.currentIndex] || { id, name: "", video: isVideo }, options);
 }
 
-function renderModalContent(path, isVideo, options) {
+function renderModalContent(media, options) {
     // The photo on screen: a stack member picked in the strip, not always
     // the tile at currentIndex.
-    currentGallery.shownPath = path;
+    currentGallery.shown = media;
     const modal = document.getElementById("media-modal");
     const mediaContainer = document.getElementById("media-view");
     const sidebarContainer = document.getElementById("sidebar-content");
@@ -92,25 +91,23 @@ function renderModalContent(path, isVideo, options) {
     if (currentGallery.currentIndex > 0) navOverlay.appendChild(prevBtn);
     else navOverlay.appendChild(document.createElement("div")); // spacer
 
-    if (currentGallery.currentIndex < currentGallery.paths.length - 1) navOverlay.appendChild(nextBtn);
+    if (currentGallery.currentIndex < currentGallery.tiles.length - 1) navOverlay.appendChild(nextBtn);
     else navOverlay.appendChild(document.createElement("div")); // spacer
 
     mediaContainer.appendChild(navOverlay);
   
     // 1. Load Media
     try {
-        if (isVideo) {
+        if (media.video) {
             const video = document.createElement("video");
             video.controls = true;
             video.autoplay = true;
             video.playsInline = true;
             
             const source = document.createElement("source");
-            source.src = `/media_proxy?path=${encodeURIComponent(path)}`;
-            
-            const parts = path.split('.');
-            const ext = parts.length > 1 ? parts.pop().toLowerCase() : 'mp4';
-            source.type = `video/${ext === 'mkv' ? 'x-matroska' : ext}`;
+            // No type: the server names it, and a browser skips a source whose
+            // type it does not know, even when it could play the video.
+            source.src = `/media_proxy?id=${media.id}`;
             
             video.appendChild(source);
             mediaContainer.appendChild(video);
@@ -129,16 +126,16 @@ function renderModalContent(path, isVideo, options) {
                 img.style.opacity = "1";
             });
             
-            img.src = `/media_proxy?path=${encodeURIComponent(path)}`;
+            img.src = `/media_proxy?id=${media.id}`;
             mediaContainer.appendChild(img);
         }
-        renderStackStrip(mediaContainer, path, isVideo);
+        renderStackStrip(mediaContainer, media);
 
         modal.style.display = "flex";
         document.body.style.overflow = "hidden";
         
         // 2. Fetch & Render Metadata (Sidebar)
-        fetchMetadata(path, sidebarContainer, options);
+        fetchMetadata(media, sidebarContainer, options);
 
     } catch (e) {
         console.error("Error building modal content:", e);
@@ -149,51 +146,45 @@ function renderModalContent(path, isVideo, options) {
 function prevMedia() {
     if (currentGallery.currentIndex > 0) {
         currentGallery.currentIndex--;
-        const path = currentGallery.paths[currentGallery.currentIndex];
-        const isVideo = path.match(/\.(mp4|mov|avi|mkv)$/i);
-        renderModalContent(path, isVideo, currentGallery.options);
+        renderModalContent(currentGallery.tiles[currentGallery.currentIndex], currentGallery.options);
     }
 }
 
 function nextMedia() {
-    if (currentGallery.currentIndex < currentGallery.paths.length - 1) {
+    if (currentGallery.currentIndex < currentGallery.tiles.length - 1) {
         currentGallery.currentIndex++;
-        const path = currentGallery.paths[currentGallery.currentIndex];
-        const isVideo = path.match(/\.(mp4|mov|avi|mkv)$/i);
-        renderModalContent(path, isVideo, currentGallery.options);
+        renderModalContent(currentGallery.tiles[currentGallery.currentIndex], currentGallery.options);
     }
 }
 
 // The folded members of the current tile's stack, or null.
 function currentStack() {
-    const i = currentGallery.currentIndex;
-    if (i < 0) return null;
-    const others = (currentGallery.stacks || [])[i] || [];
-    return others.length ? [currentGallery.paths[i], ...others] : null;
+    const tile = currentGallery.tiles[currentGallery.currentIndex];
+    return tile && tile.stack.length ? [tile, ...tile.stack] : null;
 }
 
-function renderStackStrip(container, shownPath, isVideo = false) {
+function renderStackStrip(container, shown) {
     const folded = currentStack();
     if (!folded) return;
     const strip = document.createElement("div");
     // At the bottom the strip would cover a video's native controls.
-    strip.className = "stack-strip" + (isVideo ? " over-video" : "");
+    strip.className = "stack-strip" + (shown.video ? " over-video" : "");
     strip.addEventListener("click", e => e.stopPropagation());
 
     const items = document.createElement("div");
     items.className = "stack-strip-items";
-    const addItem = (p, dimmed) => {
+    const addItem = (media, dimmed) => {
         const button = document.createElement("button");
-        button.className = "stack-strip-item" + (p === shownPath ? " current" : "") + (dimmed ? " dimmed" : "");
-        button.title = p.split("/").pop();
+        button.className = "stack-strip-item" + (media.id === shown.id ? " current" : "") + (dimmed ? " dimmed" : "");
+        button.title = media.name;
         const img = document.createElement("img");
         img.alt = "";
-        img.src = (isVideoPath(p) ? "/video_thumb?path=" : "/image_thumb?path=") + encodeURIComponent(p);
+        img.src = previewUrl(media);
         button.appendChild(img);
-        button.onclick = () => renderModalContent(p, isVideoPath(p), currentGallery.options);
+        button.onclick = () => renderModalContent(media, currentGallery.options);
         items.appendChild(button);
     };
-    folded.forEach(p => addItem(p, false));
+    folded.forEach(media => addItem(media, false));
     strip.appendChild(items);
 
     const actions = document.createElement("div");
@@ -206,12 +197,13 @@ function renderStackStrip(container, shownPath, isVideo = false) {
         return b;
     };
     const showAll = action("Show all", async () => {
-        const data = await fetch(`/api/stack?path=${encodeURIComponent(folded[0])}`).then(r => r.json());
-        (data.members || []).filter(p => !folded.includes(p)).forEach(p => addItem(p, true));
+        const data = await fetch(`/api/stack?id=${folded[0].id}`).then(r => r.json());
+        const known = new Set(folded.map(media => media.id));
+        (data.members || []).filter(media => !known.has(media.id)).forEach(media => addItem(media, true));
         showAll.remove();
     });
     showAll.hidden = true;
-    fetch(`/api/stack?path=${encodeURIComponent(folded[0])}`).then(r => r.json()).then(data => {
+    fetch(`/api/stack?id=${folded[0].id}`).then(r => r.json()).then(data => {
         const total = (data.members || []).length;
         if (total > folded.length) {
             showAll.textContent = `Show all ${total}`;
@@ -224,7 +216,7 @@ function renderStackStrip(container, shownPath, isVideo = false) {
         const res = await fetch(url, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ path: shownPath })
+            body: JSON.stringify({ media_id: shown.id })
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) { customAlert("Error: " + (data.error || res.statusText)); return; }
@@ -238,8 +230,8 @@ function renderStackStrip(container, shownPath, isVideo = false) {
     container.appendChild(strip);
 }
 
-function fetchMetadata(path, container, options = {}) {
-    fetch(`/metadata/${encodeURIComponent(path)}`)
+function fetchMetadata(media, container, options = {}) {
+    fetch(`/metadata/${media.id}`)
     .then(res => res.json())
     .then(data => {
         if (!container) return; // closed before fetch finished
@@ -260,7 +252,7 @@ function fetchMetadata(path, container, options = {}) {
         container.appendChild(title);
 
         // Conditional Buttons
-        const isImage = !path.match(/\.(mp4|mov|avi|mkv)$/i);
+        const isImage = !media.video;
         
         if (isImage) {
             if (options.person) {
@@ -274,7 +266,7 @@ function fetchMetadata(path, container, options = {}) {
                 btn.style.borderRadius = "8px";
                 btn.style.gap = "8px";
                 btn.innerHTML = `<span class="material-symbols-outlined">face</span><span>Set as Profile Pic</span>`;
-                btn.onclick = () => openCropModal(path, 'person', options.person);
+                btn.onclick = () => openCropModal(media.id, 'person', options.person);
                 container.appendChild(btn);
             }
             
@@ -289,14 +281,14 @@ function fetchMetadata(path, container, options = {}) {
                 btn.style.borderRadius = "8px";
                 btn.style.gap = "8px";
                 btn.innerHTML = `<span class="material-symbols-outlined">photo_album</span><span>Set as Album Cover</span>`;
-                btn.onclick = () => openCropModal(path, 'album', options.album);
+                btn.onclick = () => openCropModal(media.id, 'album', options.album);
                 container.appendChild(btn);
             }
         }
 
         // Download Button
         const downloadBtn = document.createElement("a");
-        downloadBtn.href = `/download/${encodeURIComponent(data.filename)}`;
+        downloadBtn.href = `/download/${media.id}`;
         downloadBtn.className = "icon-btn";
         downloadBtn.style.width = "100%";
         downloadBtn.style.marginBottom = "24px";
@@ -325,7 +317,7 @@ function fetchMetadata(path, container, options = {}) {
             <span class="material-symbols-outlined">person_add</span>
             <span>Add Missing Face</span>
         `;
-        addFaceBtn.onclick = () => enableManualSelection(path);
+        addFaceBtn.onclick = () => enableManualSelection(media);
         container.appendChild(addFaceBtn);
 
         if (isImage) {
@@ -342,7 +334,7 @@ function fetchMetadata(path, container, options = {}) {
                 <span class="material-symbols-outlined">sell</span>
                 <span>Tag an object</span>
             `;
-            tagObjectBtn.onclick = () => enableManualSelection(path, "object");
+            tagObjectBtn.onclick = () => enableManualSelection(media, "object");
             container.appendChild(tagObjectBtn);
         }
 
@@ -394,11 +386,11 @@ function fetchMetadata(path, container, options = {}) {
         // Objects get their own editable section; faces, scenes, colors, and
         // text keep the plain rows. Skipped entirely when the file has no
         // database record yet (still being analyzed, or skipped), since the
-        // add/remove/confirm form has no media_path to edit.
+        // add/remove/confirm form has no photo to edit.
         if (data.tags) {
             const { objects, ...otherTags } = data.tags;
             addSection("Analysis Tags", otherTags);
-            renderObjectTags(container, path, objects || [], data.suggestions || [], options);
+            renderObjectTags(container, media, objects || [], data.suggestions || [], options);
         }
         addSection("GPS Data", data.gps);
         addSection("EXIF Data", data.exif);
@@ -422,7 +414,7 @@ function fetchMetadata(path, container, options = {}) {
     });
 }
 
-function renderObjectTags(container, path, objects, suggestions, options) {
+function renderObjectTags(container, media, objects, suggestions, options) {
     const section = document.createElement("div");
     section.className = "meta-section";
 
@@ -440,7 +432,7 @@ function renderObjectTags(container, path, objects, suggestions, options) {
     }
     objects.forEach(tag => {
         chips.appendChild(makeTagChip(tag, "close", "Remove tag",
-            () => editTag(path, tag, "remove", container, options)));
+            () => editTag(media, tag, "remove", container, options)));
     });
     section.appendChild(chips);
 
@@ -455,7 +447,7 @@ function renderObjectTags(container, path, objects, suggestions, options) {
         suggestions.forEach(s => {
             const label = `Confirm tag (${Math.round(s.confidence * 100)}% sure)`;
             suggestionChips.appendChild(makeTagChip(s.tag, "add", label,
-                () => editTag(path, s.tag, "confirm", container, options), true));
+                () => editTag(media, s.tag, "confirm", container, options), true));
         });
         section.appendChild(suggestionChips);
     }
@@ -477,7 +469,7 @@ function renderObjectTags(container, path, objects, suggestions, options) {
     form.onsubmit = e => {
         e.preventDefault();
         const tag = input.value.trim();
-        if (tag) editTag(path, tag, "add", container, options);
+        if (tag) editTag(media, tag, "add", container, options);
     };
     section.appendChild(form);
 
@@ -504,26 +496,26 @@ function makeTagChip(text, icon, actionLabel, onAction, isSuggestion = false) {
     return chip;
 }
 
-async function editTag(path, tag, action, container, options) {
+async function editTag(media, tag, action, container, options) {
     try {
         const res = await fetch('/tags', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ media_path: path, tag, action })
+            body: JSON.stringify({ media_id: media.id, tag, action })
         });
         const data = await res.json();
         if (!res.ok || data.error) {
             customAlert("Error: " + (data.error || res.statusText));
             return;
         }
-        fetchMetadata(path, container, options);
+        fetchMetadata(media, container, options);
     } catch (e) {
         console.error(e);
         customAlert("Failed to update tag.");
     }
 }
 
-function enableManualSelection(path, mode = "face") {
+function enableManualSelection(media, mode = "face") {
     const img = document.querySelector("#media-view img");
     if (!img) return;
 
@@ -542,12 +534,12 @@ function enableManualSelection(path, mode = "face") {
         scalable: false,
         ready() {
             // Add Confirm/Cancel buttons overlaid on the view
-            showSelectionControls(path, mode);
+            showSelectionControls(media, mode);
         }
     });
 }
 
-function showSelectionControls(path, mode = "face") {
+function showSelectionControls(media, mode = "face") {
     const container = document.getElementById("media-view");
     
     // Remove existing controls if any
@@ -589,14 +581,14 @@ function showSelectionControls(path, mode = "face") {
         controls.remove();
 
         if (mode === "object") {
-            await saveObjectExample(path, box);
+            await saveObjectExample(media, box);
         } else {
-            await saveManualFace(path, box);
+            await saveManualFace(media, box);
         }
     };
 }
 
-async function saveManualFace(path, box) {
+async function saveManualFace(media, box) {
     const name = await customPrompt("Who is this?", "", "Name Person");
     if (!name) return;
 
@@ -605,7 +597,7 @@ async function saveManualFace(path, box) {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                media_path: path,
+                media_id: media.id,
                 name: name,
                 box: box
             })
@@ -622,7 +614,7 @@ async function saveManualFace(path, box) {
             }
             // Refresh
             const sidebar = document.getElementById("sidebar-content");
-            fetchMetadata(path, sidebar, currentGallery.options);
+            fetchMetadata(media, sidebar, currentGallery.options);
         }
     } catch (e) {
         console.error(e);
@@ -630,7 +622,7 @@ async function saveManualFace(path, box) {
     }
 }
 
-async function saveObjectExample(path, box) {
+async function saveObjectExample(media, box) {
     // Offer existing tag names in the prompt through a datalist.
     const input = document.getElementById("dialog-input");
     let options = document.getElementById("tag-name-options");
@@ -673,13 +665,13 @@ async function saveObjectExample(path, box) {
     // way through may still have tagged the photo with some of the names.
     const refreshSidebar = () => {
         const sidebar = document.getElementById("sidebar-content");
-        fetchMetadata(path, sidebar, currentGallery.options);
+        fetchMetadata(media, sidebar, currentGallery.options);
     };
     try {
         const res = await fetch("/api/custom_tag_examples", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ media_path: path, name: name, box: box })
+            body: JSON.stringify({ media_id: media.id, name: name, box: box })
         });
         const data = await res.json().catch(() => ({}));
         refreshSidebar();
@@ -786,12 +778,12 @@ function drawFaceBoxes(img, faces) {
 // Named apart from options.js renamePerson (the profile page's rename),
 // which loads later and would otherwise replace this function.
 async function correctFaceName(oldName, box) {
-    const currentPath = currentGallery.shownPath || currentGallery.paths[currentGallery.currentIndex];
+    const media = currentGallery.shown;
     const newName = await customPrompt(`Rename "${oldName}" to:`, oldName, "Correct Identity",
                                        { extraText: "Not a face" });
-    if (!newName || newName === oldName || !currentPath) return;
+    if (!newName || newName === oldName || !media) return;
     if (newName === DIALOG_EXTRA) {
-        await removeFace(currentPath, box);
+        await removeFace(media, box);
         return;
     }
 
@@ -800,8 +792,7 @@ async function correctFaceName(oldName, box) {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                // Tile paths are stored decoded; decoding again breaks a name with %.
-                media_path: currentPath,
+                media_id: media.id,
                 old_name: oldName,
                 new_name: newName,
                 box: box
@@ -819,7 +810,7 @@ async function correctFaceName(oldName, box) {
             }
             // Refresh metadata to show new label
             const sidebar = document.getElementById("sidebar-content");
-            fetchMetadata(currentPath, sidebar, currentGallery.options);
+            fetchMetadata(media, sidebar, currentGallery.options);
         }
     } catch (e) {
         console.error(e);
@@ -828,16 +819,16 @@ async function correctFaceName(oldName, box) {
 }
 
 // Removes only the clicked box. Other faces on the photo are not touched.
-async function removeFace(path, box) {
+async function removeFace(media, box) {
     try {
         const res = await fetch('/not_a_face', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ media_path: path, box: box })
+            body: JSON.stringify({ media_id: media.id, box: box })
         });
         const data = await res.json();
         customAlert(data.error ? "Error: " + data.error : data.message);
-        fetchMetadata(path, document.getElementById("sidebar-content"), currentGallery.options);
+        fetchMetadata(media, document.getElementById("sidebar-content"), currentGallery.options);
     } catch (e) {
         console.error(e);
         customAlert("Failed to remove the face.");
@@ -885,11 +876,11 @@ document.addEventListener('keydown', (e) => {
     }
 });
 
-function openCropModal(path, type, targetName) {
+function openCropModal(id, type, targetName) {
     const modal = document.getElementById("crop-modal");
     const image = document.getElementById("crop-image");
     
-    image.src = `/media_proxy?path=${encodeURIComponent(path)}`;
+    image.src = `/media_proxy?id=${id}`;
     modal.style.display = "flex";
 
     if (currentCropper) {
@@ -912,7 +903,7 @@ function openCropModal(path, type, targetName) {
         });
     };
 
-    document.getElementById("crop-confirm").onclick = () => saveCrop(path, type, targetName);
+    document.getElementById("crop-confirm").onclick = () => saveCrop(id, type, targetName);
 }
 
 function closeCropModal() {
@@ -924,7 +915,7 @@ function closeCropModal() {
     }
 }
 
-async function saveCrop(originalPath, type, targetName) {
+async function saveCrop(originalId, type, targetName) {
     if (!currentCropper) return;
 
     const canvas = currentCropper.getCroppedCanvas({
@@ -937,7 +928,7 @@ async function saveCrop(originalPath, type, targetName) {
         formData.append('file', blob, 'avatar.jpg');
         formData.append('type', type);
         formData.append('target', targetName);
-        formData.append('original_path', originalPath);
+        formData.append('original_id', originalId);
 
         try {
             const res = await fetch('/api/save_avatar', {
