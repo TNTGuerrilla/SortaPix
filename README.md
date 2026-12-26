@@ -53,6 +53,8 @@ The web interface allows users to upload, search, organize, and manage media fil
 
 - Settings page for the description search model size, updates, users, and your own web addresses
 
+- A layout for phones, with a bar at the bottom, photos that fill the screen, and swiping between them
+
 - Toggleable light/dark theme persists between sessions/per device.
 
 ## Technology Stack:
@@ -209,6 +211,10 @@ If you ever start over with an empty library, the files in these trash folders s
 
 SortaPix refuses to delete a file that has changed since the last scan, or that is in the folder only through a link.
 
+## On a phone
+
+Open SortaPix's address in the phone's browser. Photos, Albums and People are in the bar at the bottom, and "More" has the rest. In an opened photo, swipe to the side for the next one, and tap "Details" for its tags, faces and file. Hold a photo in the gallery to select several. The phone's Back button closes what is open.
+
 ## Opening SortaPix from other places
 
 These addresses work without any setup:
@@ -228,7 +234,7 @@ These addresses work without any setup:
 Each person can have a name and password of their own. Everyone shares the same photos, tags, people and albums, and may change all of them. To begin:
 
 1. On the computer that runs SortaPix, open "Settings" in the browser window that SortaPix opened, and choose "Add the first user". This turns the login on, so every device then asks for a name and password.
-2. Add the others there, too. Everyone can change their own password under "Settings".
+2. Add the others there, too. Each person finds "Account" behind the round picture at the top right, for their own password, picture and color.
 
 With "Remember this device", a device stays signed in for 30 days, and otherwise for 8 hours.
 

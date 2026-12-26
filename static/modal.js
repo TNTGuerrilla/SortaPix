@@ -196,8 +196,7 @@ function renderModalContent(media, options) {
 // few requests at a time, so those for a drive that does not answer would hold
 // up the next photo.
 function clearView(container) {
-    if (currentCropper) currentCropper.destroy();
-    currentCropper = null;
+    stopMarking();
     if (currentGallery.leaving) currentGallery.leaving.abort();
     if (currentGallery.photo) currentGallery.photo.removeAttribute("src");
     currentGallery.leaving = currentGallery.photo = null;
@@ -699,6 +698,9 @@ function enableManualSelection(media, mode = "face") {
     });
 }
 
+// Take away the box that is being drawn on the photo, and its buttons.
+let stopMarking = () => {};
+
 function showSelectionControls(media, mode = "face") {
     const container = document.getElementById("media-view");
     
@@ -711,6 +713,7 @@ function showSelectionControls(media, mode = "face") {
     controls.style.position = "absolute";
     controls.style.bottom = "20px";
     controls.style.left = "50%";
+    controls.style.width = "max-content";
     controls.style.transform = "translateX(-50%)";
     controls.style.zIndex = "2000";
     controls.style.display = "flex";
@@ -723,11 +726,18 @@ function showSelectionControls(media, mode = "face") {
 
     container.appendChild(controls);
 
-    document.getElementById("sel-cancel").onclick = (e) => {
-        e.stopPropagation();
+    const forget = backCloses(() => stopMarking());
+    stopMarking = () => {
+        stopMarking = () => {};
+        forget();
         if (currentCropper) currentCropper.destroy();
         currentCropper = null;
         controls.remove();
+    };
+
+    document.getElementById("sel-cancel").onclick = (e) => {
+        e.stopPropagation();
+        stopMarking();
     };
 
     document.getElementById("sel-confirm").onclick = async (e) => {
@@ -735,10 +745,7 @@ function showSelectionControls(media, mode = "face") {
         const data = currentCropper.getData(true); // true = rounded integers
         const box = [data.x, data.y, data.x + data.width, data.y + data.height];
         
-        // Cleanup UI
-        if (currentCropper) currentCropper.destroy();
-        currentCropper = null;
-        controls.remove();
+        stopMarking();
 
         if (mode === "object") {
             await saveObjectExample(media, box);
