@@ -68,17 +68,14 @@ def sample_photo():
 
 @pytest.fixture(autouse=True)
 def login_files(monkeypatch, tmp_path_factory):
-    """Keep the tests away from this library's own password, and let them hash
+    """Keep the tests away from this library's own users, and let them hash
     quickly. The login starts out off."""
     from backend import auth, host_link, users
 
     folder = tmp_path_factory.mktemp("login")
-    monkeypatch.setattr(auth, "AUTH_FILE", str(folder / "auth.json"))
-    monkeypatch.setattr(auth, "RESET_FILE", str(folder / "password-reset-code.txt"))
     monkeypatch.setattr(users, "FILE", str(folder / "auth.json"))
     monkeypatch.setattr(users, "SCRYPT_COST", {"n": 16, "r": 8, "p": 1})
     monkeypatch.setattr(host_link, "FILE", str(folder / "host-browsers.json"))
-    monkeypatch.setattr(auth, "SCRYPT_COST", {"n": 16, "r": 8, "p": 1})
     auth.forget_everything()
     yield folder
     auth.forget_everything()

@@ -65,7 +65,7 @@ def test_main_web_does_not_load_the_app_itself():
 
 
 def test_resetting_the_password_starts_no_server_and_loads_no_models():
-    assert start_main_web("--reset-password") == "not started backend"
+    assert start_main_web("--users") == "not started backend"
 
 
 @pytest.mark.slow

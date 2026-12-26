@@ -74,7 +74,7 @@ def server(monkeypatch):
 def app(tmp_path, monkeypatch, server, login_files):
     """Version 1.1.0 in a folder of its own, started by the launcher, with the
     login on and version 1.2.0 published."""
-    from backend import auth
+    from backend import users
 
     for name, text in {"backend/api.py": "old", "backend/gone.py": "old", "requirements.txt": "torch==1\n",
                        "requirements-gpu.txt": "torch==1+cu126\n-r requirements.txt\n",
@@ -89,7 +89,7 @@ def app(tmp_path, monkeypatch, server, login_files):
     monkeypatch.setattr(updates, "restart_to_install", lambda: restarts.append(1))
     monkeypatch.setattr(updates, "settings", {})
     monkeypatch.setattr(updates, "_progress", {})
-    auth.set_password("a password")
+    users.add("Anna", "a password")
     publish(server, {"backend/api.py": "new", "requirements.txt": "torch==1\n",
                      "requirements-gpu.txt": "torch==1+cu126\n-r requirements.txt\n"})
     return type("App", (), {"folder": tmp_path, "restarts": restarts, "server": server})
@@ -407,13 +407,13 @@ def test_a_built_release_can_be_installed_and_holds_nothing_of_the_user(app):
 
 @pytest.fixture
 def client(app):
-    from backend import auth
+    from backend import auth, users
 
     website = FastAPI()
     website.include_router(updates.router)
     website.add_middleware(auth.LoginRequired)
     client = TestClient(website)
-    client.cookies.set(auth.COOKIE, auth.start_session())
+    client.cookies.set(auth.COOKIE, users.start_session(users.everyone()[0].id, True)[0])
     return client
 
 
@@ -460,11 +460,11 @@ def test_a_failed_check_is_shown(client, app):
 
 @pytest.mark.parametrize("obstacle, message", [("login", "login"), ("git", "git pull"), ("launcher", "main_web.py")])
 def test_what_stands_in_the_way_is_explained_and_enforced(client, app, monkeypatch, obstacle, message):
-    from backend import auth
+    from backend import users
 
     client.post("/updates/check")
     if obstacle == "login":
-        auth.turn_off()
+        users.turn(False)
     elif obstacle == "git":
         (app.folder / ".git").mkdir()
     else:

@@ -410,10 +410,10 @@ def main(arguments):
     use_utf8_output()
     # Everything is found relative to this folder, wherever the terminal is.
     os.chdir(ROOT)
-    if "--reset-password" in arguments:
-        from backend.auth import reset_from_terminal
+    if "--users" in arguments:
+        from backend import users_terminal
 
-        reset_from_terminal()
+        users_terminal.run()
         return 0
     if "--erase" in arguments:
         from backend.erase import run_from_terminal

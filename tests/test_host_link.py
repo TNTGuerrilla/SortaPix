@@ -9,7 +9,7 @@ import threading
 import pytest
 
 import launcher
-from backend import auth, host_link
+from backend import auth, host_link, users
 
 ONLY_HERE = "/open_directory?id=1", "/api/browse", "/api/folders/browse"
 
@@ -92,18 +92,46 @@ def test_a_made_up_cookie_proves_nothing(visitor):
         assert not is_on_host(browser)
 
 
-def test_a_link_does_not_sign_in(visitor, monkeypatch):
-    auth.set_password("correct horse")
-    browser, link = visitor(), host_link.create()
-    response = browser.get(link, headers={"accept": "text/html"})
-    assert response.status_code == 303 and response.headers["location"].startswith("/login?next=")
-    page = browser.get(response.headers["location"]).text
-    target = re.search(r'name="next" value="([^"]+)"', page)[1].replace("&amp;", "&")
-    assert target == link
-    response = browser.post("/login", data={"password": "correct horse", "next": target})
-    assert response.headers["location"] == link
-    browser.get(link)
+def test_a_link_alone_does_not_sign_in(visitor):
+    users.add("Anna", "correct horse")
+    browser = visitor()
+    assert browser.get(host_link.create()).headers["location"] == "/"
+    assert browser.get("/", headers={"accept": "text/html"}).headers["location"].startswith("/login")
+    browser.post("/login", data={"name": "Anna", "password": "correct horse"})
     assert is_on_host(browser)
+
+
+def test_a_link_signs_in_who_was_chosen_for_this_computer(visitor):
+    anna, ben = users.add("Anna", "correct horse"), users.add("Ben", "correct horse")
+    users.sign_in_here(ben.id)
+    assert visitor().get("/open?key=made-up").status_code == 303
+    browser, other, busy = visitor(), visitor(), visitor()
+    link = host_link.create()
+    browser.get(link)
+    other.get(link)
+    assert "signed in as <strong>Ben</strong>" in browser.get("/settings").text
+    assert other.get("/settings").status_code == 401
+
+    # Whoever signed in with a password stays signed in.
+    busy.post("/login", data={"name": "Anna", "password": "correct horse"})
+    busy.get(host_link.create())
+    assert "signed in as <strong>Anna</strong>" in busy.get("/settings").text
+
+    browser.post("/login/out")
+    assert browser.get("/settings").status_code == 401
+    browser.get(host_link.create())
+    assert browser.get("/settings").status_code == 200
+    users.sign_in_here(None)
+    assert browser.get("/settings").status_code == 401 and busy.get("/settings").status_code == 200
+
+
+def test_without_a_login_a_link_signs_nobody_in(visitor):
+    anna = users.add("Anna", "correct horse")
+    users.sign_in_here(anna.id)
+    users.turn(False)
+    browser = visitor()
+    browser.get(host_link.create())
+    assert is_on_host(browser) and auth.COOKIE not in browser.cookies
 
 
 def test_a_browser_is_remembered_for_thirty_days_from_the_last_opening(visitor, clock):

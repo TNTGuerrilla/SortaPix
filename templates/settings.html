@@ -54,7 +54,7 @@
             <input type="text" id="allowed_hosts" name="allowed_hosts" value="{{ allowed_hosts }}"
                 placeholder="e.g. photos.example.com"
                 style="width: 100%; box-sizing: border-box; background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px; padding: 12px; color: var(--text-primary);">
-            <p style="margin-top: 8px; font-size: 13px; color: var(--text-muted);">Most people can leave this empty. Fill it in only if you open SortaPix through a domain name you own, for example with Cloudflare. Separate several with commas.{% if not login_on %} Turn on the login below first: without it, anyone who can open that address can see, change, and delete your photos.{% endif %}</p>
+            <p style="margin-top: 8px; font-size: 13px; color: var(--text-muted);">Most people can leave this empty. Fill it in only if you open SortaPix through a domain name you own, for example with Cloudflare. Separate several with commas.{% if not login_on %} Add a user below first: without one, anyone who can open that address can see and change your library.{% endif %}</p>
         </div>
 
         <div style="margin-top: 12px; display: flex; justify-content: flex-end;">
@@ -81,17 +81,23 @@
 </div>
 
 <div class="settings-card" style="background: var(--bg-secondary); border: 1px solid var(--wireframe); border-radius: 16px; padding: 32px; max-width: 800px; margin-top: 24px;">
-    <h2 style="font-size: 18px; font-weight: 500; margin-bottom: 8px;">Login</h2>
-    {% if login_on %}
-    <p style="font-size: 14px; color: var(--text-secondary); margin-bottom: 16px;">The login is on. Each device stays signed in for 30 days. Setting a new password signs out every device.</p>
-    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px;">
+    <h2 id="login" style="font-size: 18px; font-weight: 500; margin-bottom: 8px;">Users</h2>
+    {% if user %}
+    <p style="font-size: 14px; color: var(--text-secondary); margin-bottom: 16px; overflow-wrap: anywhere;">You are signed in as <strong>{{ user.name }}</strong>. {% if users | length > 1 %}Everyone who can sign in: {{ users | map(attribute="name") | join(", ") }}.{% else %}You are the only user.{% endif %} Everyone shares the same photos, tags, people and albums.</p>
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px;">
+        <a href="/users" style="background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--wireframe); padding: 12px 24px; border-radius: 24px; cursor: pointer; text-decoration: none; font: 500 14px/20px Roboto, sans-serif;">Add a user</a>
+        <a href="/password" style="background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--wireframe); padding: 12px 24px; border-radius: 24px; cursor: pointer; text-decoration: none; font: 500 14px/20px Roboto, sans-serif;">Change my password</a>
         <form method="post" action="/login/out"><button type="submit" style="background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--wireframe); padding: 12px 24px; border-radius: 24px; cursor: pointer; text-decoration: none; font: 500 14px/20px Roboto, sans-serif;">Sign out</button></form>
-        <form method="post" action="/login/code"><button type="submit" style="background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--wireframe); padding: 12px 24px; border-radius: 24px; cursor: pointer; text-decoration: none; font: 500 14px/20px Roboto, sans-serif;">Set a new password</button></form>
-        <a href="/login/off" style="background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--wireframe); padding: 12px 24px; border-radius: 24px; cursor: pointer; text-decoration: none; font: 500 14px/20px Roboto, sans-serif;">Turn off the login</a>
     </div>
+    <p style="font-size: 13px; color: var(--text-muted);">To reset a forgotten password, remove a user, let someone delete files, or turn the login off, go to the computer that runs SortaPix. In the SortaPix folder there, run <code>python main_web.py --users</code></p>
     {% else %}
-    <p style="font-size: 14px; color: var(--text-secondary); margin-bottom: 16px;">The login is off, so anyone on your network can see, change, and delete your photos. Turn it on to ask every device for a password. You need to be able to open files on the computer that runs SortaPix.</p>
-    <form method="post" action="/login/code"><button type="submit" style="background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--wireframe); padding: 12px 24px; border-radius: 24px; cursor: pointer; text-decoration: none; font: 500 14px/20px Roboto, sans-serif;">Turn on the login</button></form>
+    <p style="font-size: 14px; color: var(--text-secondary); margin-bottom: 16px; overflow-wrap: anywhere;">The login is off, so anyone on your network can see your photos, and change their tags, people and albums. {% if not on_host %}To turn it on, open this page on the computer that runs SortaPix, in the browser that SortaPix opened there.{% elif has_users %}Your users are kept.{% else %}Add a user to ask every device for a name and password.{% endif %}</p>
+    {% if on_host %}
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px;">
+        {% if has_users %}<form method="post" action="/login/on"><button type="submit" style="background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--wireframe); padding: 12px 24px; border-radius: 24px; cursor: pointer; text-decoration: none; font: 500 14px/20px Roboto, sans-serif;">Turn on the login</button></form>{% endif %}
+        <a href="/users" style="background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--wireframe); padding: 12px 24px; border-radius: 24px; cursor: pointer; text-decoration: none; font: 500 14px/20px Roboto, sans-serif;">{{ "Add a user" if has_users else "Add the first user" }}</a>
+    </div>
+    {% endif %}
     {% endif %}
 </div>
 {% endblock %}

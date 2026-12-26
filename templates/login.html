@@ -1,4 +1,4 @@
-{% set titles = {"login": "Sign in", "reset": "Set a new password" if login_on else "Turn on the login", "off": "Turn off the login"} %}
+{% set titles = {"login": "Sign in", "add": "Add the first user" if first else "Add a user", "password": "Change my password"} %}
 <!DOCTYPE html>
 <html lang="en">
 
@@ -16,12 +16,16 @@
         main { width: 100%; max-width: 400px; margin: auto; background: var(--bg-secondary); border: 1px solid var(--wireframe); border-radius: 16px; padding: 32px; }
         h1 { font-size: 24px; font-weight: 500; margin-bottom: 8px; }
         p { color: var(--text-secondary); font-size: 14px; margin-bottom: 16px; }
-        ol { color: var(--text-secondary); font-size: 14px; margin: 0 0 16px 20px; }
         code { overflow-wrap: anywhere; color: var(--text-primary); }
         label { display: block; font-size: 14px; font-weight: 500; margin-bottom: 16px; color: var(--text-secondary); }
         input { display: block; width: 100%; margin-top: 8px; padding: 12px; font-size: 16px; background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px; color: var(--text-primary); }
         .main-button { width: 100%; padding: 12px; border: none; border-radius: 24px; background: var(--accent-primary); color: #060F1F; font-size: 15px; font-weight: 600; cursor: pointer; }
         .link-button { display: block; margin: 16px auto 0; background: none; border: none; color: var(--text-secondary); font-size: 14px; text-decoration: underline; cursor: pointer; text-align: center; }
+        .choice { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+        .choice input { width: auto; margin: 0; }
+        details { margin-top: 16px; font-size: 14px; color: var(--text-secondary); }
+        summary { cursor: pointer; text-align: center; }
+        details p { margin: 12px 0 0; }
         .error { color: #ef4444; font-weight: 500; }
     </style>
 </head>
@@ -32,27 +36,48 @@
         {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
 
         {% if mode == "login" %}
-        <p>This SortaPix library is protected by a password.</p>
         <form method="post" action="/login">
             <input type="hidden" name="next" value="{{ target }}">
-            <label>Password
-                <input type="password" name="password" autocomplete="current-password" required autofocus>
+            <label>Name
+                <input type="text" name="name" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
             </label>
+            <label>Password
+                <input type="password" name="password" autocomplete="current-password" required>
+            </label>
+            <label class="choice"><input type="checkbox" name="remember" value="yes"> Remember this device</label>
             <button class="main-button" type="submit">Sign in</button>
         </form>
-        <form method="post" action="/login/code">
-            <button class="link-button" type="submit">Forgot password?</button>
-        </form>
+        <details>
+            <summary>Forgot your password?</summary>
+            <p>It can be replaced on the computer that runs SortaPix. In the SortaPix folder there, run <code>python main_web.py --users</code></p>
+        </details>
 
-        {% elif mode == "reset" %}
-        <p>To show that this library is yours, get the code from the computer that runs SortaPix:</p>
-        <ol>
-            <li>Open the SortaPix folder on that computer.</li>
-            <li>Open the file <code>data/password-reset-code.txt</code>. The code is also shown in the window SortaPix runs in.</li>
-        </ol>
-        <form method="post" action="/login/reset">
-            <label>Code
-                <input type="text" name="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" required autofocus>
+        {% elif mode == "add" %}
+        {% if first %}
+        <p>With the first user, the login turns on: every device then asks for a name and password.</p>
+        {% else %}
+        <p>Everyone shares the same photos, tags, people and albums. What someone hides only for themselves stays private to them.</p>
+        {% endif %}
+        <form method="post" action="/users">
+            <label>Name
+                <input type="text" name="name" value="{{ name }}" maxlength="50" autocomplete="username" autocapitalize="words" spellcheck="false" required autofocus>
+            </label>
+            <label>Password (at least {{ min_length }} characters)
+                <input type="password" name="password" autocomplete="new-password" minlength="{{ min_length }}" required>
+            </label>
+            <label>Password again
+                <input type="password" name="repeat" autocomplete="new-password" minlength="{{ min_length }}" required>
+            </label>
+            <button class="main-button" type="submit">Add</button>
+        </form>
+        <a class="link-button" href="/settings#login">Cancel</a>
+
+        {% else %}
+        <p>Your other devices will have to sign in again.</p>
+        <form method="post" action="/password">
+            <input type="text" name="name" value="{{ user.name if user }}" autocomplete="username" hidden>
+            <label>Current password
+                <input type="password" name="current" autocomplete="current-password" required autofocus>
             </label>
             <label>New password (at least {{ min_length }} characters)
                 <input type="password" name="password" autocomplete="new-password" minlength="{{ min_length }}" required>
@@ -62,20 +87,7 @@
             </label>
             <button class="main-button" type="submit">Save password</button>
         </form>
-        <form method="post" action="/login/code">
-            <button class="link-button" type="submit">Get a new code</button>
-        </form>
-        <a class="link-button" href="/">Cancel</a>
-
-        {% else %}
-        <p>Everyone who can open this address will be able to see, change, and delete your photos.</p>
-        <form method="post" action="/login/off">
-            <label>Password
-                <input type="password" name="password" autocomplete="current-password" required autofocus>
-            </label>
-            <button class="main-button" type="submit">Turn off the login</button>
-        </form>
-        <a class="link-button" href="/settings">Cancel</a>
+        <a class="link-button" href="/settings#login">Cancel</a>
         {% endif %}
     </main>
 </body>

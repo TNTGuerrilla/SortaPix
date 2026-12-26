@@ -3,7 +3,7 @@
 Only a program that runs there can open one with a link from create(), so a
 browser that used one is on that computer. Where a request comes from is no
 proof: tunnels and reverse proxies arrive from localhost too. This replaces no
-login. With one, the browser has to sign in first.
+login, unless the owner chose a user who is signed in there by itself.
 """
 import hashlib
 import json
@@ -16,7 +16,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
 import launcher
-from backend import auth
+from backend import auth, users
 
 FILE = "./data/host-browsers.json"
 COOKIE = "sortapix_host"
@@ -57,7 +57,7 @@ def create():
     with _lock:
         state = _load()
         state["links"][_hash(token)] = _now() + LINK_SECONDS
-        auth.save_private(FILE, state)
+        users.save_private(FILE, state)
     return f"/open?key={token}"
 
 
@@ -71,7 +71,7 @@ def _use(token, before):
         state["browsers"].pop(_hash(before), None)
         cookie = secrets.token_urlsafe(32)
         state["browsers"][_hash(cookie)] = _now() + BROWSER_SECONDS
-        auth.save_private(FILE, state)
+        users.save_private(FILE, state)
         return cookie
 
 
@@ -106,6 +106,9 @@ def open_link(request: Request, key: str = ""):
     if cookie is not None:
         response.set_cookie(COOKIE, cookie, max_age=BROWSER_SECONDS, httponly=True, samesite="strict",
                             secure=request.url.scheme == "https")
+        user = users.signed_in_here()
+        if user is not None and not auth.allows(request):
+            auth.sign_in(response, request, user.id, remember=True, automatic=True)
     return response
 
 

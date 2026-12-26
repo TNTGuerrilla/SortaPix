@@ -1,16 +1,19 @@
-"""The pages for signing in, setting a password and turning the login off."""
+"""The pages for signing in and out, adding users, and changing one's password.
+What could lock someone out is not here, see backend/users_terminal.py."""
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from backend import auth
+from backend import auth, host_link, users
 from backend.pages import templates
 
 router = APIRouter()
 
+SETTINGS = "/settings#login"
 
-def _page(request, mode, status=200, error=None, target="/"):
+
+def _page(request, mode, status=200, error=None, **values):
     return templates.TemplateResponse(request, "login.html", {
-        "mode": mode, "error": error, "target": target, "login_on": auth.is_on(), "min_length": auth.MIN_PASSWORD,
+        "mode": mode, "error": error, "min_length": users.MIN_PASSWORD, **values,
     }, status_code=status, headers={"cache-control": "no-store"})
 
 
@@ -18,25 +21,19 @@ def _go(address):
     return RedirectResponse(address, status_code=303, headers={"cache-control": "no-store"})
 
 
-def _sign_in(request, target):
-    response = _go(target)
-    response.set_cookie(auth.COOKIE, auth.start_session(), max_age=auth.SESSION_SECONDS, httponly=True,
-                        samesite="strict", secure=request.url.scheme == "https")
-    return response
-
-
-def _check(request, is_right):
-    """None when is_right() holds, or else the status and what to tell a
-    visitor who guessed wrong or has to wait."""
+def _check(request, name, password):
+    """(the user, None), or (None, the status and what to tell a visitor who
+    guessed wrong or has to wait)."""
     address = request.client.host if request.client else ""
     wait = auth.attempts.begin(address)
     if wait:
         delay = f"{wait} seconds" if wait < 120 else f"{-(-wait // 60)} minutes"
-        return 429, f"Too many attempts. Try again in {delay}."
-    if not is_right():
-        return 401, None
+        return None, (429, f"Too many attempts. Try again in {delay}.")
+    user = users.check(name, password)
+    if user is None:
+        return None, (401, None)
     auth.attempts.succeeded(address)
-    return None
+    return user, None
 
 
 @router.get("/login", response_class=HTMLResponse)
@@ -47,57 +44,82 @@ def login_page(request: Request, next: str = "/"):
 
 
 @router.post("/login")
-def login(request: Request, password: str = Form(""), next: str = Form("/")):
-    if not auth.is_on():
+def login(request: Request, name: str = Form(""), password: str = Form(""), remember: str = Form(""),
+          next: str = Form("/")):
+    if not users.is_on():
         return _go("/")
     target = auth.safe_target(next)
-    refused = _check(request, lambda: auth.is_password(password))
+    user, refused = _check(request, name, password)
     if refused:
-        return _page(request, "login", refused[0], refused[1] or "That password is not right.", target)
-    return _sign_in(request, target)
+        return _page(request, "login", refused[0], refused[1] or "This name and password do not match.", target=target)
+    response = _go(target)
+    auth.sign_in(response, request, user.id, remember=bool(remember))
+    return response
 
 
 @router.post("/login/out")
 def sign_out(request: Request):
-    auth.end_session(request.cookies.get(auth.COOKIE, ""))
+    users.end_session(request.cookies.get(auth.COOKIE, ""))
     response = _go("/login")
     response.delete_cookie(auth.COOKIE)
     return response
 
 
-@router.post("/login/code")
-def request_code():
-    auth.create_code()
-    return _go("/login/reset")
+def _only_trusted(request):
+    """Without a login, only the browser on this computer. Or anyone on the
+    network could make the first account, and lock the owner out."""
+    if not users.is_on():
+        host_link.only_on_host(request)
 
 
-@router.get("/login/reset", response_class=HTMLResponse)
-def reset_page(request: Request):
-    return _page(request, "reset")
+@router.post("/login/on")
+def turn_on(request: Request):
+    _only_trusted(request)
+    try:
+        users.turn(True)
+    except users.Problem:
+        return _go(SETTINGS)
+    return _go("/login")
 
 
-@router.post("/login/reset")
-def reset(request: Request, code: str = Form(""), password: str = Form(""), repeat: str = Form("")):
-    problem = auth.password_problem(password, repeat)
+@router.get("/users", response_class=HTMLResponse)
+def add_page(request: Request):
+    _only_trusted(request)
+    return _page(request, "add", first=not users.everyone(), name="")
+
+
+@router.post("/users")
+def add(request: Request, name: str = Form(""), password: str = Form(""), repeat: str = Form("")):
+    _only_trusted(request)
+    first = not users.everyone()
+    try:
+        problem = users.password_problem(password, repeat) if name.strip() else None
+        if problem:
+            raise users.Problem(problem)
+        user = users.add(name, password)
+    except users.Problem as error:
+        return _page(request, "add", 400, str(error), first=first, name=name)
+    response = _go(SETTINGS)
+    if first and users.is_on():
+        auth.sign_in(response, request, user.id, remember=True)
+    return response
+
+
+@router.get("/password", response_class=HTMLResponse)
+def password_page(request: Request):
+    return _page(request, "password") if users.is_on() else _go("/settings")
+
+
+@router.post("/password")
+def change_password(request: Request, current: str = Form(""), password: str = Form(""), repeat: str = Form("")):
+    user = auth.user_of(request)
+    if user is None:
+        return _go("/settings")
+    problem = users.password_problem(password, repeat)
     if problem:
-        return _page(request, "reset", 400, problem)
-    refused = _check(request, lambda: auth.use_code(code))
+        return _page(request, "password", 400, problem)
+    _user, refused = _check(request, user.name, current)
     if refused:
-        return _page(request, "reset", refused[0], refused[1] or (
-            "That code is not right, or it no longer works. A code lasts 15 minutes and allows 5 attempts."))
-    auth.set_password(password)
-    return _sign_in(request, "/")
-
-
-@router.get("/login/off", response_class=HTMLResponse)
-def turn_off_page(request: Request):
-    return _page(request, "off") if auth.is_on() else _go("/settings")
-
-
-@router.post("/login/off")
-def turn_off(request: Request, password: str = Form("")):
-    refused = _check(request, lambda: auth.is_password(password))
-    if refused:
-        return _page(request, "off", refused[0], refused[1] or "That password is not right.")
-    auth.turn_off()
-    return _go("/settings")
+        return _page(request, "password", refused[0], refused[1] or "The current password is not right.")
+    users.set_password(user.id, password, keep_token=request.cookies.get(auth.COOKIE))
+    return _go(SETTINGS)

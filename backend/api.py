@@ -27,7 +27,7 @@ from utils.fingerprint import fingerprint
 from utils.image import (UNSTORABLE_CHARACTERS, bare_label, ensure_people_folder, path_inside,
                          read_identity_embedding, read_photo, safe_label, write_crop)
 import launcher
-from backend import auth, folders as folders_page, gallery, host_link, login, updates
+from backend import auth, folders as folders_page, gallery, host_link, login, updates, users
 from backend.hosts import KnownHostsOnly, parse_hosts
 from backend.pages import templates
 from backend import hidden, scanner
@@ -44,7 +44,6 @@ async def lifespan(app: FastAPI):
     if launcher.trying:
         yield
         return
-    auth.discard_code()  # one from before a restart no longer works
     threading.Thread(target=updates.clean_up, name="update-leftovers", daemon=True).start()
 
     # Warming happens on a background thread. Importing analyzer.categorize
@@ -435,7 +434,8 @@ def get_settings(request: Request):
     return templates.TemplateResponse(request, "settings.html", {
         "request": request, "settings": settings, "embedding_size": current_setting(),
         "use_gpu": settings.get("USE_GPU", True) is not False, "gpu_status": graphics_card.status(),
-        "allowed_hosts": ", ".join(parse_hosts(settings.get("ALLOWED_HOSTS"))), "login_on": auth.is_on()})
+        "allowed_hosts": ", ".join(parse_hosts(settings.get("ALLOWED_HOSTS"))), "login_on": users.is_on(),
+        "users": users.everyone() if auth.user_of(request) else [], "has_users": bool(users.everyone())})
 
 @app.post("/settings")
 def update_settings(

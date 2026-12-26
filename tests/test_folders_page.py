@@ -251,13 +251,13 @@ def test_whoever_removes_a_folder_can_undo_it(elsewhere, folder):
 
 
 def test_with_a_login_other_devices_add_folders_too(elsewhere, scans, tmp_path):
-    from backend import auth
+    from backend import users
 
     (tmp_path / "more").mkdir()
-    auth.set_password("correct horse")
+    users.add("Anna", "correct horse")
     place = {"address": str(tmp_path / "more")}
     assert elsewhere.post("/api/folders", json=place).status_code == 401
-    elsewhere.post("/login", data={"password": "correct horse"})
+    elsewhere.post("/login", data={"name": "Anna", "password": "correct horse"})
     assert elsewhere.post("/api/folders", json=place).status_code == 200 and len(scans) == 1
     assert "turn on the login" not in elsewhere.get("/folders").text
 

@@ -334,12 +334,12 @@ def test_an_interrupted_update_is_undone_before_the_server_starts(tmp_path, monk
     assert seen == [old]
 
 
-def test_the_password_is_reset_for_this_folder_wherever_the_terminal_is(tmp_path):
-    """The server runs in the program folder too. Elsewhere, the new password
-    would be saved where nothing reads it, and the login would stay off."""
-    script = ("import os, sys; sys.path.insert(0, sys.argv[1]); import launcher; from backend import auth\n"
-              "auth.reset_from_terminal = lambda: print(os.path.abspath(auth.AUTH_FILE))\n"
-              "launcher.main(['--reset-password'])")
+def test_users_are_changed_for_this_folder_wherever_the_terminal_is(tmp_path):
+    """The server runs in the program folder too. Elsewhere, a new password
+    would be saved where nothing reads it."""
+    script = ("import os, sys; sys.path.insert(0, sys.argv[1]); import launcher; from backend import users, users_terminal\n"
+              "users_terminal.run = lambda: print(os.path.abspath(users.FILE))\n"
+              "launcher.main(['--users'])")
     repo = Path(launcher.__file__).parent
     done = subprocess.run([sys.executable, "-c", script, str(repo)], cwd=tmp_path, capture_output=True, text=True, timeout=60)
     assert done.stdout.splitlines()[-1:] == [str(repo / "data" / "auth.json")], done.stderr

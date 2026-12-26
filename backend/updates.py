@@ -23,7 +23,7 @@ from fastapi import APIRouter, Form
 from fastapi.responses import JSONResponse
 
 import launcher
-from backend import auth, releases
+from backend import releases, users
 from backend.releases import UpdateError
 from config import VERSION, save_settings, settings
 from database import folders
@@ -282,8 +282,8 @@ def _obstacle():
         return "This copy of SortaPix came from git, so update it with: git pull"
     if restart_to_install is None:
         return "To install updates from here, start SortaPix with: python main_web.py"
-    if not auth.is_on():
-        return ("To install updates from here, turn on the login below first. Without it, anyone on your network could "
+    if not users.is_on():
+        return ("To install updates from here, add a user below first, which turns on the login. Without it, anyone on your network could "
                 "start one.")
     return None
 

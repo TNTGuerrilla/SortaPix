@@ -6,21 +6,21 @@ from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, StrictBool
 
-from backend import auth, host_link, relocate, scanner, survey
+from backend import host_link, relocate, scanner, survey, users
 from backend.pages import templates
 from database import folders
 
 CANNOT_OPEN = "SortaPix cannot open this folder. Check the address, and that the computer it is on is turned on."
 NOT_LISTED = "This folder is not on the list."
-LOGIN_FIRST = "To add or move folders from another device, first turn on the login on the Settings page. Without it, " \
-              "anyone on your network could add any folder of the computer that runs SortaPix, and see the photos in it."
+LOGIN_FIRST = "To add or move folders from another device, first turn on the login on the Settings page of the computer " \
+              "that runs SortaPix. Without it, anyone on your network could add any folder of that computer, and see the photos in it."
 
 router = APIRouter()
 
 
 def _may_name_places(request):
     # With the login on, only those who signed in get this far.
-    return auth.is_on() or host_link.is_host(request)
+    return users.is_on() or host_link.is_host(request)
 
 
 def only_trusted(request: Request):

@@ -228,8 +228,12 @@ def _key(name):
     return unicodedata.normalize("NFKC", name).casefold().strip()
 
 
+def same_name(one, other):
+    return _key(one) == _key(other)
+
+
 def _named(state, name):
-    return next((entry for entry in state["users"] if not entry["removed"] and _key(entry["name"]) == _key(name)), None)
+    return next((entry for entry in state["users"] if not entry["removed"] and same_name(entry["name"], name)), None)
 
 
 def _numbered(state, user_id, removed=False):
