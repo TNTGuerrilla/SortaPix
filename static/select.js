@@ -1,4 +1,4 @@
-// static/select.js: select several gallery tiles and stack them.
+// static/select.js: select several gallery tiles, to stack, hide or delete them.
 (function () {
     let active = false;
     let anchor = null;
@@ -95,14 +95,10 @@
 
     async function stackSelected() {
         const ids = selected().map(tileMedia).flatMap(media => [media.id, ...media.stack.map(m => m.id)]);
-        const res = await fetch('/api/stacks', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ids: [...new Set(ids)] })
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) { customAlert('Error: ' + (data.error || res.statusText)); return; }
-        window.location.reload();
+        if (!await postJson('/api/stacks', { ids: [...new Set(ids)] })) return;
+        setActive(false);
+        showToast('Stacked.');
+        await renewTiles();
     }
 
     window.toggleSelectMode = () => setActive(!active);

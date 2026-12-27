@@ -99,3 +99,12 @@ def test_similar_page_reports_not_in_library(client):
 def test_search_similar_is_gone(client):
     r = client.post("/search_similar", json={"tags": ["a"]})
     assert r.status_code in (404, 405)
+
+
+def test_stacks_change_without_loading_the_page_again():
+    """That would lead back to the first photos, away from the ones in view."""
+    from pathlib import Path
+
+    for name in ("stack", "select"):
+        script = (Path(__file__).parent.parent / f"static/{name}.js").read_text(encoding="utf-8")
+        assert "renewTiles()" in script and "location.reload" not in script, name

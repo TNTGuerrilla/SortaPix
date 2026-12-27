@@ -1,11 +1,11 @@
 {% from "_avatar.html" import avatar with context -%}
 {#- A link of a menu, marked when it leads to the page one is on. -#}
 {% macro page_link(address, icon, label) -%}
-{% set here = request.path == address or (address != "/" and request.path.startswith(address + "/"))
-    or (address == "/albums" and (request.path + "/").startswith("/places/")) -%}
+{% set here = request.path == address or (address != "/" and request.path.startswith(address + "/")) -%}
 <a href="{{ address }}" class="nav-item{{ " active" if here }}"{% if here %} aria-current="page"{% endif %}>
-                    <span class="material-symbols-outlined" aria-hidden="true">{{ icon }}</span>
-                    <span class="nav-label">{{ label }}</span>
+                    {% if icon == "place" %}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a7 7 0 0 1 7 7c0 5-7 13-7 13S5 14 5 9a7 7 0 0 1 7-7zm0 2a5 5 0 0 0-5 5c0 2.9 3 7.3 5 9.9 2-2.6 5-7 5-9.9a5 5 0 0 0-5-5zm0 2.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z"/></svg>
+                    {% else %}<span class="material-symbols-outlined" aria-hidden="true">{{ icon }}</span>
+                    {% endif %}<span class="nav-label">{{ label }}</span>
                 </a>
 {%- endmacro -%}
 <!DOCTYPE html>
@@ -63,6 +63,7 @@
                 {{ page_link("/map", "map", "Map") }}
                 <div class="nav-divider"></div>
                 {{ page_link("/albums", "photo_album", "Albums") }}
+                {{ page_link("/places", "place", "Places") }}
                 {{ page_link("/people", "face", "People") }}
                 {{ page_link("/custom_tags", "sell", "Custom Tags") }}
                 {{ page_link("/hidden", "visibility_off", "Hidden") }}
@@ -135,6 +136,7 @@
     <div id="more-sheet" hidden>
         <nav class="sheet" aria-label="More">
             {{ page_link("/map", "map", "Map") }}
+            {{ page_link("/places", "place", "Places") }}
             {{ page_link("/custom_tags", "sell", "Custom Tags") }}
             {{ page_link("/hidden", "visibility_off", "Hidden") }}
             {{ page_link("/folders", "folder", "Folders") }}
@@ -221,6 +223,7 @@
     <script src="/static/modal.js?v={{ files_version() }}"></script>
     <script src="/static/gestures.js?v={{ files_version() }}"></script>
     <script src="/static/options.js?v={{ files_version() }}"></script>
+    <script src="/static/renew.js?v={{ files_version() }}"></script>
     <script src="/static/select.js?v={{ files_version() }}"></script>
     <script src="/static/menus.js?v={{ files_version() }}"></script>
     <script src="/static/touch.js?v={{ files_version() }}"></script>
@@ -339,6 +342,34 @@
 
             window.addEventListener('tiles-changed', e => { offset += e.detail; });
 
+            // Goes up when all tiles were renewed: what was asked for before
+            // that does not follow them.
+            let turn = 0;
+            const lookAgain = () => {
+                observer.unobserve(sentinel);
+                observer.observe(sentinel);
+            };
+            tileSource = {
+                read: count => readTilesFrom(0, count),
+                shows(count) {
+                    turn++;
+                    offset = count;
+                    lookAgain();
+                },
+                optionsOf: thumbOptions
+            };
+
+            async function readTilesFrom(start, limit) {
+                const range = `offset=${start}&limit=${limit}`;
+                let address = `/search_lazy?${range}&q=${encodeURIComponent(pageQuery)}`;
+                if (pagePerson) address = `/search_lazy?${range}&person=${encodeURIComponent(decodeURIComponent(pagePerson[1]))}`;
+                if (pagePlace) address = `/search_lazy?${range}&place=${pagePlace[1]}`;
+                if (pagePath === '/similar') address = `/similar_lazy?${range}&id=${encodeURIComponent(pageSimilar)}`;
+                const response = await fetch(address);
+                if (!response.ok) throw new Error('Network response was not ok');
+                return (await response.json()) || [];
+            }
+
             const observer = new IntersectionObserver(async (entries) => {
                 if (entries[0].isIntersecting && !loading && hasMore) {
                     // Only run if there's a gallery-container and we're not on a page that shouldn't lazy load (like settings)
@@ -348,30 +379,11 @@
                     loading = true;
                     if (loader) loader.classList.remove('hidden');
                     
+                    const mine = turn;
                     try {
-                        const url = new URL(window.location.href);
-                        const q = url.searchParams.get('q') || '';
-                        const path = window.location.pathname;
-                        
-                        let fetchUrl = `/search_lazy?offset=${offset}&q=${encodeURIComponent(q)}`;
-                        
-                        // Handle person profile pages specifically if needed
-                        const personMatch = path.match(/\/people\/(.+)/);
-                        if (personMatch) {
-                            const personName = decodeURIComponent(personMatch[1]);
-                            fetchUrl = `/search_lazy?offset=${offset}&person=${encodeURIComponent(personName)}`;
-                        }
-                        if (pagePlace) fetchUrl = `/search_lazy?offset=${offset}&place=${pagePlace[1]}`;
-                        if (path === '/similar') {
-                            fetchUrl = `/similar_lazy?offset=${offset}&id=${encodeURIComponent(url.searchParams.get('id') || '')}`;
-                        }
-
-                        const response = await fetch(fetchUrl);
-                        if (!response.ok) throw new Error('Network response was not ok');
-                        
-                        const data = await response.json();
-                        
-                        const returned = (data || []).reduce((n, group) => n + group.tiles.length, 0);
+                        const data = await readTilesFrom(offset, 50);
+                        if (mine !== turn) return;
+                        const returned = data.reduce((n, group) => n + group.tiles.length, 0);
                         if (returned > 0) {
                             appendGroups(container, data, thumbOptions);
                             offset += returned;
@@ -384,6 +396,7 @@
                     } finally {
                         loading = false;
                         if (loader) loader.classList.add('hidden');
+                        if (mine !== turn) lookAgain();
                     }
                 }
             }, { rootMargin: '400px' });

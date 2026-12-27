@@ -4,6 +4,7 @@
 const MAP_CLOSEST = 17;   // zoom level: closer than this, a tap does not zoom
 const MAP_FINGER = 30;    // pixels: how far from a tap the photos of a spot are
 const MAP_LIST_PART = 60; // tiles to ask for at once
+const MAP_LIST_MOST = 200; // and at most
 const HEAT_KEY = "map-heat";
 
 // The map under the photos comes from the internet. The heat does not wait for
@@ -114,6 +115,37 @@ function setUpAreaList(scroller, box, failed) {
         if (offset) offset = box.querySelectorAll(".thumb[data-id]").length;
         if (onItsWay) more();
     });
+
+    tileSource = {
+        // The photos of this area again, see renew.js.
+        async read(count) {
+            if (!offset) return null;
+            asking?.abort();
+            const asked = asking = new AbortController(), groups = [];
+            try {
+                for (let have = 0, limit; have < count; have += limit) {
+                    limit = Math.min(count - have, MAP_LIST_MOST);
+                    const query = new URLSearchParams({ ...area, offset: have, limit });
+                    const res = await fetch(`/api/area?${query}`, { signal: asked.signal });
+                    if (!res.ok) throw new Error(res.statusText);
+                    const more = await res.json();
+                    groups.push(...more);
+                    if (more.reduce((sum, group) => sum + group.tiles.length, 0) < limit) break;
+                }
+            } catch (e) {
+                if (asked.signal.aborted) return null;
+                throw e;
+            } finally {
+                if (asking === asked) asking = null;
+            }
+            return asked.signal.aborted ? null : groups;
+        },
+        shows(count) {
+            offset = count;
+            watch.unobserve(end);
+            watch.observe(end);
+        }
+    };
 
     return {
         show(next) {

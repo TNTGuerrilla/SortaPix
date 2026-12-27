@@ -27,6 +27,7 @@ The web interface allows users to upload, search, organize, and manage media fil
 
 - Timeline view with date-grouped media organization (file system date/time metadata)
 
+- Places: photos and videos with GPS location data by the town they were taken in, like albums
 - Map view of photos that have GPS location data. The map itself comes from [OpenFreeMap](https://openfreemap.org), so your browser asks that site for the areas you look at; your photos are not sent. Without the internet, only the places of your photos are shown
 
 - Media scanning (automatically every hour, or manually via button)

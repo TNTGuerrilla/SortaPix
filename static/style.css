@@ -49,6 +49,7 @@ body {
 .nav-item:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: -2px; }
 @media (hover: hover) { .nav-item:hover { background-color: rgba(25, 207, 255, 0.08); color: var(--accent-primary); } }
 .nav-item.active { background-color: rgba(25, 207, 255, 0.15); color: var(--accent-primary); font-weight: 500; }
+.nav-item svg { width: 24px; height: 24px; flex: none; fill: currentColor; }
 .nav-divider { height: 1px; background-color: var(--wireframe); margin: 12px 0; }
 
 /* Main Content */
@@ -166,10 +167,9 @@ body {
 .places-head .folders-button { flex: none; }
 .places-source { margin-top: 32px; font-size: 13px; line-height: 20px; }
 .places-source a { color: var(--accent-primary); }
-.album-places { margin-bottom: 40px; }
-.place-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(160px, 44%), 1fr)); gap: 20px 16px; }
+.place-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 44%), 1fr)); gap: 24px 16px; }
 .place-card { display: flex; flex-direction: column; min-width: 0; color: var(--text-primary); text-decoration: none; overflow-wrap: anywhere; }
-.place-card img { width: 100%; aspect-ratio: 1; margin-bottom: 8px; object-fit: cover; border-radius: 12px; background: var(--bg-secondary); }
+.place-card img { width: 100%; aspect-ratio: 1; margin-bottom: 8px; object-fit: cover; border: 1px solid var(--wireframe); border-radius: 12px; background: var(--bg-secondary); }
 .place-name { font-weight: 500; }
 .place-where, .place-count { color: var(--text-secondary); font-size: 13px; line-height: 18px; }
 .place-card:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 4px; border-radius: 12px; }

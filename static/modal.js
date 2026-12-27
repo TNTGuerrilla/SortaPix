@@ -59,6 +59,20 @@ function refreshTiles() {
     currentGallery.currentIndex = at < 0 ? Math.min(currentIndex, currentGallery.tiles.length - 1) : at;
 }
 
+// The tiles were stacked, unstacked or renamed. The photo that is open stays.
+function viewerFollows() {
+    const { shown } = currentGallery;
+    if (!shown) return;
+    refreshTiles();
+    const at = currentGallery.currentIndex, view = document.getElementById("media-view");
+    const tile = currentGallery.tiles[at];
+    shown.name = [tile, ...(tile?.stack || [])].find(media => media?.id === shown.id)?.name ?? shown.name;
+    renderStackStrip(view, shown);
+    view.querySelectorAll(".nav-btn").forEach((button, i) => {
+        button.style.visibility = currentGallery.tiles[at + (i ? 1 : -1)] ? "" : "hidden";
+    });
+}
+
 // These photos left the page. If one of them is open, go to the next one.
 // Returns that move, for when the photos come back.
 function viewerMovesOn(ids) {

@@ -308,7 +308,7 @@ async function showFileDetails(media, { date, camera, file, everything }, signal
 
     const noted = Object.entries(exif);
     if (!noted.length) return;
-    everything.append(makeElement("details", "info-everything", makeElement("summary", "", "Everything the camera noted"),
+    everything.append(makeElement("details", "info-everything", makeElement("summary", "", "More Details"),
         ...noted.map(([key, value]) => makeElement("div", "meta-item", makeElement("span", "", key),
             makeElement("span", "", Array.isArray(value) ? value.join(", ") : String(value))))));
 }

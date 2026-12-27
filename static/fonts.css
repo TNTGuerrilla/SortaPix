@@ -8,14 +8,16 @@
    in alphabetical order (tests/test_offline_pages.py says which are in use):
    https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0&icon_names=add,arrow_back,...
    Without a browser, for example with curl, that names a .ttf file, which the
-   test can read. */
+   test can read. Its address below ends with its version, which the test names
+   too: a browser goes on with the old icons as long as the address is the same,
+   and shows the names of the new ones as text. */
 
 @font-face {
   font-family: 'Material Symbols Outlined';
   font-style: normal;
   font-weight: 400;
   font-display: block;
-  src: url(fonts/material-symbols-outlined.ttf) format('truetype');
+  src: url(fonts/material-symbols-outlined.ttf?v=d7f213301116) format('truetype');
 }
 
 .material-symbols-outlined {

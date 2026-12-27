@@ -74,7 +74,7 @@ function renderStackStrip(container, shown) {
 
 async function changeStack(url, media, question) {
     if (!(await customConfirm(question, "Stacks"))) return;
-    if (await postJson(url, { media_id: media.id })) window.location.reload();
+    if (await postJson(url, { media_id: media.id })) await renewTiles();
 }
 
 // Hide or delete all photos of the stack but this one.
@@ -100,7 +100,7 @@ async function keepOnly(media, members, tile, deletes) {
                 if (!undone) return;
                 if (undone.problems?.length) {
                     await showProblems(undone.problems, "Not restored");
-                    return location.reload();
+                    return renewTiles();
                 }
                 putBack();
             }
@@ -119,10 +119,9 @@ function leaveStack(media, tile, gone) {
     const swap = (from, to) => {
         from.replaceWith(to);
         window.dispatchEvent(new CustomEvent("tiles-changed", { detail: 0 }));
-        if (!currentGallery.shown) return;
-        refreshTiles();
-        renderStackStrip(document.getElementById("media-view"), currentGallery.shown);
+        viewerFollows();
     };
     swap(tile, instead);
-    return () => swap(instead, tile);
+    // The tiles of the page may have been renewed since.
+    return () => instead.isConnected ? swap(instead, tile) : renewTiles();
 }

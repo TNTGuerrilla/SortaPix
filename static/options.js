@@ -156,9 +156,12 @@ function takeAway(chosen, ids) {
     tidy(-gone);
     const move = viewerMovesOn(ids);
     return () => {
+        // The tiles of the page may have been renewed since.
+        const lost = swapped.some(([, instead]) => !instead.isConnected);
         swapped.forEach(([tile, instead]) => instead.replaceWith(tile));
         tidy(gone);
         viewerGoesBack(move);
+        if (lost) renewTiles();
     };
 }
 
@@ -208,7 +211,7 @@ async function deleteTiles(chosen, ids = chosen.map(tileId)) {
                 if (!undone) return;
                 if (undone.problems.length) {
                     await showProblems(undone.problems, "Not restored");
-                    return location.reload();
+                    return renewTiles();
                 }
                 putBack();
             }
@@ -230,15 +233,12 @@ function showProblems(problems, title) {
         const newName = await customPrompt(
             "Enter a new name. The file itself keeps its name, and leaving this empty brings that back.", media.name);
         if (newName === null || newName === media.name) return;
-        fetch(`/rename_file`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ id: media.id, new_name: newName })
-        }).then(res => res.json()).then(async data => {
-            if (data.error) return customAlert(data.error, "Error");
-            await customAlert(data.message || "Renamed.");
-            location.reload();
-        });
+        const data = await postJson("/rename_file", { id: media.id, new_name: newName });
+        if (!data) return;
+        showToast(data.message);
+        await renewTiles();
+        const { shown, options } = currentGallery;
+        if (shown?.id === media.id) fetchMetadata(shown, document.getElementById("sidebar-content"), options);
     }
     
 
@@ -323,8 +323,8 @@ function buildThumb(media, options = {}) {
 }
 
 // More photos at the end of a page, under their dates. `optionsOf` gives the
-// options for the tiles of a group.
-function appendGroups(container, groups, optionsOf = () => ({})) {
+// options for the tiles of a group, and `kept` a tile that is there already.
+function appendGroups(container, groups, optionsOf = () => ({}), kept = () => null) {
     groups.forEach(group => {
         const last = container.querySelector(".date-group:last-of-type");
         let gallery;
@@ -339,7 +339,7 @@ function appendGroups(container, groups, optionsOf = () => ({})) {
             box.append(label, gallery);
             container.appendChild(box);
         }
-        gallery.append(...group.tiles.map(tile => buildThumb(tile, optionsOf(group))));
+        gallery.append(...group.tiles.map(tile => kept(tile) || buildThumb(tile, tile.options || optionsOf(group))));
     });
 }
 

@@ -176,7 +176,6 @@ active_connections = []
 
 # Shown where there is no picture.
 PLACEHOLDER = "static/placeholder.svg"
-PLACES_ON_ALBUMS = 6  # and a link to the rest
 
 
 @app.get("/", response_class=HTMLResponse, name="homepage")
@@ -517,8 +516,6 @@ def albums_page(request: Request):
     return templates.TemplateResponse(request, "albums.html", {
         "request": request,
         "albums": albums,
-        "places": places.everywhere(),
-        "places_shown": PLACES_ON_ALBUMS,
     })
 
 @app.get("/places", response_class=HTMLResponse, name="places_page")

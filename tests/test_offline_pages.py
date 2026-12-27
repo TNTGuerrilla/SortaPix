@@ -1,5 +1,6 @@
 """The pages work without the internet: SortaPix brings its own fonts, icons
 and scripts."""
+import hashlib
 import re
 from pathlib import Path
 
@@ -68,7 +69,7 @@ def test_the_styles_load_nothing_from_another_site(name):
     style = (STATIC / name).read_text(encoding="utf-8")
     assert "@import" not in style
     for address in re.findall(r"url\(\s*['\"]?([^'\")]+)", style):
-        assert address.startswith("data:") or (STATIC / address).is_file(), address
+        assert address.startswith("data:") or (STATIC / address.split("?")[0]).is_file(), address
 
 
 def test_the_base_page_loads_the_fonts():
@@ -78,7 +79,7 @@ def test_the_base_page_loads_the_fonts():
 def test_every_font_file_is_in_the_style():
     style = (STATIC / "fonts.css").read_text(encoding="utf-8")
     files = {f"fonts/{path.name}" for path in FONTS.iterdir()}
-    assert files and files == set(re.findall(r"url\(([^)]+)\)", style))
+    assert files and files == {address.split("?")[0] for address in re.findall(r"url\(([^)]+)\)", style)}
 
 
 @pytest.mark.parametrize("family", ["Roboto", "Google Sans"])
@@ -86,6 +87,14 @@ def test_the_text_fonts_come_in_every_weight(family):
     style = (STATIC / "fonts.css").read_text(encoding="utf-8")
     faces = [face for face in re.findall(r"@font-face \{(.*?)\}", style, re.S) if f"font-family: '{family}'" in face]
     assert {re.search(r"font-weight: (\d+)", face)[1] for face in faces} == {"400", "500", "700"}
+
+
+def test_the_icon_font_is_asked_for_by_its_version():
+    """A browser that has the font goes on drawing with it as long as its
+    address is the same, even after it was sent a new one."""
+    version = hashlib.sha256(ICON_FONT.read_bytes()).hexdigest()[:12]
+    address = f"fonts/{ICON_FONT.name}?v={version}"
+    assert address in (STATIC / "fonts.css").read_text(encoding="utf-8"), f"static/fonts.css has to name {address}"
 
 
 def test_the_icon_font_has_every_icon_in_use():

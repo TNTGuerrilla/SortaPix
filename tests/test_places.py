@@ -106,15 +106,6 @@ def test_without_locations_the_page_says_so(client, take):
     assert "location" in client.get("/places").text and not cards(client.get("/places").text)
 
 
-def test_albums_shows_the_first_places(client, take, monkeypatch):
-    import backend.api as api
-    take("p1.jpg", PARIS), take("p2.jpg", PARIS), take("l.jpg", LYON)
-    assert [name for _, name, _ in cards(client.get("/albums").text)] == ["Paris", "Lyon"]
-    monkeypatch.setattr(api, "PLACES_ON_ALBUMS", 1)
-    page = client.get("/albums").text
-    assert [name for _, name, _ in cards(page)] == ["Paris"] and 'href="/places"' in page
-
-
 def test_the_places_page_names_who_made_the_list(client, take):
     take("p.jpg", PARIS)
     assert 'href="https://www.geonames.org/"' in client.get("/places").text
@@ -153,12 +144,12 @@ def test_no_page_has_an_emoji():
         assert not re.search("[\u2600-\u27bf\U0001f000-\U0001faff]", page.read_text(encoding="utf-8")), page.name
 
 
-@pytest.mark.parametrize("address", ["/places", "/places/0", "/albums"])
-def test_places_belong_to_albums_in_the_menu(client, address):
+@pytest.mark.parametrize("address, marked", [("/places", "/places"), ("/places/0", "/places"), ("/albums", "/albums")])
+def test_places_have_their_own_page_in_the_menu(client, address, marked):
     from test_tile_markup import parse
 
     here = [attrs["href"] for tag, attrs in parse(client.get(address).text).elements if attrs.get("aria-current") == "page"]
-    assert here and set(here) == {"/albums"}
+    assert here and set(here) == {marked}
 
 
 @pytest.mark.parametrize("west, east", [(179, 181), (-181, -179), (539, 541), (-200, 200)])

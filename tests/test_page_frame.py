@@ -10,7 +10,7 @@ from test_tile_markup import NASTY, parse
 
 pytestmark = pytest.mark.slow
 
-FRAMED = ["/", "/settings", "/folders", "/hidden", "/albums", "/people", "/custom_tags", "/map"]
+FRAMED = ["/", "/settings", "/folders", "/hidden", "/albums", "/people", "/custom_tags", "/map", "/places"]
 
 
 @pytest.fixture
@@ -118,7 +118,7 @@ def test_a_phone_has_a_bar_at_the_bottom_and_a_sheet_with_the_rest(anna, address
     assert links(bottom_bar(page)) == ["/", "/albums", "/people"]
     button = next(attrs for _tag, attrs in parse(page).elements if attrs.get("id") == "more-btn")
     assert (button["aria-expanded"], button["aria-controls"]) == ("false", "more-sheet")
-    assert links(more(page)) == ["/map", "/custom_tags", "/hidden", "/folders"] and "data-scan" in more(page)
+    assert links(more(page)) == ["/map", "/places", "/custom_tags", "/hidden", "/folders"] and "data-scan" in more(page)
     assert "viewport-fit=cover" in page
 
 
