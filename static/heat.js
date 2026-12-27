@@ -2,6 +2,7 @@
 
 const HEAT_CELL = 30;      // pixels: photos this close together are one spot
 const HEAT_FAINTEST = 0.4; // so that a single photo can still be seen
+const HEAT_REGROUP = 0.25; // zoom levels: how far to zoom before spots join or part
 const HEAT_CROWD = 10;     // fewer photos than this in one place never get the last color
 
 // The spots at a zoom level as [latitude, longitude, strength]. The place with
@@ -31,6 +32,20 @@ function addHeat(map, photos) {
         maxZoom: 0, // the strengths are for this zoom level already
         gradient: { 0.35: "#6a3df5", 0.6: "#c2359b", 0.8: "#f4703a", 1: "#ffc531" }
     }).addTo(map);
-    map.on("zoomend", () => layer.setLatLngs(heatSpots(map, photos, map.getZoom())));
+    // By itself the layer waits for the end of a move. Fingers zoom in many
+    // small steps, and the spots go along with each of them.
+    let grouped = map.getZoom(), waiting = null;
+    function follow() {
+        waiting = null;
+        if (map._animatingZoom) return; // the layer does that by itself
+        if (Math.abs(map.getZoom() - grouped) >= HEAT_REGROUP) group();
+        layer._reset();
+    }
+    function group() {
+        grouped = map.getZoom();
+        layer.setLatLngs(heatSpots(map, photos, grouped));
+    }
+    map.on("move zoom", () => { waiting ??= requestAnimationFrame(follow); });
+    map.on("zoomend", group);
     return layer;
 }

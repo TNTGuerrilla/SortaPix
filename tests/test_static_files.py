@@ -44,3 +44,18 @@ def test_a_named_version_is_kept_and_anything_else_is_asked_for_each_time(visito
         kept = client.get(address).headers["cache-control"]
         assert "no-cache" in kept and "max-age" not in kept
     assert "max-age" not in client.get("/static/missing.js?v=1").headers.get("cache-control", "")
+
+
+# These show something that is not there otherwise, so a tap may bring it.
+SHOWN_BY_A_TAP = {".thumb:hover .thumb-overlay", ".thumb:hover .options-btn-mini", ".media-view:hover .face-box",
+                  ".face-box:hover", ".face-box:hover .face-label"}
+
+
+def test_only_a_mouse_lights_up_what_it_is_over():
+    """A phone takes the last thing that was tapped for the one under the mouse,
+    also when Back brings the page again: two pages looked chosen then."""
+    style = (ROOT / "static" / "style.css").read_text(encoding="utf-8")
+    style = re.sub(r"/\*.*?\*/", "", style, flags=re.S)
+    without_mouse_rules = re.sub(r"@media \(hover: hover\) \{(?:[^{}]*\{[^{}]*\})*\s*\}", "", style)
+    names = {part.strip() for rule in re.findall(r"([^{};]*:hover[^{;]*)\{", without_mouse_rules) for part in rule.split(",")}
+    assert {name for name in names if ":hover" in name} == SHOWN_BY_A_TAP

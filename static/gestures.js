@@ -6,6 +6,7 @@
     const TAP_MS = 300, TAP_NEAR = 40;              // two taps that belong together
     const ZOOM_TAP = 2.5, ZOOM_MOST = 8, CLOSES = 0.8;
     const GAP = 16, SLIDE_MS = 200;                 // between two photos
+    const TRAY_FASTEST = 80, TRAY_MS = 180;         // for the rest of its way
     const TRAY = 0.55, TRAY_LEAST = 0.2, TRAY_MOST = 0.85; // of the screen
     const VIDEO_CONTROLS = 80;                      // pixels at the bottom of a video
 
@@ -28,7 +29,7 @@
     const placeOf = stage => stage.place || PLAIN;
     function put(stage, place, slowly = false) {
         stage.place = place;
-        stage.style.transition = `transform ${slowly ? SLIDE_MS : 0}ms ease-out, translate 250ms ease-out`;
+        stage.style.transition = `transform ${slowly ? SLIDE_MS : 0}ms ease-out, translate var(--tray-ms, 180ms) ease-out`;
         stage.style.transform = place === PLAIN ? "" : `translate(${place.x}px, ${place.y}px) scale(${place.size})`;
     }
 
@@ -116,7 +117,11 @@
     const trayShare = () => parseFloat(modal.style.getPropertyValue("--tray")) / 100 || 0;
     const setTray = share => modal.style.setProperty("--tray", `${100 * share}dvh`);
     let traySize = TRAY;
+    // The quicker the finger, the sooner it is there.
+    const timeTo = (share, speed) =>
+        between(TRAY_FASTEST, Math.abs(share - trayShare()) * window.innerHeight / 2 / Math.abs(speed || 0.01), TRAY_MS);
     window.trayMoves = open => {
+        modal.style.removeProperty("--tray-ms");
         if (!modal.classList.contains("dragging")) setTray(open ? traySize : 0);
     };
 
@@ -134,9 +139,11 @@
         modal.classList.remove("dragging");
         const share = trayShare();
         const closes = grip.opens ? moved > -SWIPE || speed > FLICK : share < TRAY_LEAST || speed > FLICK;
-        if (closes) return toggleDetails(false);
-        traySize = grip.opens ? Math.max(share, traySize) : share;
-        setTray(traySize);
+        if (!closes) traySize = grip.opens ? Math.max(share, traySize) : share;
+        const time = timeTo(closes ? 0 : traySize, speed);
+        if (closes) toggleDetails(false);
+        else setTray(traySize);
+        modal.style.setProperty("--tray-ms", `${time}ms`);
     }
 
     // What is going on: which finger, where it began, and what it turned out to do.
@@ -212,7 +219,7 @@
         if (passed > 0) grip.speed = (across - (grip.last ?? across)) / passed;
         Object.assign(grip, { last: across, lastTime: event.timeStamp });
 
-        if (grip.does === "zoom") put(stage, inside(stage, zoomed(place, between(1, place.size * Math.exp(-y / 120), ZOOM_MOST), began)));
+        if (grip.does === "zoom") put(stage, inside(stage, zoomed(place, between(1, place.size * Math.exp(y / 120), ZOOM_MOST), began)));
         else if (grip.does === "pan") put(stage, inside(stage, { size: place.size, x: place.x + x, y: place.y + y }));
         else if (grip.does === "slide") slideTo(stage, beside[x < 0 ? 1 : -1] ? x : x / 3);
         else if (grip.does === "tray") dragTray(y);

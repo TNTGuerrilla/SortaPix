@@ -23,6 +23,8 @@ function setUpMenu(button, menu) {
     menu.addEventListener("click", event => {
         if (event.target.closest("[data-scan]")) set(false);
     });
+    // Back can bring the page again as it was left.
+    window.addEventListener("pagehide", () => set(false));
     // On the window, so before anything else that Escape would close.
     window.addEventListener("keydown", event => {
         if (!isOpen() || event.key !== "Escape") return;
