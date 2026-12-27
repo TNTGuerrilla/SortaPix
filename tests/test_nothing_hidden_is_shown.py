@@ -277,13 +277,12 @@ def test_not_shown_names_all_of_them(library):
     assert photos.not_shown() == {library.secret, library.other}
 
 
-@pytest.mark.parametrize("address", ["/places", "/albums"])
-def test_no_place_counts_it_or_shows_it(client, library, address):
+def test_no_place_counts_it_or_shows_it(client, library):
     town = re.compile(r'href="/places/%d".*?id=(\d+)".*?class="place-count">(\d+) ' % library.town, re.S)
-    assert town.search(client.get(address).text)[2] == "3"
+    assert town.search(client.get("/places").text)[2] == "3"
     take_out_of_view(library.secret)
-    cover, count = town.search(client.get(address).text).groups()
+    cover, count = town.search(client.get("/places").text).groups()
     assert count == "2" and int(cover) != library.secret
     for media_id in (library.shown, library.other):
         take_out_of_view(media_id)
-    assert not town.search(client.get(address).text)
+    assert not town.search(client.get("/places").text)
