@@ -151,3 +151,11 @@ def test_no_page_has_an_emoji():
 
     for page in (Path(__file__).parent.parent / "templates").glob("*.html"):
         assert not re.search("[\u2600-\u27bf\U0001f000-\U0001faff]", page.read_text(encoding="utf-8")), page.name
+
+
+@pytest.mark.parametrize("address", ["/places", "/places/0", "/albums"])
+def test_places_belong_to_albums_in_the_menu(client, address):
+    from test_tile_markup import parse
+
+    here = [attrs["href"] for tag, attrs in parse(client.get(address).text).elements if attrs.get("aria-current") == "page"]
+    assert here and set(here) == {"/albums"}

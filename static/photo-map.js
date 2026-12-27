@@ -145,7 +145,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     setUpHeatSlider(box);
     document.getElementById("map-back").addEventListener("click", leaveMap);
 
-    const map = L.map("map", { maxZoom: 20, minZoom: 1, worldCopyJump: true, zoomControl: !isMobile() }).setView([20, 0], 2);
+    // The world is never smaller than the map is high, so nothing is empty.
+    const fills = () => Math.log2(Math.max(box.clientHeight, 256) / 256), POLE = 85.0511;
+    const map = L.map("map", {
+        maxZoom: 20, minZoom: fills(), worldCopyJump: true, zoomControl: !isMobile(),
+        maxBounds: [[-POLE, -1e5], [POLE, 1e5]], maxBoundsViscosity: 1
+    }).setView([20, 0], 2);
+    map.on("resize", () => map.setMinZoom(fills()));
     // Leaflet focuses the map as the mouse goes down, and must not scroll to it.
     box.focus = () => HTMLElement.prototype.focus.call(box, { preventScroll: true });
     drawGround(map);

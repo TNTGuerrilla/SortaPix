@@ -1,7 +1,8 @@
 {% from "_avatar.html" import avatar with context -%}
 {#- A link of a menu, marked when it leads to the page one is on. -#}
 {% macro page_link(address, icon, label) -%}
-{% set here = request.path == address or (address != "/" and request.path.startswith(address + "/")) -%}
+{% set here = request.path == address or (address != "/" and request.path.startswith(address + "/"))
+    or (address == "/albums" and (request.path + "/").startswith("/places/")) -%}
 <a href="{{ address }}" class="nav-item{{ " active" if here }}"{% if here %} aria-current="page"{% endif %}>
                     <span class="material-symbols-outlined" aria-hidden="true">{{ icon }}</span>
                     <span class="nav-label">{{ label }}</span>
