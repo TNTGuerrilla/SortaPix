@@ -329,7 +329,7 @@
 
     // A mouse: click twice or turn the wheel to zoom, and pull the photo around.
     const byMouse = event => currentGallery.shown && canZoom() && !currentCropper
-        && !event.target.closest("button, .stack-strip, .face-box");
+        && !event.target.closest("button, .stack-strip");
     window.toggleZoom = point => {
         const stage = stageNow();
         if (!stage || !canZoom() || currentCropper) return;
@@ -337,8 +337,13 @@
         point ??= { x: box.left + box.width / 2, y: box.top + box.height / 2 };
         put(stage, place.size > 1 ? PLAIN : inside(stage, zoomed(place, ZOOM_TAP, point)), true);
     };
+    // The arrow goes away at the last photo, and the next click is on that one.
+    let beganOnButton = false;
+    view.addEventListener("mousedown", event => {
+        if (event.detail === 1) beganOnButton = Boolean(event.target.closest("button"));
+    });
     view.addEventListener("dblclick", event => {
-        if (byMouse(event) && !isMobile()) toggleZoom({ x: event.clientX, y: event.clientY });
+        if (byMouse(event) && !isMobile() && !beganOnButton && !event.target.closest(".face-box")) toggleZoom({ x: event.clientX, y: event.clientY });
     });
     view.addEventListener("wheel", event => {
         const stage = stageNow();
@@ -354,9 +359,21 @@
         const stage = stageNow(), place = stage && placeOf(stage);
         if (event.button || !place || place.size === 1 || !byMouse(event)) return;
         event.preventDefault();
-        const pull = at => put(stage, inside(stage, { size: place.size, x: place.x + at.clientX - event.clientX, y: place.y + at.clientY - event.clientY }));
+        let moved = false;
+        const pull = at => {
+            const x = at.clientX - event.clientX, y = at.clientY - event.clientY;
+            moved ||= Math.hypot(x, y) > 4;
+            if (moved) put(stage, inside(stage, { size: place.size, x: place.x + x, y: place.y + y }));
+        };
         window.addEventListener("mousemove", pull);
-        window.addEventListener("mouseup", () => window.removeEventListener("mousemove", pull), { once: true });
+        window.addEventListener("mouseup", () => {
+            window.removeEventListener("mousemove", pull);
+            if (!moved) return;
+            // The click that comes with it is not for the face it began on.
+            const swallow = click => click.stopPropagation();
+            window.addEventListener("click", swallow, { capture: true, once: true });
+            setTimeout(() => window.removeEventListener("click", swallow, true));
+        }, { once: true });
     });
     // The view got another size, by the window or by the panel beside it.
     new ResizeObserver(() => {

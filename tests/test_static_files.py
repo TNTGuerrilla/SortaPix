@@ -2,6 +2,7 @@
 import os
 import re
 import shutil
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -74,3 +75,28 @@ def test_only_a_panel_beside_the_photo_takes_room_from_the_bar():
     css = (ROOT / "static/style.css").read_text(encoding="utf-8")
     rules = re.findall(r"([^{}]+)\{[^{}]*right:\s*var\(--info-width\)", css)
     assert rules and all(":not(.mobile)" in rule for rule in rules)
+
+
+def scripts_of(template):
+    """The text of every script of SortaPix that a page has, by name."""
+    text = template.read_text(encoding="utf-8")
+    found = {}
+    for number, (attributes, code) in enumerate(re.findall(r"<script([^>]*)>(.*?)</script>", text, re.S)):
+        address = re.search(r'src="/(static/[^"?]+\.js)', attributes)
+        if not address:
+            found[f"{template.name} {number}"] = textwrap.dedent(code.strip("\n"))
+        else:
+            found[address.group(1)] = (ROOT / address.group(1)).read_text(encoding="utf-8")
+    return found
+
+
+@pytest.mark.parametrize("template", TEMPLATES, ids=lambda path: path.name)
+def test_no_two_scripts_of_a_page_use_the_same_name(template):
+    """Then the browser would not run the second script at all."""
+    scripts = scripts_of(template)
+    if "{% extends" in template.read_text(encoding="utf-8"):
+        scripts |= scripts_of(ROOT / "templates/base.html")
+    owner = {}
+    for name, code in scripts.items():
+        for word in set(re.findall(r"^(?:async )?(?:function|const|let|class) (\w+)", code, re.M)):
+            assert owner.setdefault(word, name) == name, f"{word} is in {owner[word]} and in {name}"

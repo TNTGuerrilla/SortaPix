@@ -583,8 +583,9 @@ async function combineAlbums(name1) {
 
 // Global click listener
 document.addEventListener("click", e => {
+    if (isMobile()) return; // touch.js does it there
     const clickedDropdown = e.target.closest(".dropdown");
     const clickedButton = e.target.closest(".options-btn, .options-btn-mini, .icon-btn");
   
     if (!clickedDropdown && !clickedButton) closeDropdowns();
-  });
+}, true); // before an opened photo keeps the click to itself

@@ -51,7 +51,7 @@ function cameraDate(text) {
     return new Date(year, month - 1, day, hour, minute);
 }
 
-const inWords = date => [
+const dateInWords = date => [
     date.toLocaleDateString(undefined, { weekday: "short", year: "numeric", month: "long", day: "numeric" }),
     date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
 ];
@@ -127,7 +127,7 @@ function showInfo(media, data, container, options, signal) {
         if (tags.text?.length) container.append(infoSection("Text", makeElement("p", "info-text", tags.text.join(" "))));
     }
     currentGallery.drawMap = () => {};
-    if (data.gps) container.append(placeSection(media, data.gps, signal));
+    if (data.gps) container.append(placeSection(media, data.gps));
     container.append(everything);
 
     const leaveOut = text => {
@@ -144,11 +144,13 @@ function showInfo(media, data, container, options, signal) {
 
     const img = currentGallery.photo;
     if (img && tags?.faces) {
-        const draw = () => { if (img.isConnected) drawFaceBoxes(img, tags.faces); };
+        // While something is marked, the photo is hidden and has no size.
+        const draw = () => { if (img.isConnected && !currentCropper) drawFaceBoxes(img, tags.faces); };
         // Once the full photo is there, and when its size on the page changes.
         img.addEventListener("load", draw, { signal });
         const watch = new ResizeObserver(draw);
         watch.observe(document.getElementById("media-view"));
+        watch.observe(img);
         signal.addEventListener("abort", () => watch.disconnect());
         draw();
     }
@@ -287,9 +289,9 @@ async function showFileDetails(media, { date, camera, file, everything }, signal
     }
     const exif = details.exif || {};
     const taken = cameraDate(exif.DateTimeOriginal);
-    if (taken) date.say(...inWords(taken));
+    if (taken) date.say(...dateInWords(taken));
     else if (details.modified) {
-        const [day, time] = inWords(new Date(details.modified * 1000));
+        const [day, time] = dateInWords(new Date(details.modified * 1000));
         date.say(day, `${time}, from the file`);
     } else date.remove();
 
@@ -313,14 +315,22 @@ async function showFileDetails(media, { date, camera, file, everything }, signal
 
 // Where a photo was taken: a small map that leads to the Map page. The map is
 // only asked for while the details are open.
-function placeSection(media, { Latitude: lat, Longitude: lng }, signal) {
+function placeSection(media, { Latitude: lat, Longitude: lng }) {
     const link = makeElement("a", "info-map-link", drawing("pin"), makeElement("span", "", "Show on the map"));
     link.href = `/map#${media.id}`;
+    link.onclick = event => {
+        // On the Map page itself there is no page to go to.
+        if (!window.showPlaceOf || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        event.preventDefault();
+        closeMedia();
+        showPlaceOf(media.id);
+    };
     const place = makeElement("div", "info-map", link);
     currentGallery.drawMap = async () => {
         currentGallery.drawMap = () => {};
         await loadMapParts();
-        if (!signal.aborted) smallMap.show(place, [lng, lat]);
+        // Not by the signal, which also ends when only the file is missing.
+        if (place.isConnected && currentGallery.shown?.id === media.id) smallMap.show(place, [lng, lat]);
     };
     if (infoIsOpen()) currentGallery.drawMap();
     return infoSection("Place", place);

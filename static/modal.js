@@ -686,13 +686,14 @@ function closeModal() {
 }
 
 document.addEventListener("keydown", e => {
-    if (!currentGallery.shown || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const isShown = id => getComputedStyle(document.getElementById(id)).display !== "none";
     if (isShown("dialog-modal")) return; // it has the keys
+    // One Escape closes one thing. A picture is cropped on other pages too.
+    if (e.key === "Escape" && isShown("crop-modal")) return closeCropModal();
+    if (!currentGallery.shown) return;
     if (e.key === "Escape") {
-        // One Escape closes one thing.
-        if (isShown("crop-modal")) closeCropModal();
-        else if (document.querySelector(".dropdown:not(.hidden)")) closeDropdowns();
+        if (document.querySelector(".dropdown:not(.hidden)")) closeDropdowns();
         else if (currentCropper) stopMarking();
         else closeModal();
     }

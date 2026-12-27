@@ -9,7 +9,7 @@ function currentStack() {
 
 function renderStackStrip(container, shown) {
     container.querySelector(".stack-strip")?.remove();
-    const folded = currentStack();
+    const folded = currentStack(), tile = openTile();
     if (!folded) return;
     // At the bottom the strip would cover a video's own controls.
     const strip = makeElement("div", "stack-strip" + (shown.video ? " over-video" : ""));
@@ -64,8 +64,8 @@ function renderStackStrip(container, shown) {
         "Take this photo out of its stack? It will not be stacked with these photos again unless you stack them yourself."));
     choice("Unstack all", () => changeStack("/api/stacks/unstack", shown,
         "Separate every photo in this stack? They will not be stacked together again unless you stack them yourself."));
-    choice("Keep this, hide the rest", () => keepOnly(shown, members, false));
-    if (CAN_DELETE) choice("Keep this, delete the rest", () => keepOnly(shown, members, true));
+    choice("Keep this, hide the rest", () => keepOnly(shown, members, tile, false));
+    if (CAN_DELETE) choice("Keep this, delete the rest", () => keepOnly(shown, members, tile, true));
 
     strip.append(items, showAll, more, menu);
     container.append(strip);
@@ -78,7 +78,7 @@ async function changeStack(url, media, question) {
 }
 
 // Hide or delete all photos of the stack but this one.
-async function keepOnly(media, members, deletes) {
+async function keepOnly(media, members, tile, deletes) {
     let rest;
     try {
         rest = (await members).filter(one => one.id !== media.id).map(one => one.id);
@@ -91,7 +91,7 @@ async function keepOnly(media, members, deletes) {
     if (!data) return;
     const gone = deletes ? data.done : rest;
     if (gone.length) {
-        const putBack = leaveStack(media, gone);
+        const putBack = leaveStack(media, tile, gone);
         const others = gone.length === 1 ? "1 other photo" : `${gone.length} other photos`;
         showToast(deletes ? `${others} deleted.` : `${others} hidden${SIGNED_IN ? " for you" : " for everyone"}.`, {
             label: "Undo",
@@ -109,10 +109,9 @@ async function keepOnly(media, members, deletes) {
     if (deletes) showProblems(data.problems, "Not deleted");
 }
 
-// These left the stack of the tile that shows `media`. What stays is folded
-// below it. Returns a function that puts them back.
-function leaveStack(media, gone) {
-    const tile = currentGallery.elements[findTile(media.id, currentGallery.currentIndex)];
+// These left the stack of this tile, which shows `media` from now on. What
+// stays is folded below it. Returns a function that puts them back.
+function leaveStack(media, tile, gone) {
     if (!tile?.isConnected) return () => {};
     const top = tileMedia(tile);
     const left = [top, ...top.stack].filter(one => one.id !== media.id && !gone.includes(one.id));

@@ -191,10 +191,13 @@
             map.addLayer(markers);
 
             // Fit bounds
-            const asked = data.find(item => `#${item.id}` === location.hash); // from the details of a photo
-            if (asked) {
-                map.setView([asked.lat, asked.lng], 15);
-            } else if (data.length > 0) {
+            // The details of a photo lead here.
+            window.showPlaceOf = id => {
+                const asked = data.find(item => String(item.id) === String(id));
+                if (asked) map.setView([asked.lat, asked.lng], 15);
+                return Boolean(asked);
+            };
+            if (!showPlaceOf(location.hash.slice(1))) {
                 const group = new L.featureGroup(data.map(p => L.marker([p.lat, p.lng])));
                 map.fitBounds(group.getBounds().pad(0.1));
             }

@@ -232,7 +232,7 @@
         // A photo dragged from a page of SortaPix arrives like a file too, but
         // it is only the preview of one that is in the library already.
         let fromThisPage = false;
-        document.addEventListener('dragstart', () => { fromThisPage = true; });
+        document.addEventListener('dragstart', e => { fromThisPage = !e.defaultPrevented; });
         document.addEventListener('dragend', () => { fromThisPage = false; });
         // In case the dragged tile was replaced, and never told that it ended.
         document.addEventListener('pointerdown', () => { fromThisPage = false; });
