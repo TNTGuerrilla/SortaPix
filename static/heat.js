@@ -25,8 +25,9 @@ function heatSpots(map, photos, zoom) {
     });
 }
 
-function addHeat(map, photos) {
-    const layer = L.heatLayer(heatSpots(map, photos, map.getZoom()), {
+function addHeat(map) {
+    let photos = [];
+    const layer = L.heatLayer([], {
         radius: 18,
         blur: 14,
         maxZoom: 0, // the strengths are for this zoom level already
@@ -47,5 +48,10 @@ function addHeat(map, photos) {
     }
     map.on("move zoom", () => { waiting ??= requestAnimationFrame(follow); });
     map.on("zoomend", group);
-    return layer;
+    return {
+        show(next) {
+            photos = next;
+            group();
+        }
+    };
 }

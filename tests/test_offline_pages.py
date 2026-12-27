@@ -16,7 +16,7 @@ FONTS = STATIC / "fonts"
 ICON_FONT = FONTS / "material-symbols-outlined.ttf"
 # The Map page has its own test file, tests/test_map_page.py.
 PAGES = sorted(path for path in (ROOT / "templates").glob("*.html") if path.name != "map.html")
-OWN_SCRIPTS = [STATIC / f"{name}.js" for name in ("dialogs", "folders", "info", "modal", "options", "select", "stack", "theme")]
+OWN_SCRIPTS = [STATIC / f"{name}.js" for name in ("dialogs", "folders", "info", "modal", "options", "photo-map", "select", "sheet", "stack", "theme")]
 
 
 def loaded_files(html):

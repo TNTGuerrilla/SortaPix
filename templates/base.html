@@ -320,12 +320,13 @@
             if (!sentinel) return;
 
             // Only the pages /search_lazy can continue: the gallery, a search,
-            // and a person. Album and nearby pages render everything at once.
+            // a person and a place. Album and nearby pages render everything at once.
             const pagePath = window.location.pathname;
             const pageQuery = new URL(window.location.href).searchParams.get('q') || '';
             const pageSimilar = new URL(window.location.href).searchParams.get('id') || '';
             const pagePerson = pagePath.match(/^\/people\/(.+)/);
-            if (!(pagePath === '/' || pagePerson || (pagePath === '/search' && pageQuery.trim())
+            const pagePlace = pagePath.match(/^\/places\/(\d+)$/);
+            if (!(pagePath === '/' || pagePerson || pagePlace || (pagePath === '/search' && pageQuery.trim())
                 || (pagePath === '/similar' && pageSimilar))) return;
 
             // The next page starts after what is on screen: the server-rendered
@@ -359,6 +360,7 @@
                             const personName = decodeURIComponent(personMatch[1]);
                             fetchUrl = `/search_lazy?offset=${offset}&person=${encodeURIComponent(personName)}`;
                         }
+                        if (pagePlace) fetchUrl = `/search_lazy?offset=${offset}&place=${pagePlace[1]}`;
                         if (path === '/similar') {
                             fetchUrl = `/similar_lazy?offset=${offset}&id=${encodeURIComponent(url.searchParams.get('id') || '')}`;
                         }
@@ -370,7 +372,7 @@
                         
                         const returned = (data || []).reduce((n, group) => n + group.tiles.length, 0);
                         if (returned > 0) {
-                            renderGroups(data);
+                            appendGroups(container, data, thumbOptions);
                             offset += returned;
                         } else {
                             hasMore = false;
@@ -387,39 +389,7 @@
 
             observer.observe(sentinel);
 
-            function renderGroups(groups) {
-                const container = document.querySelector('.gallery-container');
-                if (!container) return;
-
-                groups.forEach(group => {
-                    let lastGroup = container.querySelector('.date-group:last-of-type');
-                    let lastDate = lastGroup ? lastGroup.querySelector('.date-label').textContent.trim() : null;
-
-                    let gallery;
-                    if (lastDate === group.date) {
-                        gallery = lastGroup.querySelector('.gallery');
-                        lastGroup.classList.remove('hidden');
-                    }
-                    else {
-                        const groupDiv = document.createElement('div');
-                        groupDiv.className = 'date-group';
-                        // The label can be an album name: set it as text.
-                        const label = document.createElement('div');
-                        label.className = 'date-label';
-                        label.textContent = group.date;
-                        gallery = document.createElement('div');
-                        gallery.className = 'gallery';
-                        groupDiv.append(label, gallery);
-                        container.appendChild(groupDiv);
-                    }
-
-                    group.tiles.forEach(tile => {
-                        gallery.appendChild(buildThumb(tile, thumbOptions(group)));
-                    });
-                });
-            }
-
-            // Only the main page, a person's page, searches and similar photos load more.
+            // Only the pages of a person have options for their tiles.
             function thumbOptions(group) {
                 if (group.person_name) return { person: group.person_name };
                 const match = window.location.pathname.match(/\/people\/(.+)/);

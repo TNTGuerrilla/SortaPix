@@ -10,6 +10,7 @@ from test_tile_markup import parse
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = (ROOT / "templates/map.html").read_text(encoding="utf-8")
 GROUND = (ROOT / "static/ground.js").read_text(encoding="utf-8")
+SCRIPT = (ROOT / "static/photo-map.js").read_text(encoding="utf-8")
 README = (ROOT / "README.md").read_text(encoding="utf-8")
 MAP_PARTS = ("maplibre-gl", "leaflet-maplibre-gl", "leaflet-heat")
 
@@ -28,7 +29,7 @@ def test_every_script_and_style_comes_from_sortapix():
 
 
 def test_the_map_is_asked_only_of_openfreemap():
-    asked = {urlsplit(address).netloc for address in re.findall(r"(?<!href=\")https?://[^\s'\"`<>]+", PAGE + GROUND)}
+    asked = {urlsplit(address).netloc for address in re.findall(r"(?<!href=\")https?://[^\s'\"`<>]+", PAGE + GROUND + SCRIPT)}
     assert asked == {"tiles.openfreemap.org"}
 
 
@@ -61,10 +62,27 @@ def test_the_map_follows_both_themes():
     assert "'dark'" in GROUND and "'positron'" in GROUND
 
 
-def test_the_pins_do_not_need_a_font_from_the_internet():
-    """Without the internet, a pin from the icon font is the word location_on."""
-    script = PAGE[PAGE.index("{% block content %}"):]
-    assert "material-symbols" not in script
+def test_there_are_no_pins():
+    assert not [address for address in loaded_files() if "cluster" in address.lower()]
+    assert not list((ROOT / "static").glob("*luster*")) and "markercluster" not in README
+    assert "L.marker" not in SCRIPT
+
+
+def test_the_page_has_what_its_script_looks_for():
+    ids = {attrs.get("id") for _, attrs in parse(PAGE).elements}
+    assert set(re.findall(r'getElementById\("([\w-]+)"\)', SCRIPT)) <= ids
+
+
+def test_the_map_has_a_way_back_that_works_without_a_script():
+    back = [attrs for tag, attrs in parse(PAGE).elements if attrs.get("id") == "map-back"]
+    assert [(attrs["href"], attrs["aria-label"]) for attrs in back] == [("/", "Back")]
+
+
+def test_a_new_photo_is_only_put_first_in_the_gallery():
+    """Not on the map or in a place, where it may not belong."""
+    script = (ROOT / "static/options.js").read_text(encoding="utf-8")
+    arrives = script[script.index('data.type === "new_media"'):]
+    assert arrives.index('location.pathname !== "/"') < arrives.index("prepend")
 
 
 def test_the_page_can_say_that_the_map_is_missing():

@@ -7,6 +7,7 @@ import zipfile
 import numpy as np
 import pytest
 
+from backend import towns
 from conftest import at
 from database import db, photos, stack_store
 
@@ -27,7 +28,10 @@ LISTS_PHOTOS = {
     "/search_lazy  ": "/search_lazy?q=tractor",
     "/search": "/search?q=tractor",
     "/search ": "/search?q=something+else",  # found by description
+    "/search_lazy   ": "/search_lazy?place={town}",
     "/map_data": "/map_data",
+    "/api/area": "/api/area?south=9&west=19&north=11&east=21",
+    "/places/{town_id}": "/places/{town}",
     "/search_area": "/search_area?lat=10&lng=20",
     "/albums/{album_id}": "/albums/{album}",
     "/people/{name}": "/people/Anna",
@@ -37,7 +41,7 @@ LISTS_PHOTOS = {
     "/api/custom_tags/{tag_id}/ranking": "/api/custom_tags/{tag}/ranking",
 }
 # These show something made from photos, and have tests of their own below.
-SUMS_UP_PHOTOS = {"/person_picture/{name}", "/albums", "/album_picture/{album_id}", "/people", "/api/people", "/person_details/{name}",
+SUMS_UP_PHOTOS = {"/person_picture/{name}", "/places", "/albums", "/album_picture/{album_id}", "/people", "/api/people", "/person_details/{name}",
                   "/export_person/{name}", "/api/custom_tags"}
 # These open the one photo that is asked for.
 ONE_PHOTO = {"/media_proxy", "/download/{media_id}", "/metadata/{media_id}", "/file_details/{media_id}",
@@ -108,6 +112,7 @@ def library(photo_library):
     photo_library.other = store(photo_library, "other.jpg")
     stack_store.stack_together([photo_library.secret, photo_library.shown])
     photo_library.album = db.get_albums()[0]["id"]
+    photo_library.town = towns.town_at(10.0, 20.0).id
     photo_library.tag = db.create_custom_tag("koozie", "koozie")
     db.update_custom_tag(photo_library.tag, phrase_vector=np.array([1, 0], np.float32), model="m")
     return photo_library
@@ -270,3 +275,15 @@ def test_not_shown_names_all_of_them(library):
     take_out_of_view(library.secret, "hidden")
     take_out_of_view(library.other, "missing")
     assert photos.not_shown() == {library.secret, library.other}
+
+
+@pytest.mark.parametrize("address", ["/places", "/albums"])
+def test_no_place_counts_it_or_shows_it(client, library, address):
+    town = re.compile(r'href="/places/%d".*?id=(\d+)".*?class="place-count">(\d+) ' % library.town, re.S)
+    assert town.search(client.get(address).text)[2] == "3"
+    take_out_of_view(library.secret)
+    cover, count = town.search(client.get(address).text).groups()
+    assert count == "2" and int(cover) != library.secret
+    for media_id in (library.shown, library.other):
+        take_out_of_view(media_id)
+    assert not town.search(client.get(address).text)

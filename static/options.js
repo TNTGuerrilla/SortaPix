@@ -9,8 +9,20 @@ function toggleDropdown(button) {
     if (wasHidden) {
         dropdown.classList.remove("hidden");
         if (thumb) thumb.classList.add("open");
+        keepInView(dropdown);
         forgetDropdown = backCloses(closeDropdowns);
     }
+}
+
+// Move a menu that would go over the edge of what it scrolls with.
+function keepInView(dropdown) {
+    dropdown.style.translate = "";
+    const box = dropdown.closest("#area-scroll, .content-area");
+    if (!box || isMobile()) return;
+    const menu = dropdown.getBoundingClientRect(), edge = box.getBoundingClientRect();
+    const left = Math.min(0, edge.left + box.clientWidth - 4 - menu.right);
+    const up = Math.max(edge.top - menu.top, Math.min(0, edge.bottom - 4 - menu.bottom));
+    dropdown.style.translate = `${left}px ${Math.min(0, up)}px`;
 }
 
 let forgetDropdown = () => {};
@@ -310,6 +322,27 @@ function buildThumb(media, options = {}) {
     return thumb;
 }
 
+// More photos at the end of a page, under their dates. `optionsOf` gives the
+// options for the tiles of a group.
+function appendGroups(container, groups, optionsOf = () => ({})) {
+    groups.forEach(group => {
+        const last = container.querySelector(".date-group:last-of-type");
+        let gallery;
+        if (last && last.querySelector(".date-label").textContent.trim() === group.date) {
+            gallery = last.querySelector(".gallery");
+            last.classList.remove("hidden");
+        } else {
+            const box = document.createElement("div"), label = document.createElement("div");
+            gallery = document.createElement("div");
+            [box.className, label.className, gallery.className] = ["date-group", "date-label", "gallery"];
+            label.textContent = group.date; // can be the name of an album
+            box.append(label, gallery);
+            container.appendChild(box);
+        }
+        gallery.append(...group.tiles.map(tile => buildThumb(tile, optionsOf(group))));
+    });
+}
+
 function materialIcon(name, size) {
     const icon = document.createElement("span");
     icon.className = "material-symbols-outlined";
@@ -322,6 +355,7 @@ function materialIcon(name, size) {
     socket.onmessage = (event) => {
         const data = JSON.parse(event.data);
         if (data.type === "new_media") {
+            if (location.pathname !== "/") return; // it may not belong on this page
             const galleryContainer = document.querySelector(".gallery-container");
             if (!galleryContainer) return;
 

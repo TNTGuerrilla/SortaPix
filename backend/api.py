@@ -28,7 +28,7 @@ from utils.fingerprint import fingerprint
 from utils.image import (UNSTORABLE_CHARACTERS, bare_label, ensure_people_folder, path_inside,
                          read_identity_embedding, read_photo, safe_label, write_crop)
 import launcher
-from backend import auth, folders as folders_page, gallery, host_link, login, profile, updates, users
+from backend import auth, folders as folders_page, gallery, host_link, login, places, profile, updates, users
 from backend.hosts import KnownHostsOnly, parse_hosts
 from backend.pages import templates
 from backend import hidden, scanner, trash
@@ -176,6 +176,7 @@ active_connections = []
 
 # Shown where there is no picture.
 PLACEHOLDER = "static/placeholder.svg"
+PLACES_ON_ALBUMS = 6  # and a link to the rest
 
 
 @app.get("/", response_class=HTMLResponse, name="homepage")
@@ -435,7 +436,10 @@ async def download_media(media_id: int):
                         headers={"cache-control": "no-cache"})
 
 @app.get("/search_lazy")
-def search_lazy(q: str = "", person: str = "", offset: int = 0, limit: int = 50):
+def search_lazy(q: str = "", person: str = "", place: int = None, offset: int = 0, limit: int = 50):
+    if place is not None:
+        return JSONResponse(content=gallery.place_groups(place, limit, offset))
+
     if person:
         return JSONResponse(content=gallery.person_groups(person, limit, offset))
 
@@ -465,6 +469,7 @@ def get_settings(request: Request):
     return templates.TemplateResponse(request, "settings.html", {
         "request": request, "settings": settings, "embedding_size": current_setting(),
         "use_gpu": settings.get("USE_GPU", True) is not False, "gpu_status": graphics_card.status(),
+        "map_heat": _map_heat(),
         "allowed_hosts": ", ".join(parse_hosts(settings.get("ALLOWED_HOSTS"))), "login_on": users.is_on(),
         "users": users.everyone() if auth.user_of(request) else [], "has_users": bool(users.everyone())})
 
@@ -474,6 +479,7 @@ def update_settings(
     tesseract_path: str = Form(None),
     embedding_search: str = Form(None),
     use_gpu: str = Form(None),
+    map_heat: str = Form(None),
     allowed_hosts: str = Form(None),
 ):
     new_settings = dict(settings)
@@ -486,8 +492,15 @@ def update_settings(
         new_settings["EMBEDDING_SEARCH"] = embedding_search
     if use_gpu in ("yes", "no"):
         new_settings["USE_GPU"] = use_gpu == "yes"
+    if map_heat in map(str, range(10, 101)):
+        new_settings["MAP_HEAT"] = int(map_heat)
     save_settings(new_settings)
     return RedirectResponse(url="/settings", status_code=303)
+
+def _map_heat():
+    """How much of the map its heat covers, in percent."""
+    kept = settings.get("MAP_HEAT")
+    return kept if kept in range(10, 101) else 70
 
 @app.post("/api/browse", dependencies=[Depends(host_link.only_on_host)])
 def browse_for_file():
@@ -503,7 +516,26 @@ def albums_page(request: Request):
     albums = db.get_albums()
     return templates.TemplateResponse(request, "albums.html", {
         "request": request,
-        "albums": albums
+        "albums": albums,
+        "places": places.everywhere(),
+        "places_shown": PLACES_ON_ALBUMS,
+    })
+
+@app.get("/places", response_class=HTMLResponse, name="places_page")
+def places_page(request: Request):
+    return templates.TemplateResponse(request, "places.html", {"request": request, "places": places.everywhere()})
+
+@app.get("/places/{town_id}", response_class=HTMLResponse)
+def place_view(town_id: int, request: Request):
+    place = places.name_of(town_id)
+    if place is None:
+        return RedirectResponse(url="/places", status_code=303)
+    return templates.TemplateResponse(request, "results.html", {
+        "request": request,
+        "grouped_results": gallery.place_groups(town_id, 50, 0),
+        "page_title": place[0],
+        "page_subtitle": place[1],
+        "nothing_found": "There are no photos from here.",
     })
 
 @app.get("/album_picture/{album_id}")
@@ -530,7 +562,12 @@ def album_view(album_id: int, request: Request):
 
 @app.get("/map", response_class=HTMLResponse, name="map_page")
 def map_page(request: Request):
-    return templates.TemplateResponse(request, "map.html", {"request": request})
+    return templates.TemplateResponse(request, "map.html", {"request": request, "map_heat": _map_heat()})
+
+@app.get("/api/area")
+def area(south: float, west: float, north: float, east: float,
+         offset: int = Query(0, ge=0, le=2 ** 31), limit: int = Query(60, ge=1, le=200)):
+    return JSONResponse(gallery.area_groups(south, west, north, east, limit, offset))
 
 @app.get("/map_data")
 def map_data():

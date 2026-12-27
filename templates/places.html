@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "_place.html" import place_card %}
+
+{% block title %}SortaPix - Places{% endblock %}
+
+{% block content %}
+<div class="places-head">
+    <div>
+        <h1>Places</h1>
+        <p>Photos and videos by the town they were taken in</p>
+    </div>
+    <a class="folders-button" href="/map">Open the map</a>
+</div>
+
+{% if places %}
+<div class="place-grid">
+    {% for place in places %}
+    {{ place_card(place) }}
+    {% endfor %}
+</div>
+<p class="places-source">Names of towns by <a href="https://www.geonames.org/" target="_blank" rel="noopener">GeoNames</a> (CC BY 4.0). They come with SortaPix, so nobody learns where your photos were taken.</p>
+{% else %}
+<p class="places-none">None of your photos has a location yet. Phones store one with a photo if their camera may use the location.</p>
+{% endif %}
+{% endblock %}

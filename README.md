@@ -27,7 +27,7 @@ The web interface allows users to upload, search, organize, and manage media fil
 
 - Timeline view with date-grouped media organization (file system date/time metadata)
 
-- Map view of photos that have GPS location data. The map itself comes from [OpenFreeMap](https://openfreemap.org), so your browser asks that site for the areas you look at; your photos are not sent. Without the internet, only the pins are shown
+- Map view of photos that have GPS location data. The map itself comes from [OpenFreeMap](https://openfreemap.org), so your browser asks that site for the areas you look at; your photos are not sent. Without the internet, only the places of your photos are shown
 
 - Media scanning (automatically every hour, or manually via button)
 
@@ -304,7 +304,6 @@ Face embeddings from different recognizers cannot be compared. On the first star
 ### Bundled third-party files
 
 - Leaflet 1.9.4 (`static/leaflet.js`, `static/leaflet.css`, `static/images/`) - BSD-2-Clause, (c) 2010-2023 Vladimir Agafonkin, (c) 2010-2011 CloudMade
-- Leaflet.markercluster (`static/leaflet.markercluster.js`, `static/MarkerCluster*.css`) - MIT, (c) 2012 David Leaver
 - Leaflet.heat 0.2.0 (`static/leaflet-heat.js`) - BSD-2-Clause, (c) 2014 Vladimir Agafonkin (`static/licenses/leaflet-heat.txt`)
 - MapLibre GL JS 5.24.2 (`static/maplibre-gl.js`, `static/maplibre-gl.css`) - BSD-3-Clause, (c) 2023 MapLibre contributors, (c) 2020 Mapbox, with parts by others (`static/licenses/maplibre-gl.txt`)
 - MapLibre GL Leaflet 0.1.4 (`static/leaflet-maplibre-gl.js`) - ISC, (c) 2021 MapLibre contributors, (c) 2014 Mapbox (`static/licenses/leaflet-maplibre-gl.txt`)
@@ -312,6 +311,7 @@ Face embeddings from different recognizers cannot be compared. On the first star
 - Roboto (`static/fonts/roboto-*.woff2`) - SIL Open Font License 1.1, (c) 2011 The Roboto Project Authors (`static/licenses/roboto.txt`)
 - Google Sans (`static/fonts/google-sans-*.woff2`) - SIL Open Font License 1.1, (c) 2025 The Google Sans Project Authors (`static/licenses/google-sans.txt`)
 - Material Symbols, only the icons in use (`static/fonts/material-symbols-outlined.ttf`) - Apache-2.0, (c) Google LLC (`static/licenses/material-symbols.txt`)
+- Names and places of towns (`backend/towns.npz`) - from GeoNames (https://www.geonames.org/), CC BY 4.0, changed as described in `static/licenses/geonames.txt`
 - Open Images V7 class list (`tools/vocabulary/oidv7-class-descriptions-boxable.csv`), from which the detector vocabulary is derived - (c) Google LLC, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
 
 ## Disclaimer

@@ -1,210 +1,45 @@
 {% extends "base.html" %}
 
-{% block title %}SortaPix - Places{% endblock %}
+{% block title %}SortaPix - Map{% endblock %}
 
 {% block scripts %}
 <link rel="stylesheet" href="/static/leaflet.css?v={{ files_version() }}" />
-<link rel="stylesheet" href="/static/MarkerCluster.css?v={{ files_version() }}" />
-<link rel="stylesheet" href="/static/MarkerCluster.Default.css?v={{ files_version() }}" />
 <link rel="stylesheet" href="/static/maplibre-gl.css?v={{ files_version() }}" />
 <script src="/static/leaflet.js?v={{ files_version() }}"></script>
-<script src="/static/leaflet.markercluster.js?v={{ files_version() }}"></script>
 <script src="/static/leaflet-heat.js?v={{ files_version() }}"></script>
 <script src="/static/heat.js?v={{ files_version() }}"></script>
 <script src="/static/maplibre-gl.js?v={{ files_version() }}" defer></script>
 <script src="/static/leaflet-maplibre-gl.js?v={{ files_version() }}" defer></script>
-<script src="/static/theme.js?v={{ files_version() }}" defer></script>
-<style>
-    #map {
-        height: max(240px, calc(100vh - 200px));
-        width: 100%;
-        border-radius: 16px;
-        z-index: 1;
-        border: 1px solid var(--wireframe);
-        background: var(--bg-primary);
-    }
-    #map-note {
-        position: absolute;
-        top: 12px;
-        left: 56px;
-        right: 12px;
-        z-index: 1000;
-        width: fit-content;
-        margin: 0 auto;
-        padding: 8px 16px;
-        border: 1px solid var(--wireframe);
-        border-radius: 8px;
-        background: var(--bg-secondary);
-        color: var(--text-primary);
-        font: 14px/20px Roboto, sans-serif;
-    }
-    #map .leaflet-heatmap-layer { opacity: 0.7; }
-    #map .leaflet-bar a, #map .leaflet-control-attribution {
-        background: var(--bg-secondary);
-        color: var(--text-secondary);
-        border-color: var(--wireframe);
-    }
-    #map .leaflet-control-attribution a {
-        color: var(--text-primary);
-    }
-    .leaflet-popup-content-wrapper, .leaflet-popup-tip {
-        background-color: var(--bg-secondary) !important;
-        color: var(--text-primary) !important;
-        border: 1px solid var(--wireframe);
-    }
-    .custom-pin {
-        position: relative;
-        width: 48px;
-        height: 48px;
-    }
-    .pin-icon {
-        display: block;
-        width: 48px;
-        height: 48px;
-        fill: var(--accent-primary);
-        filter: drop-shadow(0 2px 4px rgba(0,0,0,0.5));
-    }
-    #map .pin-thumb {
-        position: absolute;
-        top: 6px;
-        left: 12px;
-        width: 24px;
-        height: 24px;
-        border-radius: 50%;
-        object-fit: cover;
-        border: 1px solid white;
-    }
-</style>
+<script src="/static/sheet.js?v={{ files_version() }}" defer></script>
+<script src="/static/photo-map.js?v={{ files_version() }}" defer></script>
 {% endblock %}
 
 {% block content %}
-<div class="map-header" style="margin-bottom: 24px;">
-    <h1 style="font-family: 'Google Sans', sans-serif; font-weight: 500; font-size: 28px; margin-bottom: 4px;">Places</h1>
-    <p style="color: var(--text-muted);">Explore your photos by location</p>
+<div class="map-page">
+    <h1 class="map-title">Map</h1>
+    <div id="map" role="region" aria-label="Map of your photos"></div>
+    <p id="map-note" role="status" hidden></p>
+
+    <a id="map-back" href="/" aria-label="Back"><span class="material-symbols-outlined" aria-hidden="true">arrow_back</span></a>
+    <div class="map-tools">
+        <a class="map-tool" href="/places">Places</a>
+        <button id="heat-btn" class="map-tool" type="button" aria-label="Strength of the color" aria-expanded="false" aria-controls="heat-menu"><span class="material-symbols-outlined" aria-hidden="true">palette</span></button>
+        <div id="heat-menu" hidden>
+            <label for="heat">Heat</label>
+            <input type="range" id="heat" min="10" max="100" step="5" value="{{ map_heat }}">
+        </div>
+    </div>
+
+    <section id="map-list" data-stop="0" aria-label="Photos in this part of the map">
+        <div class="map-list-head">
+            <button id="sheet-btn" type="button" aria-label="Show the photos" aria-expanded="false" aria-controls="area-scroll"></button>
+            <p id="area-count">Loading...</p>
+            <p id="area-dates"></p>
+        </div>
+        <div id="area-scroll">
+            <div id="area-photos" class="gallery-container"></div>
+            <div class="area-end"></div>
+        </div>
+    </section>
 </div>
-
-<div id="map"><p id="map-note" role="status" hidden></p></div>
-
-<script>
-    // The map under the pins, which comes from the internet. The pins do not
-    // wait for it, and stay when it is missing.
-    function drawGround(map) {
-        const note = document.getElementById('map-note');
-        const say = message => {
-            note.textContent = message;
-            note.hidden = !message;
-        };
-
-        if (!L.maplibreGL || !canDraw()) {
-            say('This browser cannot draw the map, so only the pins are shown.');
-            return;
-        }
-
-        const ground = L.maplibreGL({
-            style: mapStyle(),
-            minZoom: -1, // Leaflet counts zoom levels from one higher
-            attributionControl: { customAttribution: MAP_SOURCES }
-        }).addTo(map);
-        const glMap = ground.getMaplibreMap();
-
-        // One missing piece is no reason for a message: only say something
-        // when nothing at all came since the map was last moved.
-        let arrived = false;
-        const missing = () => {
-            if (!arrived) say('The map could not be loaded, so only the pins are shown.');
-        };
-        // A blocked connection can stay silent for minutes.
-        const waiting = setTimeout(missing, 10000);
-        glMap.on('error', missing);
-        glMap.on('sourcedata', event => {
-            if (event.tile?.state !== 'loaded') return;
-            arrived = true;
-            clearTimeout(waiting);
-            say('');
-        });
-        map.on('moveend', () => { arrived = false; });
-
-        followTheme(glMap, () => { arrived = false; });
-    }
-
-    document.addEventListener('DOMContentLoaded', async () => {
-        const map = L.map('map', { maxZoom: 20 }).setView([0, 0], 2);
-        // Leaflet focuses the map as the mouse goes down. If the page scrolled
-        // to it then, the click would end beside the pin.
-        const box = map.getContainer();
-        box.focus = () => HTMLElement.prototype.focus.call(box, { preventScroll: true });
-        drawGround(map);
-
-        try {
-            const res = await fetch('/map_data');
-            const data = await res.json();
-            console.log("Map Data received:", data);
-            
-            if (!data || data.length === 0) {
-                console.log("No GPS data found in database.");
-                return;
-            }
-
-            addHeat(map, data);
-
-            const markers = L.markerClusterGroup({
-                showCoverageOnHover: false,
-                zoomToBoundsOnClick: true
-            });
-
-            // Plot every item and let the cluster group handle grouping; each
-            // individual pin gets a custom icon showing its photo.
-            
-            data.forEach(item => {
-                const iconHtml = `
-                    <div class="custom-pin">
-                        <svg class="pin-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22C7 15.5 5 12 5 9a7 7 0 0 1 14 0c0 3-2 6.5-7 13z"/></svg>
-                        <img src="/${item.video ? 'video_thumb' : 'image_thumb'}?id=${item.id}" class="pin-thumb" onerror="this.src='/static/placeholder.svg'">
-                    </div>
-                `;
-                
-                const customIcon = L.divIcon({
-                    html: iconHtml,
-                    className: '', // remove default
-                    iconSize: [48, 48],
-                    iconAnchor: [24, 44], // Tip of the pin
-                    popupAnchor: [0, -44]
-                });
-
-                const marker = L.marker([item.lat, item.lng], { icon: customIcon });
-                
-                // Popup with image
-                const popupContent = `
-                    <div style="text-align: center;">
-                        <img src="/${item.video ? 'video_thumb' : 'image_thumb'}?id=${item.id}" style="width: 200px; border-radius: 8px; margin-bottom: 8px;">
-                        <br>
-                        <button onclick="openMedia(${item.id}, ${item.video})" class="icon-btn" style="width: auto; padding: 4px 12px; font-size: 12px; margin: 0 auto;">
-                            View
-                        </button>
-                    </div>
-                `;
-                
-                marker.bindPopup(popupContent);
-                markers.addLayer(marker);
-            });
-
-            map.addLayer(markers);
-
-            // Fit bounds
-            // The details of a photo lead here.
-            window.showPlaceOf = id => {
-                const asked = data.find(item => String(item.id) === String(id));
-                if (asked) map.setView([asked.lat, asked.lng], 15);
-                return Boolean(asked);
-            };
-            if (!showPlaceOf(location.hash.slice(1))) {
-                const group = new L.featureGroup(data.map(p => L.marker([p.lat, p.lng])));
-                map.fitBounds(group.getBounds().pad(0.1));
-            }
-
-        } catch (e) {
-            console.error("Map error:", e);
-        }
-    });
-</script>
 {% endblock %}

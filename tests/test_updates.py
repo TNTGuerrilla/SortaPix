@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import subprocess
 import threading
 import time
 import zipfile
@@ -500,3 +501,12 @@ def test_the_result_of_the_last_update_is_shown_while_it_matters(client, app, mo
     assert client.get("/updates/status").json()["result"]["ok"]
     monkeypatch.setattr(updates, "VERSION", "1.3.0")
     assert client.get("/updates/status").json()["result"] is None
+
+
+def test_an_update_may_bring_every_file_of_sortapix():
+    """One that it may not makes it refuse the whole release."""
+    names = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=Path(__file__).parent.parent,
+                           capture_output=True, text=True, check=True).stdout.splitlines()
+    shipped = [name for name in names if name != "data/config.json"]
+    assert "backend/towns.npz" in shipped
+    assert [name for name in shipped if not updates._is_program_file(name, set())] == []

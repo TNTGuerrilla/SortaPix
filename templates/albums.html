@@ -1,8 +1,22 @@
 {% extends "base.html" %}
+{% from "_place.html" import place_card %}
 
 {% block title %}SortaPix - Albums{% endblock %}
 
 {% block content %}
+{% if places %}
+<section class="album-places">
+    <div class="places-head">
+        <h1>Places</h1>
+        <a class="folders-button" href="/places">See all{% if places | length > places_shown %} {{ places | length }}{% endif %}</a>
+    </div>
+    <div class="place-grid">
+        {% for place in places[:places_shown] %}
+        {{ place_card(place) }}
+        {% endfor %}
+    </div>
+</section>
+{% endif %}
 <div class="albums-header" style="margin-bottom: 32px; display: flex; justify-content: space-between; align-items: flex-end;">
     <div>
         <h1 style="font-family: 'Google Sans', sans-serif; font-weight: 500; font-size: 28px; margin-bottom: 8px;">Albums</h1>
@@ -26,10 +40,10 @@
                 <span class="material-symbols-outlined" style="font-size: 20px;">more_vert</span>
             </button>
             <div class="dropdown hidden" style="top: 36px; right: 0; left: auto;" onclick="event.stopPropagation()">
-                <button onclick="renameAlbum({{ album.id }}, '{{ album.name }}')">✏️ Rename</button>
-                <button onclick="mergeAlbum('{{ album.name }}')">🔗 Merge Into</button>
-                <button onclick="combineAlbums('{{ album.name }}')">➕ Combine With</button>
-                <button onclick="deleteAlbum({{ album.id }}, '{{ album.name }}')" style="color: #ff5252;">🗑️ Delete</button>
+                <button onclick='renameAlbum({{ album.id }}, {{ album.name | tojson }})'>Rename</button>
+                <button onclick='mergeAlbum({{ album.name | tojson }})'>Merge Into</button>
+                <button onclick='combineAlbums({{ album.name | tojson }})'>Combine With</button>
+                <button onclick='deleteAlbum({{ album.id }}, {{ album.name | tojson }})' style="color: #ff5252;">Delete</button>
             </div>
         </div>
     </div>

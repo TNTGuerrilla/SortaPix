@@ -1,0 +1,13 @@
+The names and places of towns in backend/towns.npz are from GeoNames,
+https://www.geonames.org/, and are licensed under the
+Creative Commons Attribution 4.0 International License,
+https://creativecommons.org/licenses/by/4.0/.
+
+Changes: tools/build_towns.py takes the files cities500.zip,
+admin1CodesASCII.txt and countryInfo.txt of
+https://download.geonames.org/export/dump/, leaves out districts of towns and
+places that no longer exist, and keeps the number, name, region, country,
+position and population of each town.
+
+The data is provided "as is", without warranty or any representation of
+accuracy, timeliness or completeness.

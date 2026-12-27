@@ -1,0 +1,9 @@
+{#- One card, for a place of backend/places.py. -#}
+{% macro place_card(place) -%}
+<a class="place-card" href="/places/{{ place.id }}">
+    <img src="/{{ 'video_thumb' if place.cover.video else 'image_thumb' }}?id={{ place.cover.id }}" alt="" loading="lazy" onerror="this.src='/static/placeholder.svg'">
+    <span class="place-name">{{ place.name }}</span>
+    <span class="place-where">{{ place.where }}</span>
+    <span class="place-count">{{ "{:,}".format(place.count) }} {{ "item" if place.count == 1 else "items" }}</span>
+</a>
+{%- endmacro %}

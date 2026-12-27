@@ -27,7 +27,7 @@
     {% else %}
         <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 50vh; color: var(--text-muted);">
             <span class="material-symbols-outlined" style="font-size: 64px; margin-bottom: 16px;">search_off</span>
-            <p>No results found for your search.</p>
+            <p>{{ nothing_found or "No results found for your search." }}</p>
         </div>
     {% endif %}
 </div>

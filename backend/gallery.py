@@ -1,8 +1,10 @@
 """Gallery pages as the lazy loader's group format, with stacks folded.
 Each view is one SQL select yielding Media_ID, Modified, Score;
 stack_store folds it and pages it by tile."""
+import json
 from datetime import datetime
 
+from backend import places
 from database import stack_store
 
 HOME_VIEW = "SELECT ID AS Media_ID, Modified, 0.0 AS Score FROM Media"
@@ -17,6 +19,14 @@ ALBUM_VIEW = """
     SELECT DISTINCT Media.ID AS Media_ID, Media.Modified AS Modified, 0.0 AS Score
     FROM AlbumXREFMedia A JOIN Media ON Media.ID = A.Media_ID_FKey
     WHERE A.Album_ID_FKey = ?
+"""
+AREA_VIEW = """
+    SELECT Media.ID AS Media_ID, Media.Modified AS Modified, 0.0 AS Score
+    FROM Media JOIN GPS ON Media.ID = GPS.Media_ID_FKey
+    WHERE GPS.Latitude BETWEEN ? AND ? AND GPS.Longitude BETWEEN ? AND ?
+"""
+CHOSEN_VIEW = """
+    SELECT ID AS Media_ID, Modified, 0.0 AS Score FROM Media WHERE ID IN (SELECT value FROM json_each(?))
 """
 
 
@@ -57,6 +67,16 @@ def album_groups(album_id, album_name):
     # An empty album still shows its heading.
     return group_tiles(tiles, album_name, is_album=True) or [
         {"date": album_name, "tiles": [], "is_album": True}]
+
+
+def area_groups(south, west, north, east, limit, offset):
+    """What was taken in a part of the map."""
+    return group_tiles(stack_store.fold_page(AREA_VIEW, [south, north, west, east], "gallery", limit, offset), _by_day)
+
+
+def place_groups(town_id, limit, offset):
+    ids = json.dumps(places.photos_in(town_id))
+    return group_tiles(stack_store.fold_page(CHOSEN_VIEW, [ids], "gallery", limit, offset), _by_day)
 
 
 def nearby_groups(ids):
