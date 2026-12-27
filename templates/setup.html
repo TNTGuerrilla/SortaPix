@@ -73,7 +73,7 @@
 <script>
     // A second press while the first one is on its way would only get in its way.
     let sent = false;
-    document.querySelector(".setup-page").addEventListener("submit", e => {
+    document.addEventListener("submit", e => {
         if (sent) e.preventDefault();
         sent = true;
     });
