@@ -5,14 +5,20 @@ const HEAT_FAINTEST = 0.4; // so that a single photo can still be seen
 const HEAT_REGROUP = 0.25; // zoom levels: how far to zoom before spots join or part
 const HEAT_CROWD = 10;     // fewer photos than this in one place never get the last color
 
+// The same longitude, on the side of the date line that is closer to `middle`.
+function lngNear(lng, middle) {
+    const turns = Math.round((middle - lng) / 360);
+    return turns ? lng + 360 * turns : lng;
+}
+
 // The spots at a zoom level as [latitude, longitude, strength]. The place with
 // the most photos of all is the measure for every other one, also when it is not
 // on the screen. Going from 1 to 10 photos counts as much as from 10 to 100, or
 // a home with thousands would leave nothing of a holiday with fifty.
 function heatSpots(map, photos, zoom) {
-    const cells = new Map();
+    const cells = new Map(), middle = map.getCenter().lng;
     photos.forEach(({ lat, lng }) => {
-        const { x, y } = map.project([lat, lng], zoom);
+        const { x, y } = map.project([lat, lngNear(lng, middle)], zoom);
         const key = `${Math.floor(x / HEAT_CELL)} ${Math.floor(y / HEAT_CELL)}`;
         const cell = cells.get(key) || { x: 0, y: 0, count: 0 };
         cells.set(key, { x: cell.x + x, y: cell.y + y, count: cell.count + 1 });
@@ -35,19 +41,25 @@ function addHeat(map) {
     }).addTo(map);
     // By itself the layer waits for the end of a move. Fingers zoom in many
     // small steps, and the spots go along with each of them.
-    let grouped = map.getZoom(), waiting = null;
+    let grouped = map.getZoom(), middle = map.getCenter().lng, waiting = null;
+    // So far that spots on the other side of the date line can come into view.
+    function movedFar() {
+        const bounds = map.getBounds(), half = (bounds.getEast() - bounds.getWest()) / 2;
+        return Math.abs(map.getCenter().lng - middle) >= Math.max(10, 180 - half);
+    }
     function follow() {
         waiting = null;
         if (map._animatingZoom) return; // the layer does that by itself
-        if (Math.abs(map.getZoom() - grouped) >= HEAT_REGROUP) group();
+        if (Math.abs(map.getZoom() - grouped) >= HEAT_REGROUP || movedFar()) group();
         layer._reset();
     }
     function group() {
-        grouped = map.getZoom();
+        [grouped, middle] = [map.getZoom(), map.getCenter().lng];
         layer.setLatLngs(heatSpots(map, photos, grouped));
     }
     map.on("move zoom", () => { waiting ??= requestAnimationFrame(follow); });
     map.on("zoomend", group);
+    map.on("moveend", () => { if (movedFar()) group(); });
     return {
         show(next) {
             photos = next;

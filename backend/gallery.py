@@ -2,6 +2,7 @@
 Each view is one SQL select yielding Media_ID, Modified, Score;
 stack_store folds it and pages it by tile."""
 import json
+import math
 from datetime import datetime
 
 from backend import places
@@ -23,7 +24,8 @@ ALBUM_VIEW = """
 AREA_VIEW = """
     SELECT Media.ID AS Media_ID, Media.Modified AS Modified, 0.0 AS Score
     FROM Media JOIN GPS ON Media.ID = GPS.Media_ID_FKey
-    WHERE GPS.Latitude BETWEEN ? AND ? AND GPS.Longitude BETWEEN ? AND ?
+    WHERE GPS.Latitude BETWEEN ? AND ?
+      AND (GPS.Longitude BETWEEN ?3 AND ?4 OR GPS.Longitude + 360 BETWEEN ?3 AND ?4)
 """
 CHOSEN_VIEW = """
     SELECT ID AS Media_ID, Modified, 0.0 AS Score FROM Media WHERE ID IN (SELECT value FROM json_each(?))
@@ -70,8 +72,9 @@ def album_groups(album_id, album_name):
 
 
 def area_groups(south, west, north, east, limit, offset):
-    """What was taken in a part of the map."""
-    return group_tiles(stack_store.fold_page(AREA_VIEW, [south, north, west, east], "gallery", limit, offset), _by_day)
+    """What was taken in a part of the map, which can go across the date line."""
+    turns = 360 * math.floor((west + 180) / 360)
+    return group_tiles(stack_store.fold_page(AREA_VIEW, [south, north, west - turns, east - turns], "gallery", limit, offset), _by_day)
 
 
 def place_groups(town_id, limit, offset):

@@ -141,11 +141,18 @@ body {
 @media (hover: hover) { .map-tool:hover { border-color: var(--accent-primary); } }
 :is(.map-tool, #map-back, #sheet-btn, #heat):focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
 #map-list { flex: none; display: flex; flex-direction: column; width: var(--map-panel); border-left: 1px solid var(--wireframe); background: var(--bg-primary); }
+/* Beside the side bar there is no room for both: the photos are below the map. */
+@media (max-width: 960px) {
+    :root:not(.mobile) .map-page { flex-direction: column; --map-panel: 0px; }
+    :root:not(.mobile) #map-list { width: 100%; height: 42%; border: none; border-top: 1px solid var(--wireframe); }
+    :root:not(.mobile) #heat { width: 80px; }
+}
 .map-list-head { position: relative; flex: none; padding: 16px; }
 #sheet-btn { display: none; }
 #area-count { font: 500 16px/22px 'Google Sans', sans-serif; }
 #area-dates { min-height: 20px; color: var(--text-secondary); font-size: 14px; line-height: 20px; }
 #area-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 16px; }
+#area-problem { padding: 8px 0; color: var(--text-secondary); }
 .area-end { height: 1px; }
 /* Squares, which theme.js would make into rows. On a phone they are as in the gallery. */
 :root:not(.mobile) #area-photos .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 2px; }
@@ -822,8 +829,10 @@ button.tag-chip { cursor: pointer; }
     }
     #map-list[data-stop="1"] { height: 50%; }
     #map-list[data-stop="2"] { height: calc(100% - 72px); }
+    #area-scroll { touch-action: none; }
     #map-list[data-stop="2"] #area-scroll { touch-action: pan-y; }
-    #map-list:not([data-stop="2"]) #area-scroll { overflow: hidden; }
+    #map .leaflet-control-zoom { display: none; }
+    #area-problem { padding: 8px 14px; }
     #map-list.dragging { transition: none; }
     .map-list-head { min-height: var(--bar-height); padding: 20px 16px calc(8px + env(safe-area-inset-bottom)); }
     #map-list:not([data-stop="0"]) .map-list-head { min-height: var(--line); padding-bottom: 8px; }

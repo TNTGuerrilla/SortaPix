@@ -1,5 +1,6 @@
 """Which town a place is in, by a list that comes with SortaPix, so that no
 other computer learns where a photo was taken."""
+import math
 from functools import lru_cache
 from pathlib import Path
 from typing import NamedTuple
@@ -36,6 +37,8 @@ class _Towns:
             self.reach = REACH * np.sqrt(data["people"] / PEOPLE_PER_KM2 / np.pi)
             self.names = data["names"].tobytes().decode("utf-8").split("\n")
             self.areas = [area.split("\t") for area in data["areas"].tobytes().decode("utf-8").split("\n")]
+        self.lat_radians, self.lng_radians = np.radians(self.lat), np.radians(self.lng)
+        self.lat_cos = np.cos(self.lat_radians)
         self.at = {int(number): i for i, number in enumerate(self.id)}
 
     def town(self, i):
@@ -60,16 +63,27 @@ def town_at(lat, lng):
     return _town_at(round(lat, 3), round(lng, 3))
 
 
+@lru_cache(maxsize=10_000)
+def _around(south, west):
+    """The towns that can be near a place in this square of one degree: their
+    indexes, latitudes, cosines of those, longitudes and reach."""
+    towns, near = _towns(), FARTHEST_KM / KM_PER_DEGREE
+    first, last = np.searchsorted(towns.lat, (south - near, south + 1 + near))
+    chosen = np.arange(first, last)
+    pole = max(abs(south - near), abs(south + 1 + near))
+    if pole < 85:  # closer to a pole, every town at this latitude can be near
+        across = np.abs((towns.lng[first:last] - west - 0.5 + 180) % 360 - 180)
+        chosen = chosen[across <= 0.5 + 1.1 * near / np.cos(np.radians(pole))]
+    return chosen, towns.lat_radians[chosen], towns.lat_cos[chosen], towns.lng_radians[chosen], towns.reach[chosen]
+
+
 @lru_cache(maxsize=100_000)
 def _town_at(lat, lng):
-    towns = _towns()
-    near = FARTHEST_KM / KM_PER_DEGREE
-    first, last = np.searchsorted(towns.lat, (lat - near, lat + near))
-    if first == last:
+    chosen, lats, cosines, lngs, reach = _around(math.floor(lat), math.floor(lng))
+    if not len(chosen):
         return None
-    a, b = np.radians(towns.lat[first:last]), np.radians(lat)
-    across = np.radians(towns.lng[first:last] - lng)
-    half = np.sin((a - b) / 2) ** 2 + np.cos(a) * np.cos(b) * np.sin(across / 2) ** 2
+    lat, lng = math.radians(lat), math.radians(lng)
+    half = np.sin((lats - lat) / 2) ** 2 + cosines * math.cos(lat) * np.sin((lngs - lng) / 2) ** 2
     km = 12742 * np.arcsin(np.sqrt(half))
-    i = int(np.argmin(np.where(km <= FARTHEST_KM, km - towns.reach[first:last], np.inf)))
-    return towns.town(first + i) if km[i] <= FARTHEST_KM else None
+    i = int(np.argmin(np.where(km <= FARTHEST_KM, km - reach, np.inf)))
+    return _towns().town(chosen[i]) if km[i] <= FARTHEST_KM else None

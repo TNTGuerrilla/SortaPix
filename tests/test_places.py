@@ -159,3 +159,10 @@ def test_places_belong_to_albums_in_the_menu(client, address):
 
     here = [attrs["href"] for tag, attrs in parse(client.get(address).text).elements if attrs.get("aria-current") == "page"]
     assert here and set(here) == {"/albums"}
+
+
+@pytest.mark.parametrize("west, east", [(179, 181), (-181, -179), (539, 541), (-200, 200)])
+def test_an_area_can_go_across_the_date_line(client, take, west, east):
+    fiji = [take("a.jpg", (-16.8, 179.95)), take("b.jpg", (-16.8, -179.95), 1)]
+    take("c.jpg", (-16.8, 170.0) if east - west < 100 else None)
+    assert ids(area(client, -20, west, -10, east).json()) == fiji[::-1]

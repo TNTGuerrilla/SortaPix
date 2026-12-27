@@ -118,6 +118,7 @@ function leaveStack(media, tile, gone) {
     const instead = buildThumb({ ...media, stack: left }, JSON.parse(tile.dataset.options || "{}"));
     const swap = (from, to) => {
         from.replaceWith(to);
+        window.dispatchEvent(new CustomEvent("tiles-changed", { detail: 0 }));
         if (!currentGallery.shown) return;
         refreshTiles();
         renderStackStrip(document.getElementById("media-view"), currentGallery.shown);

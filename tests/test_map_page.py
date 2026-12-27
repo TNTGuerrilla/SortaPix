@@ -69,7 +69,8 @@ def test_there_are_no_pins():
 
 
 def test_the_page_has_what_its_script_looks_for():
-    ids = {attrs.get("id") for _, attrs in parse(PAGE).elements}
+    frame = (ROOT / "templates/base.html").read_text(encoding="utf-8")
+    ids = {attrs.get("id") for page in (PAGE, frame) for _, attrs in parse(page).elements}
     assert set(re.findall(r'getElementById\("([\w-]+)"\)', SCRIPT)) <= ids
 
 

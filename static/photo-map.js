@@ -66,8 +66,8 @@ function datesInWords(photos) {
 }
 
 // The photos of an area, which come in parts as one scrolls.
-function setUpAreaList(scroller, box) {
-    const end = scroller.querySelector(".area-end");
+function setUpAreaList(scroller, box, failed) {
+    const end = scroller.querySelector(".area-end"), problem = document.getElementById("area-problem");
     let area = null, offset = 0, done = true, asking = null;
 
     async function more() {
@@ -83,6 +83,7 @@ function setUpAreaList(scroller, box) {
                 box.replaceChildren();
                 scroller.scrollTop = 0;
             }
+            problem.hidden = true;
             appendGroups(box, groups);
             const count = groups.reduce((sum, group) => sum + group.tiles.length, 0);
             offset += count;
@@ -90,7 +91,12 @@ function setUpAreaList(scroller, box) {
         } catch (e) {
             if (asked.signal.aborted) return;
             console.error("The photos of this area could not be loaded:", e);
-            done = true; // moving the map asks again
+            asking = null;
+            if (!fresh) return; // scrolling to the end asks again
+            box.replaceChildren();
+            problem.hidden = false;
+            done = true;
+            return failed();
         }
         asking = null;
         // Say it again, in case the end is still in view.
@@ -100,7 +106,14 @@ function setUpAreaList(scroller, box) {
 
     const watch = new IntersectionObserver(seen => { if (seen.at(-1).isIntersecting) more(); }, { root: scroller, rootMargin: "400px" });
     watch.observe(end);
-    window.addEventListener("tiles-changed", event => { offset = Math.max(0, offset + event.detail); });
+    window.addEventListener("tiles-changed", () => {
+        // What is on its way was counted before the change.
+        const onItsWay = Boolean(asking);
+        asking?.abort();
+        asking = null;
+        if (offset) offset = box.querySelectorAll(".thumb[data-id]").length;
+        if (onItsWay) more();
+    });
 
     return {
         show(next) {
@@ -109,8 +122,14 @@ function setUpAreaList(scroller, box) {
             [area, offset, done] = [next, 0, false];
             more();
         },
-        // The numbers of all photos in the list, and whether there are more.
-        has: () => ({ ids: [...box.querySelectorAll(".thumb[data-id]")].map(tileMedia).flatMap(top => [top, ...top.stack]).map(one => one.id), done })
+        // Whether the list has these photos, as far as it goes.
+        fits(photos) {
+            const tiles = [...box.querySelectorAll(".thumb[data-id]")].map(tileMedia);
+            const ids = new Set(tiles.flatMap(top => [top, ...top.stack]).map(one => one.id));
+            const time = new Map(photos.map(photo => [photo.id, photo.modified]));
+            const last = done || !tiles.length ? -Infinity : time.get(tiles.at(-1).id);
+            return [...ids].every(id => time.has(id)) && photos.every(photo => ids.has(photo.id) || photo.modified <= last && !done);
+        }
     };
 }
 
@@ -148,7 +167,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     // The world is never smaller than the map is high, so nothing is empty.
     const fills = () => Math.log2(Math.max(box.clientHeight, 256) / 256), POLE = 85.0511;
     const map = L.map("map", {
-        maxZoom: 20, minZoom: fills(), worldCopyJump: true, zoomControl: !isMobile(),
+        maxZoom: 20, minZoom: fills(), worldCopyJump: true, 
         maxBounds: [[-POLE, -1e5], [POLE, 1e5]], maxBoundsViscosity: 1
     }).setView([20, 0], 2);
     map.on("resize", () => map.setMinZoom(fills()));
@@ -156,8 +175,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     box.focus = () => HTMLElement.prototype.focus.call(box, { preventScroll: true });
     drawGround(map);
 
-    let photos = [], inView = [], area = null, shown = null, waiting = null, loaded = false;
-    const list = setUpAreaList(scroller, document.getElementById("area-photos"));
+    let photos = [], inView = [], area = null, shown = null, waiting = null, loaded = false, moved = false, loads = 0;
+    map.on("dragstart zoomstart", () => { moved = true; });
+    const list = setUpAreaList(scroller, document.getElementById("area-photos"), () => { shown = null; });
     const heat = addHeat(map);
     const sheet = setUpSheet(sheetBox, scroller, at => {
         // Pulling it up keeps its photos, also those of the part it covers now.
@@ -185,7 +205,11 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     function tell() {
         if (!loaded) return;
-        inView = photos.filter(({ lat, lng }) => lat >= area.south && lat <= area.north && lng >= area.west && lng <= area.east);
+        const middle = (area.west + area.east) / 2;
+        inView = photos.filter(photo => {
+            const lng = lngNear(photo.lng, middle);
+            return photo.lat >= area.south && photo.lat <= area.north && lng >= area.west && lng <= area.east;
+        });
         document.getElementById("area-count").textContent = photos.length ? photosInWords(inView) : "No photo has a location yet";
         document.getElementById("area-dates").textContent = datesInWords(inView);
     }
@@ -207,12 +231,19 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
     map.on("movestart", () => clearTimeout(waiting));
     map.on("moveend resize", () => fillIn(200, look));
-    // What was chosen would be lost with the list, so that waits.
-    new MutationObserver(fill).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    // What was chosen would be lost with the list, so that waits, and an opened
+    // photo comes from it.
+    const later = new MutationObserver(fill);
+    later.observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    later.observe(document.getElementById("media-modal"), { attributes: true, attributeFilter: ["style"] });
 
     // Go where these photos are, in the part of the map that the sheet leaves.
     function goTo(some, closest = MAP_CLOSEST, moves = true) {
-        const bounds = L.latLngBounds(some.map(({ lat, lng }) => [lat, lng]));
+        // Around the world the short way: it starts after the widest gap.
+        const lngs = some.map(photo => photo.lng).sort((a, b) => a - b);
+        let start = lngs[0], widest = start + 360 - lngs.at(-1);
+        lngs.forEach((lng, i) => { if (i && lng - lngs[i - 1] > widest) [start, widest] = [lng, lng - lngs[i - 1]]; });
+        const bounds = L.latLngBounds(some.map(({ lat, lng }) => [lat, lng < start ? lng + 360 : lng]));
         const room = L.point(0, covered());
         const zoom = Math.min(closest, map.getBoundsZoom(bounds, false, room.add([80, 80])));
         const middle = map.project(bounds.getCenter(), zoom).add(room.divideBy(2));
@@ -220,7 +251,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
 
     map.on("click", event => {
-        const near = photos.filter(({ lat, lng }) => map.latLngToContainerPoint([lat, lng]).distanceTo(event.containerPoint) <= MAP_FINGER);
+        const near = photos.filter(({ lat, lng }) => map.latLngToContainerPoint([lat, lngNear(lng, event.latlng.lng)]).distanceTo(event.containerPoint) <= MAP_FINGER);
         if (!near.length) {
             if (isMobile()) sheet.rest(0);
             return;
@@ -229,12 +260,15 @@ document.addEventListener("DOMContentLoaded", async () => {
         goTo(near, Math.max(MAP_CLOSEST, map.getZoom()));
     });
 
+    // Returns false if a newer request was made in the meantime.
     async function load() {
-        const res = await fetch("/map_data");
+        const mine = ++loads, res = await fetch("/map_data");
         if (!res.ok) throw new Error(res.statusText);
-        photos = await res.json();
-        loaded = true;
+        const all = await res.json();
+        if (mine !== loads) return false;
+        [photos, loaded] = [all, true];
         heat.show(photos);
+        return true;
     }
 
     // The details of a photo lead here.
@@ -249,15 +283,13 @@ document.addEventListener("DOMContentLoaded", async () => {
     // Photos were hidden, deleted, or put back.
     window.addEventListener("tiles-changed", async () => {
         try {
-            await load();
+            if (!await load()) return;
         } catch (e) {
             return console.error("Map error:", e);
         }
         tell();
         // The list did the same by itself, unless the map was moved since.
-        const { ids, done } = list.has(), here = new Set(inView.map(photo => photo.id));
-        const same = ids.every(id => here.has(id)) && (!done || new Set(ids).size === here.size);
-        shown = same ? inView.map(photo => photo.id).join() : null;
+        shown = list.fits(inView) ? inView.map(photo => photo.id).join() : null;
         fill();
     });
 
@@ -268,7 +300,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         document.getElementById("area-count").textContent = "The places could not be loaded";
         return;
     }
-    if (!showPlaceOf(location.hash.slice(1)) && photos.length) goTo(photos, 15, false);
+    if (!moved && !showPlaceOf(location.hash.slice(1)) && photos.length) goTo(photos, 15, false);
     look();
     fill();
 });

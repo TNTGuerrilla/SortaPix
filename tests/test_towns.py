@@ -2,6 +2,7 @@
 import re
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from backend import towns
@@ -56,3 +57,19 @@ def test_the_list_of_towns_comes_with_its_license():
 def test_nothing_is_asked_of_the_internet():
     source = (ROOT / "backend/towns.py").read_text(encoding="utf-8")
     assert not re.search(r"requests|urllib|http", source)
+
+
+def test_looking_only_at_the_towns_around_finds_the_same_town():
+    known, random = towns._towns(), np.random.default_rng(1)
+    some = random.integers(len(known.id), size=300)
+    places = [(known.lat[i] + north, known.lng[i] + east) for i, (north, east) in zip(some, random.uniform(-1, 1, (300, 2)))]
+    places += list(zip(random.uniform(-90, 90, 100), random.uniform(-180, 180, 100)))
+    places += [(89.9, 10.0), (-89.9, 0.0), (78.22, 15.65), (-16.78, 180.0), (-16.78, -180.0), (65.0, -179.999)]
+    for lat, lng in places:
+        lat, lng = round(min(90, max(-90, lat)), 3), round(lng, 3)
+        a, b = np.radians(known.lat), np.radians(lat)
+        half = np.sin((a - b) / 2) ** 2 + np.cos(a) * np.cos(b) * np.sin(np.radians(known.lng - lng) / 2) ** 2
+        km = 12742 * np.arcsin(np.sqrt(half))
+        best = int(np.argmin(np.where(km <= towns.FARTHEST_KM, km - known.reach, np.inf)))
+        found = towns.town_at(lat, lng)
+        assert (found and found.id) == (int(known.id[best]) if km[best] <= towns.FARTHEST_KM else None), (lat, lng)

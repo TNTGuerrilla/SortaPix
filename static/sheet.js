@@ -13,7 +13,7 @@ function setUpSheet(sheet, scroller, rests) {
         sheet.style.height = "";
         sheet.dataset.stop = at;
         button.setAttribute("aria-expanded", String(at > 0));
-        scroller.inert = at === 0;
+        reach();
         if (at === 0) scroller.scrollTop = 0;
         if (at === before) return;
         if (!at || !before) {
@@ -21,6 +21,12 @@ function setUpSheet(sheet, scroller, rests) {
             forget = at ? backCloses(() => rest(0)) : () => {};
         }
         rests(at);
+    }
+
+    // What is below the screen is not for keys and screen readers. A window can
+    // become wide, and then the photos are in a panel.
+    function reach() {
+        scroller.inert = isMobile() && stop() === 0;
     }
 
     // The heights in pixels, whatever the screen is like now.
@@ -31,7 +37,8 @@ function setUpSheet(sheet, scroller, rests) {
 
     sheet.addEventListener("touchstart", event => {
         const { clientX: x, clientY: y } = event.touches[0];
-        grip = isMobile() && event.touches.length === 1
+        letGo(event); // another finger ends it
+        grip = isMobile() && event.touches.length === 1 && !event.target.closest(".dropdown")
             ? { x, y, from: sheet.offsetHeight, onHead: Boolean(event.target.closest(".map-list-head")), pulls: null, seen: [] } : null;
     }, { passive: true });
 
@@ -68,7 +75,8 @@ function setUpSheet(sheet, scroller, rests) {
     sheet.addEventListener("touchend", letGo);
     sheet.addEventListener("touchcancel", letGo);
 
-    scroller.inert = isMobile();
+    reach();
+    new MutationObserver(reach).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     // For a mouse, the keys and screen readers.
     sheet.querySelector(".map-list-head").addEventListener("click", () => { if (isMobile()) rest(stop() ? 0 : 1); });
     return { stop, rest };
