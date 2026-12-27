@@ -31,6 +31,9 @@
         else bar.removeAttribute("value");
     }
 
+    const inUse = () => document.body.classList.contains("select-mode") || currentGallery.shown
+        || document.querySelector(".dropdown:not(.hidden)");
+
     async function ask() {
         clearTimeout(timer);
         let now = null;
@@ -45,12 +48,14 @@
         }
         show(now);
         if (now.scan?.total) scanned = true;
-        // Until now each photo was put first when it came. Sort them by date.
-        if (!now.scan && scanned) {
+        // Until now each photo was put first when it came. Sort them by date,
+        // but not while someone does something with them.
+        if (!now.scan && scanned && !inUse()) {
             scanned = false;
             renewTiles();
         }
-        if (!document.hidden && !now.failed && (now.scan || now.download)) timer = setTimeout(ask, ASK_AGAIN_MS);
+        const goesOn = now.scan || now.download || now.loading;
+        if (!document.hidden && (scanned || goesOn && !now.failed)) timer = setTimeout(ask, ASK_AGAIN_MS);
     }
 
     document.addEventListener("visibilitychange", () => { if (!document.hidden) ask(); });

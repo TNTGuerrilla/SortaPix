@@ -23,11 +23,12 @@ def _page(request, step, status=200, error=None, **values):
 def next_step():
     if first_start.finished():
         return _go("/")
-    return _go("/setup/users" if folders.known() else "/setup/folders")
+    return _go("/setup/users" if folders.listed() else "/setup/folders")
 
 
 def _folders_page(request, status=200, error=None):
-    return _page(request, "folders", status, error, refusal=refusal(request), uploads_to=folders.uploads_folder())
+    return _page(request, "folders", status, error, refusal=refusal(request), uploads_to=folders.uploads_folder(),
+                 has_uploads=any(folder.uploads for folder in folders.listed()))
 
 
 @router.get("/setup/folders", response_class=HTMLResponse)
@@ -49,8 +50,9 @@ def start_empty(request: Request):
 
 
 def _users_page(request, status=200, error=None, name=""):
+    everyone = users.everyone()
     return _page(request, "users", status, error, name=name, min_length=users.MIN_PASSWORD,
-                 users=users.everyone() if auth.user_of(request) else [])
+                 users=everyone if users.is_on() else [], kept=[] if users.is_on() else everyone)
 
 
 def _may_add_users():
@@ -60,14 +62,14 @@ def _may_add_users():
 
 @router.get("/setup/users", response_class=HTMLResponse)
 def choose_users(request: Request):
-    if not folders.known() or not _may_add_users():
+    if not folders.listed() or not _may_add_users():
         return _go("/setup")
     return _users_page(request)
 
 
 @router.post("/setup/users")
 def add_user(request: Request, name: str = Form(""), password: str = Form(""), repeat: str = Form("")):
-    if not folders.known() or not _may_add_users():
+    if not folders.listed() or not _may_add_users():
         return _go("/setup")
     first = not users.is_on()
     try:
@@ -84,6 +86,6 @@ def add_user(request: Request, name: str = Form(""), password: str = Form(""), r
 
 @router.post("/setup/skip")
 def go_on_without_a_login():
-    if folders.known():
+    if folders.listed():
         first_start.finish()
     return _go("/" if first_start.finished() else "/setup")

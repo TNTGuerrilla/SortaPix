@@ -16,7 +16,8 @@
     <button type="button" class="folders-button" id="add-folder" data-refusal="{{ refusal }}">Add Folder</button>
     {% include "_folder_list.html" %}
     <div class="folder-actions" role="group" aria-label="What to do with the chosen folder">
-        <button type="button" class="folders-button" data-action="remove" disabled>Remove</button>
+        {% if has_uploads %}<button type="button" class="folders-button" data-action="uploads" disabled>Use for uploads</button>
+        {% endif %}<button type="button" class="folders-button" data-action="remove" disabled>Remove</button>
     </div>
     <form class="setup-next" action="/setup/users"><button type="submit" class="folders-button primary" id="setup-next" disabled>Next</button></form>
     <form class="setup-other" id="setup-empty" method="post" action="/setup/uploads">
@@ -36,6 +37,13 @@
     {% else %}
     <p class="setup-help">Give yourself a name and a password. Every device then asks for them. After that, you can add the other people who may see your photos.</p>
     {% endif %}
+    {% if kept %}
+    <form class="setup-other" method="post" action="/login/on">
+        <h2>Names from before</h2>
+        <p>{{ kept | map(attribute="name") | join(", ") }} can sign in with the password from before.</p>
+        <button type="submit" class="folders-button">Turn the login on</button>
+    </form>
+    {% endif %}
     <form class="setup-form" method="post" action="/setup/users">
         {% if users %}<h2>Add someone else</h2>{% endif %}
         <label>Name
@@ -52,7 +60,7 @@
     {% if not users %}
     <form class="setup-other" method="post" action="/setup/skip">
         <h2>Or go on without a login</h2>
-        <p>Then anyone on your network can open SortaPix, see your photos, and change their tags, people and albums. You can add users later in Settings, on the computer that runs SortaPix.</p>
+        <p>Then anyone on your network can open SortaPix, see your photos, and change their tags, people and albums. You can add users later{% if on_host %} in Settings, on this computer{% else %}: on the computer that runs SortaPix, run <code>python main_web.py --users</code> in its folder{% endif %}.</p>
         <button type="submit" class="folders-button">Skip, I do not need a login</button>
     </form>
     <p><a class="setup-back" href="/setup/folders">Back to the folders</a></p>
@@ -62,5 +70,14 @@
 {% endblock %}
 
 {% block scripts %}
+<script>
+    // A second press while the first one is on its way would only get in its way.
+    let sent = false;
+    document.querySelector(".setup-page").addEventListener("submit", e => {
+        if (sent) e.preventDefault();
+        sent = true;
+    });
+    window.addEventListener("pageshow", () => { sent = false; });
+</script>
 {% if step == "folders" %}<script src="/static/folders.js?v={{ files_version() }}" defer></script>{% endif %}
 {% endblock %}

@@ -6,14 +6,15 @@ proof: tunnels and reverse proxies arrive from localhost too. This replaces no
 login, unless the owner chose a user who is signed in there by itself.
 """
 import hashlib
+import html
 import json
 import secrets
 import threading
 import time
 import webbrowser
 
-from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 import launcher
 from backend import auth, users
@@ -26,6 +27,20 @@ BROWSER_SECONDS = 30 * 24 * 60 * 60
 # and may set SortaPix up from another device. Each has links of its own.
 LINKS = {"browsers": "links", "guests": "guest links"}
 KINDS = (*LINKS, *LINKS.values())
+# A printed link is sent around, and a chat program may look at it for a preview.
+# So it is used up by this button only. After a click on another website, the
+# browser also sends no strict cookie before something was pressed here.
+BUTTON_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SortaPix - Setup</title></head>
+<body style="font-family: sans-serif; max-width: 40em; margin: 4em auto; padding: 0 1em; line-height: 1.5;">
+<h1>Set up SortaPix</h1>
+<p>You choose the folders with your photos, and who may see them. Do this on the device that you hold now: the link works once.</p>
+<form method="post" action="/open"><input type="hidden" name="key" value="{key}">
+<button style="padding: 0.8em 1.6em; font-size: 1em;">Start</button></form>
+</body>
+</html>"""
 
 router = APIRouter()
 _lock = threading.Lock()
@@ -118,6 +133,13 @@ def refuse(_request, error):
 
 @router.get("/open")
 def open_link(request: Request, key: str = ""):
+    if _hash(key) in _load()[LINKS["guests"]]:
+        return HTMLResponse(BUTTON_PAGE.format(key=html.escape(key)), headers={"cache-control": "no-store"})
+    return use_link(request, key)
+
+
+@router.post("/open")
+def use_link(request: Request, key: str = Form("")):
     response = RedirectResponse("/", status_code=303, headers={"cache-control": "no-store"})
     kind, cookie = _use(key, request.cookies.get(COOKIE, ""))
     if cookie is not None:

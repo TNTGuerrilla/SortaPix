@@ -91,7 +91,7 @@ def now_scanning():
 def progress():
     """How many files the running scan has analyzed, of how many. The total is
     0 while it still looks for them. None when there is no scan."""
-    if now_scanning() is None and not _requests:
+    if now_scanning() is None and not _requests and (_worker is None or _worker.done()):
         return None
     return {"done": _done, "total": _total}
 

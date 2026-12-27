@@ -180,7 +180,7 @@ SortaPix asks two things in the browser window that it opened:
 
 The Photos page then fills while SortaPix looks through your folders, and says how far it is. The first time, that waits for the download of the AI models.
 
-Until you finish these steps, SortaPix opens on no other device, so that nobody gets ahead of you. If the computer that runs SortaPix has no screen, run `python main_web.py --link` there. It shows a link for doing the setup on another device. The link works once, for 15 minutes.
+Until you finish these steps, SortaPix opens on no other device, so that nobody gets ahead of you. If the computer that runs SortaPix has no screen, run `python main_web.py --link` there. It shows a link for doing the setup on another device. Open the link there and press "Start". It works once, for 15 minutes.
 
 - "Settings" has the size of the description search model. A larger one is more accurate, but slower, and uses more memory. It can also be turned off, and tagging then uses the smallest size. A change takes effect after a restart.
 

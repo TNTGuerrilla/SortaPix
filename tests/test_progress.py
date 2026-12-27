@@ -83,6 +83,28 @@ def test_downloads_are_added_up_until_the_last_one_ends():
     assert progress.now()["download"] is None
 
 
+def test_a_failed_download_does_not_count():
+    download.report("a", 100, 100)
+    download.ended("a")
+    download.report("b", 10, 900)
+    download.ended("b", failed=True)
+    download.report("c", 0, 50)
+    assert progress.now()["download"] == {"done": 100, "total": 150}
+
+
+def test_a_scan_that_tidies_up_first_is_a_scan(photos_to_add, monkeypatch):
+    seen = []
+    _install_fake_app(monkeypatch, [])
+    monkeypatch.setattr(scanner, "_tidy_trash", lambda: seen.append(progress.now()["scan"]))
+    monkeypatch.setattr(scanner, "_worker", None)
+
+    async def scan():
+        await scanner.request_scan()
+
+    asyncio.run(scan())
+    assert seen == [{"done": 0, "total": 0}] and progress.now() == NOTHING
+
+
 def test_a_download_is_followed(tmp_path, monkeypatch):
     content, seen = b"model" * 1000, []
     source = tmp_path / "source.bin"

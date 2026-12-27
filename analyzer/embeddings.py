@@ -93,10 +93,10 @@ def _download(cfg):
     try:
         if huggingface_hub.try_to_load_from_cache(repo, HF_SAFE_WEIGHTS_NAME) is None:
             huggingface_hub.hf_hub_download(repo, HF_SAFE_WEIGHTS_NAME, tqdm_class=Bar)
+            download.ended(repo)
     except Exception as e:
+        download.ended(repo, failed=True)
         print(f"[EMBED WARN] The first attempt to download {repo} failed: {e}")
-    finally:
-        download.ended(repo)
 
 
 def _build(value, keep):

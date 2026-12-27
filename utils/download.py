@@ -21,9 +21,11 @@ def report(name, done, total):
         _files[name] = [done, max(done, total), True]
 
 
-def ended(name):
+def ended(name, failed=False):
     with _lock:
-        if name in _files:
+        if failed:
+            _files.pop(name, None)
+        elif name in _files:
             _files[name][2] = False
 
 
@@ -78,7 +80,7 @@ def download_if_missing(url, dest_path, sha256=None):
                 os.remove(partial)
             except OSError:
                 pass
+        ended(dest_path.name, failed=True)
         raise
-    finally:
-        ended(dest_path.name)
+    ended(dest_path.name)
     return dest_path

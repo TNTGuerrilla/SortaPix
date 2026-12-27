@@ -40,8 +40,14 @@ def host(visitor):  # noqa: F811
 def invited(visitor):  # noqa: F811
     """A browser on another device that opened a printed link."""
     client = visitor()
-    client.get(host_link.create("guests"))
+    accept(client, host_link.create("guests"))
     return client
+
+
+def accept(client, link):
+    """Open a printed link, and press the button on its page."""
+    client.get(link)
+    return client.post("/open", data={"key": link.partition("key=")[2]})
 
 
 def add(client, folder):
@@ -218,6 +224,51 @@ def test_kept_users_ask_for_the_login_again(host, pictures):
     assert users.is_on() and [user.name for user in users.everyone()] == ["Anna", "Ben"]
 
 
+def test_kept_users_can_go_on_as_they_were(visitor, host, pictures):  # noqa: F811
+    users.add("Anna <b>", "correct horse")
+    users.turn(False)
+    host.get("/setup/folders")
+    add(host, pictures)
+    page = host.get("/setup/users").text
+    assert "Anna &lt;b&gt;" in page and 'action="/login/on"' in page
+    assert leads_to(host.post("/login/on")) == (303, "/login")
+    assert users.is_on() and visitor().get("/", headers=PAGE).headers["location"].startswith("/login")
+
+
+def test_the_steps_need_a_folder_that_is_still_listed(host, pictures):
+    host.get("/setup/folders")
+    folder = add(host, pictures)
+    assert folder.status_code == 200
+    folders.remove(folders.listed()[0].id)
+    assert leads_to(host.get("/setup")) == (303, "/setup/folders")
+    assert leads_to(host.get("/setup/users")) == leads_to(host.post("/setup/skip")) == (303, "/setup")
+    assert not first_start.finished()
+
+
+def test_a_request_during_the_last_step_does_not_begin_again(host, pictures, monkeypatch):
+    host.get("/setup/folders")
+    add(host, pictures)
+    assert not first_start.finished()  # another tab asks, and before it goes on,
+    host.post("/setup/skip")
+    monkeypatch.setattr(first_start, "_finished", False)
+    first_start._begin()
+    assert first_start.finished() and not os.path.exists(first_start.FILE)
+
+
+def test_a_marker_that_is_read_right_now_goes_away_a_little_later(host, pictures, monkeypatch):
+    host.get("/setup/folders")
+    add(host, pictures)
+    refusals = [PermissionError(13, "in use")] * 2
+    monkeypatch.setattr(first_start.os, "remove", lambda path, real=os.remove: (_ for _ in ()).throw(refusals.pop()) if refusals else real(path))
+    assert leads_to(host.post("/setup/skip")) == (303, "/") and not refusals
+
+
+def test_the_folder_for_uploads_can_be_exchanged(host, pictures):
+    assert 'data-action="uploads"' not in host.get("/setup/folders").text
+    host.post("/setup/uploads")
+    assert 'data-action="uploads"' in host.get("/setup/folders").text
+
+
 # The printed link
 
 def test_a_printed_link_allows_the_setup_and_nothing_else(visitor, invited, pictures):  # noqa: F811
@@ -225,13 +276,14 @@ def test_a_printed_link_allows_the_setup_and_nothing_else(visitor, invited, pict
     assert "const ON_HOST = false" in invited.get("/setup/folders").text
     assert invited.post("/api/folders/browse").status_code == 403
     assert add(invited, pictures).status_code == 200
+    assert "main_web.py --users" in invited.get("/setup/users").text
     assert leads_to(invited.post("/setup/skip")) == (303, "/")
     assert invited.get("/users").status_code == 403
     other = pictures.parent / "other"
     other.mkdir()
     assert add(invited, other).status_code == 403
     late = visitor()
-    late.get(host_link.create("guests"))
+    accept(late, host_link.create("guests"))
     assert late.get("/users").status_code == 403
 
 
@@ -245,20 +297,34 @@ def test_a_printed_link_can_make_the_first_user(visitor, invited, pictures):  # 
 def test_a_printed_link_works_once(visitor):  # noqa: F811
     link = host_link.create("guests")
     first, second = visitor(), visitor()
-    first.get(link)
-    second.get(link)
+    accept(first, link)
+    accept(second, link)
     assert first.get("/setup/folders").status_code == 200 and second.get("/setup/folders").status_code == 403
 
 
+def test_a_printed_link_waits_for_its_button(visitor):  # noqa: F811
+    """A chat program that looks at the link for a preview must not use it up.
+    And a browser that comes from another website sends the cookie only after
+    the button was pressed."""
+    link, client = host_link.create("guests"), visitor()
+    for _ in range(2):
+        page = client.get(link, headers=PAGE)
+        assert page.status_code == 200 and link.partition("key=")[2] in page.text and "set-cookie" not in page.headers
+        assert page.headers["cache-control"] == "no-store"
+    assert client.get("/setup", headers=PAGE).status_code == 403
+    assert leads_to(accept(client, link)) == (303, "/") and client.get("/setup/folders").status_code == 200
+    assert leads_to(visitor().get(link)) == (303, "/"), "used up"
+
+
 def test_a_printed_link_takes_nothing_from_the_browser_here(host):
-    host.get(host_link.create("guests"))
+    accept(host, host_link.create("guests"))
     assert "const ON_HOST = true" in host.get("/setup/folders").text
 
 
 def test_a_printed_link_signs_nobody_in(visitor):  # noqa: F811
     users.sign_in_here(users.add("Anna", "correct horse").id)
     client = visitor()
-    client.get(host_link.create("guests"))
+    accept(client, host_link.create("guests"))
     assert client.get("/settings").status_code == 401
 
 
@@ -273,7 +339,7 @@ def test_the_link_in_the_terminal(visitor, monkeypatch, capsys, pictures):  # no
     printed = capsys.readouterr().out
     link = next(word for word in printed.split() if word.startswith("http://192.168.1.7:8000/open?key="))
     client = visitor()
-    client.get(link.partition(":8000")[2])
+    accept(client, link.partition(":8000")[2])
     assert client.get("/setup/folders").status_code == 200
 
     folders.add(pictures)

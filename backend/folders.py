@@ -13,7 +13,7 @@ from database import folders
 CANNOT_OPEN = "SortaPix cannot open this folder. Check the address, and that the computer it is on is turned on."
 NOT_LISTED = "This folder is not on the list."
 LOGIN_FIRST = "To add or move folders from another device, first turn on the login on the Settings page of the computer " \
-              "that runs SortaPix. Without it, anyone on your network could add any folder of that computer, and see the photos in it."
+              "that runs SortaPix, or run there: python main_web.py --users. Without it, anyone on your network could add any folder of that computer, and see the photos in it."
 
 router = APIRouter()
 

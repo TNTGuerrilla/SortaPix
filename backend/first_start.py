@@ -6,6 +6,7 @@ look at the photos before there is a login.
 """
 import os
 import socket
+import threading
 
 from starlette.requests import HTTPConnection
 from starlette.responses import HTMLResponse, JSONResponse
@@ -32,29 +33,39 @@ If that computer has no screen, run <code>python main_web.py --link</code>, and 
 </html>"""
 
 _finished = False
+_lock = threading.RLock()
 
 
 def finished():
     """Whether the setup is done. Once it is, it stays so."""
     global _finished
-    # A folder that was taken off the list counts: someone did set this up.
-    if not _finished and (users.is_on() or not os.path.exists(FILE)) and folders.known():
-        finish()
-        _finished = True
-    return _finished
+    if _finished:
+        return True
+    with _lock:
+        # A folder that was taken off the list counts: someone did set this up.
+        if (users.is_on() or not os.path.exists(FILE)) and folders.known():
+            finish()
+            _finished = True
+        return _finished
 
 
 def finish():
-    try:
-        os.remove(FILE)
-    except FileNotFoundError:
-        pass
+    def remove():
+        try:
+            os.remove(FILE)
+        except FileNotFoundError:
+            pass
+
+    with _lock:
+        users.once_free(remove)
 
 
 def _begin():
-    if not os.path.exists(FILE):
-        os.makedirs(os.path.dirname(FILE), exist_ok=True)
-        open(FILE, "w").close()
+    with _lock:
+        # Asked again, as another request may have finished it meanwhile.
+        if not finished() and not os.path.exists(FILE):
+            os.makedirs(os.path.dirname(FILE), exist_ok=True)
+            open(FILE, "w").close()
 
 
 def may_set_up(connection):
