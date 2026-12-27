@@ -6,6 +6,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from backend import pages
 from test_login import visitor  # noqa: F401 - a fixture
@@ -19,6 +20,16 @@ def test_every_script_and_style_is_asked_for_by_version(template):
     text = template.read_text(encoding="utf-8")
     for address in re.findall(r'"(/static/[^"]+\.(?:js|css)[^"]*)"', text):
         assert address.endswith("?v={{ files_version() }}"), address
+
+
+@pytest.mark.parametrize("name", ["base.html", "login.html"])
+def test_a_browser_tab_has_the_icon_of_sortapix(visitor, name):  # noqa: F811
+    text = (ROOT / "templates" / name).read_text(encoding="utf-8")
+    address = re.search(r'<link rel="icon"[^>]*href="([^"?]+)', text).group(1)
+    answer = visitor().get(address)  # also before anyone signed in
+    assert answer.status_code == 200
+    with Image.open(ROOT / address.lstrip("/")) as icon:
+        assert {(16, 16), (32, 32), (48, 48)} <= icon.info["sizes"]
 
 
 def test_the_version_changes_with_any_script_or_style(tmp_path):
