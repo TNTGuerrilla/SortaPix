@@ -18,11 +18,20 @@ MAX_WIDTH = 1000
 COLLAGE = 400
 # Where in a video its preview is taken from.
 VIDEO_SECOND = 2
+# How much of a video plays in the gallery.
+CLIP_SECONDS, CLIP_FPS = 4, 12
+# Reading a large video takes much of the computer, so one at a time.
+_one_clip = threading.Lock()
 
 
 def location(fingerprint, video):
     """Where the preview for this content is kept, whether it exists or not."""
     return os.path.join(config.THUMBNAIL_DIR, "videos" if video else "images", f"{fingerprint.hex()}.jpg")
+
+
+def clip_location(fingerprint):
+    """Where the clip of this video is kept, whether it exists or not."""
+    return os.path.join(config.THUMBNAIL_DIR, "videos", f"{fingerprint.hex()}.webm")
 
 
 def cover(album_id, media_id):
@@ -55,12 +64,13 @@ def shrink(image):
 
 def forget(fingerprint, video):
     """Remove the preview of content that is no longer in the library."""
-    try:
-        os.remove(location(fingerprint, video))
-    except FileNotFoundError:
-        pass
-    except OSError as e:
-        print(f"[PREVIEW] Could not remove an old one: {e}")
+    for kept in [location(fingerprint, video)] + [clip_location(fingerprint)] * video:
+        try:
+            os.remove(kept)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            print(f"[PREVIEW] Could not remove an old one: {e}")
 
 
 def collage(previews):
@@ -93,6 +103,65 @@ def make(path, fingerprint, video):
         print(f"[PREVIEW] Could not open {path}")
         return None
     return keep(shrink(image), fingerprint, video)
+
+
+def make_clip(path, fingerprint):
+    """Make a few small seconds of the video at path, without sound, and return
+    where they are kept, or None when it cannot be read."""
+    kept = clip_location(fingerprint)
+    with _one_clip:
+        if os.path.exists(kept):
+            return kept
+        os.makedirs(os.path.dirname(kept), exist_ok=True)
+        partial = f"{kept[:-5]}.{os.getpid()}.webm"
+        try:
+            if not _write_clip(path, partial):
+                print(f"[PREVIEW] Could not make a clip of {path}")
+                return None
+            os.replace(partial, kept)
+        except OSError as e:
+            print(f"[PREVIEW] Could not keep a clip of {path}: {e}")
+            return None
+        finally:
+            if os.path.exists(partial):
+                os.remove(partial)
+    return kept
+
+
+def _write_clip(path, to):
+    """Whether a clip of the video at path was written."""
+    video, clip = cv2.VideoCapture(path), None
+    try:
+        fps = video.get(cv2.CAP_PROP_FPS)
+        if not video.isOpened() or not 0 < fps < 1000:
+            return False
+        # From the preview on, so that the picture does not jump when it starts.
+        start = int(fps * VIDEO_SECOND)
+        if video.get(cv2.CAP_PROP_FRAME_COUNT) > start + fps:
+            video.set(cv2.CAP_PROP_POS_FRAMES, start)
+        rate = min(fps, CLIP_FPS)
+        wanted = 0
+        for number in range(int(fps * CLIP_SECONDS)):
+            if not video.grab():
+                break
+            if number < wanted * fps / rate:
+                continue
+            found, frame = video.retrieve()
+            if not found:
+                break
+            wanted += 1
+            small = shrink(frame)
+            height, width = (max(2, side // 2 * 2) for side in small.shape[:2])  # the format wants even ones
+            if clip is None:
+                clip = cv2.VideoWriter(to, cv2.CAP_FFMPEG, cv2.VideoWriter_fourcc(*"VP80"), rate, (width, height))
+                if not clip.isOpened():
+                    return False
+            clip.write(cv2.resize(small, (width, height)))
+        return clip is not None
+    finally:
+        video.release()
+        if clip is not None:
+            clip.release()
 
 
 def keep(small, fingerprint, video):

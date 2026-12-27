@@ -244,7 +244,7 @@ def test_photos_are_not_kept_by_a_shared_cache(visitor, locked):
     """Cloudflare keeps .jpg files for everyone unless told not to."""
     client = visitor()
     sign_in(client)
-    assert client.get("/static/theme.js").headers["cache-control"] == "private"
+    assert client.get("/static/theme.js").headers["cache-control"] == "private, no-cache"
 
 
 def test_five_wrong_passwords_start_a_growing_delay(visitor, locked, clock):

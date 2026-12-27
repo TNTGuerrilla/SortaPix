@@ -111,12 +111,12 @@ def client(tmp_path, monkeypatch):
     return TestClient(api.app)
 
 
-def analyzed(path):
-    """Note what is in the first photo's file now, as its analysis does."""
+def analyzed(path, media_id=1):
+    """Note what is in the file of a photo now, as its analysis does."""
     from database import db
 
     conn = db._connect()
-    conn.execute("UPDATE Media SET Fingerprint = ?, Changed = 0 WHERE ID = 1", (fingerprint(path),))
+    conn.execute("UPDATE Media SET Fingerprint = ?, Changed = 0 WHERE ID = ?", (fingerprint(path), media_id))
     conn.commit()
     conn.close()
 
@@ -157,3 +157,73 @@ def test_a_video_is_never_read_whole_as_a_photo(client, tmp_path, monkeypatch):
     video(tmp_path / "photos" / "b.mp4", 30)
     monkeypatch.setattr(previews, "read_photo", lambda path: pytest.fail("read as a photo"))
     assert client.get("/image_thumb?id=2").status_code == 200
+
+
+# The few seconds of a video that play in the gallery
+
+def seen_in(path):
+    """(number of frames, frames per second, width, height)"""
+    clip = cv2.VideoCapture(path)
+    try:
+        frames = 0
+        while clip.read()[0]:
+            frames += 1
+        return (frames, round(clip.get(cv2.CAP_PROP_FPS)), int(clip.get(cv2.CAP_PROP_FRAME_WIDTH)),
+                int(clip.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+    finally:
+        clip.release()
+
+
+def test_a_clip_is_a_small_part_of_the_video(tmp_path):
+    path = video(tmp_path / "José 東京.mp4", 300, fps=30)
+    made = previews.make_clip(path, fingerprint(path))
+    assert made == previews.clip_location(fingerprint(path)) and made.endswith(".webm")
+    assert seen_in(made) == (48, 12, 320, 240)
+    assert os.listdir(os.path.dirname(made)) == [os.path.basename(made)]
+
+
+def test_a_short_video_gives_a_short_clip_and_a_slow_one_is_not_sped_up(tmp_path):
+    short = video(tmp_path / "short.mp4", 5)
+    assert seen_in(previews.make_clip(short, fingerprint(short)))[0] == 5
+    slow = video(tmp_path / "slow.mp4", 60, fps=5)
+    frames, fps, *_size = seen_in(previews.make_clip(slow, fingerprint(slow)))
+    assert abs(frames / fps - 4) < 0.3
+
+
+def test_what_is_no_video_has_no_clip(tmp_path):
+    path = tmp_path / "broken.mp4"
+    path.write_bytes(b"not a video" * 200)
+    assert previews.make_clip(str(path), fingerprint(str(path))) is None
+    assert not os.path.exists(previews.clip_location(fingerprint(str(path))))
+
+
+def test_the_clip_goes_with_the_preview(tmp_path):
+    path = video(tmp_path / "a.mp4", 30)
+    made = previews.make_clip(path, fingerprint(path))
+    previews.forget(fingerprint(path), True)
+    assert not os.path.exists(made)
+
+
+def test_a_clip_is_made_once_and_then_served_without_the_video(client, tmp_path, monkeypatch):
+    import backend.api as api
+
+    video(tmp_path / "photos" / "b.mp4", 30)
+    first = client.get("/video_clip?id=2")
+    assert (first.status_code, first.headers["content-type"]) == (200, "video/webm")
+    monkeypatch.setattr(api.previews, "make_clip", lambda *_: pytest.fail("made again"))
+    assert client.get("/video_clip?id=2").content == first.content
+    analyzed(tmp_path / "photos" / "b.mp4", 2)
+    monkeypatch.setattr(api, "_file_of", lambda photo: pytest.fail("looked for the video"))
+    assert client.get("/video_clip?id=2").content == first.content
+
+
+def test_a_photo_has_no_clip_and_a_broken_video_is_tried_once(client, tmp_path, monkeypatch):
+    import backend.api as api
+
+    jpeg(tmp_path / "photos" / "a.jpg")
+    assert client.get("/video_clip?id=1").status_code == 404
+    assert client.get("/video_clip?id=99").status_code == 404
+    (tmp_path / "photos" / "b.mp4").write_bytes(b"not a video" * 200)
+    assert client.get("/video_clip?id=2").status_code == 404
+    monkeypatch.setattr(api.previews, "make_clip", lambda *_: pytest.fail("tried again"))
+    assert client.get("/video_clip?id=2").status_code == 404

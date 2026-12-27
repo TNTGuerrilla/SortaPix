@@ -16,12 +16,13 @@
     <title>{% block title %}SortaPix{% endblock %}</title>
 
     <!-- Nothing may come from another site: the pages also work without the internet. -->
-    <link rel="stylesheet" href="/static/fonts.css">
-    <link rel="stylesheet" href="/static/style.css">
-    <link rel="stylesheet" href="/static/cropper.min.css">
+    <script src="/static/device.js?v={{ files_version() }}"></script>
+    <link rel="stylesheet" href="/static/fonts.css?v={{ files_version() }}">
+    <link rel="stylesheet" href="/static/style.css?v={{ files_version() }}">
+    <link rel="stylesheet" href="/static/cropper.min.css?v={{ files_version() }}">
     <link rel="icon" type="image/x-icon" href="/static/favicon.ico">
 
-    <script src="/static/cropper.min.js"></script>
+    <script src="/static/cropper.min.js?v={{ files_version() }}"></script>
     <script>
         // Default to the dark theme
         if (localStorage.getItem("theme") === "light") {
@@ -43,7 +44,7 @@
     </script>
     <script>const ON_HOST = {{ 'true' if on_host else 'false' }}, SIGNED_IN = {{ 'true' if user else 'false' }},
         CAN_DELETE = {{ 'true' if user and user.may_delete else 'false' }};</script>
-    <script src="/static/theme.js" defer></script>
+    <script src="/static/theme.js?v={{ files_version() }}" defer></script>
     {% block scripts %}{% endblock %}
 </head>
 
@@ -160,6 +161,7 @@
                 <!-- Media content injected via JS -->
             </div>
             <div id="media-sidebar" class="media-sidebar">
+                <div class="tray-handle" aria-hidden="true"></div>
                 <div id="sidebar-content">
                     <!-- Metadata injected via JS -->
                 </div>
@@ -208,13 +210,15 @@
         <span class="text">Drop files to upload</span>
     </div>
 
-    <script src="/static/dialogs.js"></script>
-    <script src="/static/back.js"></script>
-    <script src="/static/modal.js"></script>
-    <script src="/static/options.js"></script>
-    <script src="/static/select.js"></script>
-    <script src="/static/menus.js"></script>
-    <script src="/static/touch.js"></script>
+    <script src="/static/dialogs.js?v={{ files_version() }}"></script>
+    <script src="/static/back.js?v={{ files_version() }}"></script>
+    <script src="/static/modal.js?v={{ files_version() }}"></script>
+    <script src="/static/gestures.js?v={{ files_version() }}"></script>
+    <script src="/static/options.js?v={{ files_version() }}"></script>
+    <script src="/static/select.js?v={{ files_version() }}"></script>
+    <script src="/static/menus.js?v={{ files_version() }}"></script>
+    <script src="/static/touch.js?v={{ files_version() }}"></script>
+    <script src="/static/clips.js?v={{ files_version() }}"></script>
     <script>
         // Drag and Drop Logic
         const dragOverlay = document.getElementById('drag-overlay');

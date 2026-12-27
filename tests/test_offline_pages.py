@@ -21,7 +21,7 @@ OWN_SCRIPTS = [STATIC / f"{name}.js" for name in ("dialogs", "folders", "modal",
 
 def loaded_files(html):
     """The address of everything a page loads by itself. Links to follow are not."""
-    return [attrs.get("src") or attrs.get("href") for tag, attrs in parse(html).elements
+    return [(attrs.get("src") or attrs.get("href")).split("?v=")[0] for tag, attrs in parse(html).elements
             if attrs.get("src") or (tag == "link" and attrs.get("href"))]
 
 

@@ -1,4 +1,6 @@
 """What surrounds every page: the menus, and one's own profile."""
+import re
+
 import pytest
 
 from backend import profile, users
@@ -82,7 +84,9 @@ def test_the_account_page_is_about_oneself(anna):
 def test_settings_are_about_everyone(anna):
     users.add("Ben", PASSWORD)
     own = anna.get("/settings").text.split('id="login"')[1]
-    assert "Anna, Ben" in own and "/users" in links(own)
+    assert "/users" in links(own)
+    rows = [re.sub(r"<[^>]+>", " ", row).split() for row in own.split("<tbody>")[1].split("</tbody>")[0].split("</tr>")[:-1]]
+    assert rows == [["A", "Anna", "(you)", "No"], ["B", "Ben", "No"]]
     assert "/password" not in links(own) and "/login/out" not in own
 
 

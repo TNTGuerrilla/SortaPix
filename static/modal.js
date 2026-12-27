@@ -84,14 +84,15 @@ function viewerGoesBack(move) {
     renderModalContent(move.photo, currentGallery.options);
 }
 
-// On a phone, what is beside the photo on a computer opens over its lower part.
+// On a phone, what is beside the photo on a computer is a tray that comes up
+// over its lower part. Its size is up to gestures.js.
 let forgetDetails = () => {};
 function toggleDetails(open = !document.getElementById("media-modal").classList.contains("with-details")) {
     document.getElementById("media-modal").classList.toggle("with-details", open);
     document.getElementById("viewer-details").setAttribute("aria-expanded", String(open));
     forgetDetails();
     forgetDetails = open ? backCloses(() => toggleDetails(false)) : () => {};
-    window.dispatchEvent(new Event("resize")); // the photo has another size now
+    trayMoves(open);
 }
 
 function toggleViewerMenu(button) {
@@ -100,7 +101,8 @@ function toggleViewerMenu(button) {
     toggleDropdown(button);
 }
 
-function renderModalContent(media, options) {
+// `ready` is a preview of it that is on the screen already, after a swipe.
+function renderModalContent(media, options, ready = null) {
     // The photo on screen: a stack member picked in the strip, not always
     // the tile at currentIndex.
     currentGallery.shown = media;
@@ -115,7 +117,6 @@ function renderModalContent(media, options) {
 
     clearView(mediaContainer);
     closeDropdowns(); // the menu is about the photo that was shown
-    toggleDetails(false);
     const leaving = currentGallery.leaving = new AbortController();
     sidebarContainer.innerHTML = "<p style='color: var(--text-secondary);'>Loading details...</p>";
 
@@ -173,35 +174,38 @@ function renderModalContent(media, options) {
     if (currentGallery.currentIndex < currentGallery.tiles.length - 1) navOverlay.appendChild(nextBtn);
     else navOverlay.appendChild(document.createElement("div")); // spacer
 
-    mediaContainer.appendChild(navOverlay);
-  
+    // The photo and what is drawn on it, which move and grow together.
+    const stage = document.createElement("div");
+    stage.className = "media-stage";
+    mediaContainer.append(stage, navOverlay);
+
     // 1. Load Media
     try {
+        const preview = showPreview(stage, media, ready);
         if (media.video) {
             const video = document.createElement("video");
             video.controls = true;
             video.autoplay = true;
             video.playsInline = true;
-            video.poster = previewUrl(media);
-            
+
             const source = document.createElement("source");
             // No type: the server names it, and a browser skips a source whose
             // type it does not know, even when it could play the video.
             source.src = `/media_proxy?id=${media.id}`;
             
             video.appendChild(source);
-            mediaContainer.appendChild(video);
+            stage.appendChild(video);
+            video.addEventListener("loadeddata", () => preview.remove(), { signal: leaving.signal });
             sayWhenSlow(leaving.signal, [[video, "loadedmetadata"], [source, "error"]]);
         } else {
             // The preview is on this computer. The photo may be on one that is
             // slow, or does not answer.
-            const preview = showPreview(mediaContainer, media);
             const img = currentGallery.photo = document.createElement("img");
             img.alt = "media";
             img.decoding = "sync";  // no gap between the preview and the photo
             img.addEventListener("load", () => {
                 preview.remove();
-                mediaContainer.appendChild(img);
+                stage.appendChild(img);
             }, { signal: leaving.signal });
             sayWhenSlow(leaving.signal, [[img, "load"], [img, "error"]]);
             img.addEventListener("error", () => showNote("The full photo could not be opened."), { signal: leaving.signal });
@@ -226,6 +230,7 @@ function renderModalContent(media, options) {
 // up the next photo.
 function clearView(container) {
     stopMarking();
+    stopGestures();
     if (currentGallery.leaving) currentGallery.leaving.abort();
     if (currentGallery.photo) currentGallery.photo.removeAttribute("src");
     currentGallery.leaving = currentGallery.photo = null;
@@ -238,12 +243,14 @@ function clearView(container) {
     container.innerHTML = "";
 }
 
-function showPreview(container, media) {
-    const preview = document.createElement("img");
-    preview.className = "media-preview";
-    preview.alt = "";
-    preview.onerror = () => preview.remove();
-    preview.src = previewUrl(media);
+function showPreview(container, media, ready = null) {
+    const preview = ready || document.createElement("img");
+    if (!ready) {
+        preview.className = "media-preview";
+        preview.alt = "";
+        preview.onerror = () => preview.remove();
+        preview.src = previewUrl(media);
+    }
     container.appendChild(preview);
     return preview;
 }
@@ -268,17 +275,17 @@ function sayWhenSlow(signal, endings) {
     }, { signal }));
 }
 
-function prevMedia() {
+function prevMedia(ready = null) {
     if (currentGallery.currentIndex > 0) {
         currentGallery.currentIndex--;
-        renderModalContent(currentGallery.tiles[currentGallery.currentIndex], currentGallery.options);
+        renderModalContent(currentGallery.tiles[currentGallery.currentIndex], currentGallery.options, ready);
     }
 }
 
-function nextMedia() {
+function nextMedia(ready = null) {
     if (currentGallery.currentIndex < currentGallery.tiles.length - 1) {
         currentGallery.currentIndex++;
-        renderModalContent(currentGallery.tiles[currentGallery.currentIndex], currentGallery.options);
+        renderModalContent(currentGallery.tiles[currentGallery.currentIndex], currentGallery.options, ready);
     }
 }
 
@@ -590,8 +597,11 @@ function showUnavailable(media, text) {
     clearView(view);
     // Changing a tag asks for the details again.
     currentGallery.leaving = new AbortController();
+    const stage = document.createElement("div");
+    stage.className = "media-stage";
+    view.appendChild(stage);
     if (overlay) view.appendChild(overlay);
-    showPreview(view, media);
+    showPreview(stage, media);
     if (strip) view.appendChild(strip);
     showNote(text);
 }
@@ -706,6 +716,7 @@ function enableManualSelection(media, mode = "face") {
     }
 
     toggleDetails(false); // the whole photo, to mark something in it
+    showWhole();
 
     stopMarking();
     const forget = backCloses(() => stopMarking());
@@ -885,7 +896,7 @@ async function saveObjectExample(media, box) {
 }
 
 function drawFaceBoxes(img, faces) {
-    const container = document.getElementById("media-view");
+    const container = img.closest(".media-stage");
     // Remove existing boxes
     container.querySelectorAll('.face-box').forEach(b => b.remove());
     
@@ -914,15 +925,6 @@ function drawFaceBoxes(img, faces) {
     }
 
     const scale = renderWidth / img.naturalWidth;
-
-    console.log("Draw Debug:", {
-        natW: img.naturalWidth, natH: img.naturalHeight,
-        viewW: viewWidth, viewH: viewHeight,
-        ratio, viewRatio,
-        renderW: renderWidth, renderH: renderHeight,
-        offX: offsetX, offY: offsetY, scale,
-        elOffX: img.offsetLeft, elOffY: img.offsetTop
-    });
 
     faces.forEach(face => {
         // Handle both old string format and new object format
@@ -1024,8 +1026,62 @@ async function removeFace(media, box) {
     }
 }
 
+// Someone who asked their device for less movement gets none.
+const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// How large a picture is on the page, without the empty room around it that
+// object-fit leaves, and before any zooming.
+function shownSize(picture) {
+    const width = picture.naturalWidth || picture.videoWidth, height = picture.naturalHeight || picture.videoHeight;
+    if (!width || !height) return { width: picture.clientWidth, height: picture.clientHeight };
+    const scale = Math.min(picture.clientWidth / width, picture.clientHeight / height);
+    return { width: width * scale, height: height * scale };
+}
+
+const SHRINK_MS = 220;
+
+// Where the open photo is on the screen, and a picture of it to shrink.
+function takePicture() {
+    const stage = document.querySelector("#media-view .media-stage:not(.beside)");
+    const seen = stage?.querySelector("img, video");
+    if (!seen || calm()) return null;
+    const box = seen.getBoundingClientRect(), { width, height } = shownSize(seen);
+    if (!width || !box.width) return null;
+    const zoom = box.width / seen.clientWidth;
+    let picture = seen;
+    if (seen.tagName === "VIDEO") {
+        picture = document.createElement("img");
+        picture.src = previewUrl(currentGallery.shown);
+    }
+    if (seen === currentGallery.photo) currentGallery.photo = null; // keeps its picture
+    picture.remove();
+    return { picture, box: { left: box.left + (box.width - width * zoom) / 2, top: box.top + (box.height - height * zoom) / 2,
+                             width: width * zoom, height: height * zoom } };
+}
+
+// Let the photo that was open shrink back to its place in the gallery.
+function shrinkTo(tile, { picture, box }) {
+    if (!tile || !tile.isConnected) return;
+    tile.scrollIntoView({ block: "nearest" });
+    const place = ({ left, top, width, height }) => Object.assign(picture.style, {
+        left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
+    picture.className = "shrinking";
+    picture.alt = "";
+    place(box);
+    document.body.appendChild(picture);
+    tile.classList.add("comes-back");
+    void picture.offsetWidth; // it starts from there
+    place(tile.getBoundingClientRect());
+    setTimeout(() => {
+        picture.remove();
+        tile.classList.remove("comes-back");
+    }, SHRINK_MS);
+}
+
 function closeModal() {
     const modal = document.getElementById("media-modal");
+    const tile = currentGallery.shown && currentGallery.elements[currentGallery.currentIndex];
+    const picture = tile && takePicture();
     const mediaContainer = document.getElementById("media-view");
     const sidebarContainer = document.getElementById("sidebar-content");
   
@@ -1045,6 +1101,7 @@ function closeModal() {
     closeDropdowns();
     toggleDetails(false);
     forgetViewer();
+    if (picture) shrinkTo(tile, picture);
 }
 
 // Close modal on escape key or navigate

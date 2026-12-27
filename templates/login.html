@@ -6,7 +6,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SortaPix - {{ titles[mode] }}</title>
-    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="/static/style.css?v={{ files_version() }}">
     <link rel="icon" type="image/x-icon" href="/static/favicon.ico">
     <script>
         if (localStorage.getItem("theme") !== "light") document.documentElement.classList.add("dark");

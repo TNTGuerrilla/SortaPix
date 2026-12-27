@@ -79,7 +79,8 @@
             tile.classList.toggle('selected');
             anchor = tile;
         }
-        update();
+        if (selected().length) update();
+        else setActive(false);
     }, true);
 
     // Capture phase: read the modal's display state before modal.js's own

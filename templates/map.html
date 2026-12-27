@@ -3,16 +3,17 @@
 {% block title %}SortaPix - Places{% endblock %}
 
 {% block scripts %}
-<link rel="stylesheet" href="/static/leaflet.css" />
-<link rel="stylesheet" href="/static/MarkerCluster.css" />
-<link rel="stylesheet" href="/static/MarkerCluster.Default.css" />
-<link rel="stylesheet" href="/static/maplibre-gl.css" />
-<script src="/static/leaflet.js"></script>
-<script src="/static/leaflet.markercluster.js"></script>
-<script src="/static/leaflet-heat.js"></script>
-<script src="/static/maplibre-gl.js" defer></script>
-<script src="/static/leaflet-maplibre-gl.js" defer></script>
-<script src="/static/theme.js" defer></script>
+<link rel="stylesheet" href="/static/leaflet.css?v={{ files_version() }}" />
+<link rel="stylesheet" href="/static/MarkerCluster.css?v={{ files_version() }}" />
+<link rel="stylesheet" href="/static/MarkerCluster.Default.css?v={{ files_version() }}" />
+<link rel="stylesheet" href="/static/maplibre-gl.css?v={{ files_version() }}" />
+<script src="/static/leaflet.js?v={{ files_version() }}"></script>
+<script src="/static/leaflet.markercluster.js?v={{ files_version() }}"></script>
+<script src="/static/leaflet-heat.js?v={{ files_version() }}"></script>
+<script src="/static/heat.js?v={{ files_version() }}"></script>
+<script src="/static/maplibre-gl.js?v={{ files_version() }}" defer></script>
+<script src="/static/leaflet-maplibre-gl.js?v={{ files_version() }}" defer></script>
+<script src="/static/theme.js?v={{ files_version() }}" defer></script>
 <style>
     #map {
         height: max(240px, calc(100vh - 200px));
@@ -37,6 +38,7 @@
         color: var(--text-primary);
         font: 14px/20px Roboto, sans-serif;
     }
+    #map .leaflet-heatmap-layer { opacity: 0.5; }
     #map .leaflet-bar a, #map .leaflet-control-attribution {
         background: var(--bg-secondary);
         color: var(--text-secondary);
@@ -167,19 +169,8 @@
                 return;
             }
 
-            // 1. Heatmap
-            const heatPoints = data.map(p => [p.lat, p.lng, 1.0]); // Intensity 1.0
-            
-            if (L.heatLayer) {
-                L.heatLayer(heatPoints, {
-                    radius: 25,
-                    blur: 15,
-                    maxZoom: 10,
-                    gradient: {0.4: 'blue', 0.65: 'lime', 1: 'red'}
-                }).addTo(map);
-            }
+            addHeat(map, data);
 
-            // 2. Markers
             const markers = L.markerClusterGroup({
                 showCoverageOnHover: false,
                 zoomToBoundsOnClick: true

@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_avatar.html" import avatar with context %}
 
 {% block title %}SortaPix - Settings{% endblock %}
 
@@ -83,7 +84,15 @@
 <div class="settings-card" style="background: var(--bg-secondary); border: 1px solid var(--wireframe); border-radius: 16px; padding: 32px; max-width: 800px; margin-top: 24px;">
     <h2 id="login" style="font-size: 18px; font-weight: 500; margin-bottom: 8px;">Users</h2>
     {% if user %}
-    <p style="font-size: 14px; color: var(--text-secondary); margin-bottom: 16px; overflow-wrap: anywhere;">{% if users | length > 1 %}Everyone who can sign in: {{ users | map(attribute="name") | join(", ") }}.{% else %}You are the only user.{% endif %} Everyone shares the same photos, tags, people and albums.</p>
+    <p style="font-size: 14px; color: var(--text-secondary); margin-bottom: 16px; overflow-wrap: anywhere;">Everyone here can sign in, and shares the same photos, tags, people and albums.</p>
+    <table class="user-table">
+        <thead><tr><th scope="col">Name</th><th scope="col">Can delete files</th></tr></thead>
+        <tbody>
+            {% for one in users %}
+            <tr><td><span class="user-name">{{ avatar(one, 32) }}<span>{{ one.name }}{% if one.id == user.id %} (you){% endif %}</span></span></td><td>{{ "Yes" if one.may_delete else "No" }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
     <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px;">
         <a href="/users" style="background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--wireframe); padding: 12px 24px; border-radius: 24px; cursor: pointer; text-decoration: none; font: 500 14px/20px Roboto, sans-serif;">Add a user</a>
     </div>

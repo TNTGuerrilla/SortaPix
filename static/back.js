@@ -19,7 +19,7 @@ const backCloses = (() => {
 
     // `close` closes the thing. Returns what to call when it closed.
     return close => {
-        if (!window.matchMedia("(max-width: 600px), (hover: none)").matches) return () => {};
+        if (!isMobile() && !window.matchMedia("(hover: none)").matches) return () => {};
         const entry = () => close();
         open.push(entry);
         if (steps() < open.length) {

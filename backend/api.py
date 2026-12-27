@@ -161,6 +161,13 @@ class PublicFiles(StaticFiles):
             return "", None
         return found, facts
 
+    async def get_response(self, path, scope):
+        answer = await super().get_response(path, scope)
+        # Pages ask for a script or style by its version, see files_version().
+        version = scope["query_string"].startswith(b"v=") and answer.status_code in (200, 304)
+        answer.headers["cache-control"] = "max-age=31536000, immutable" if version else "no-cache"
+        return answer
+
 
 app.mount("/static", PublicFiles(directory="static"), name="static")
 
@@ -1624,3 +1631,31 @@ def get_preview(id: int):
             raise _no_file(photo)
         return JSONResponse({"error": "This photo could not be opened."}, status_code=500)
     return CheckedFile(kept)
+
+
+# Videos that no clip can be made of, by content.
+_without_clip = set()
+
+
+@app.get("/video_clip")
+def get_clip(id: int):
+    """A few seconds of a video for the gallery, made when first asked for."""
+    photo = photos.find(id)
+    if photo is None or not photo.video:
+        raise _no_file(None)
+    content = photo.fingerprint if not photo.changed else None
+    if content is None or not os.path.exists(previews.clip_location(content)):
+        path = _file_of(photo)
+        if path is None:
+            raise _no_file(photo)
+        try:
+            content = fingerprint(path)
+        except OSError as e:
+            print(f"[PREVIEW] Could not read {path}: {e}")
+            raise _no_file(None)
+        if content not in _without_clip and not os.path.exists(previews.clip_location(content)) \
+                and previews.make_clip(path, content) is None:
+            _without_clip.add(content)
+        if content in _without_clip:
+            return JSONResponse({"error": "This video could not be opened."}, status_code=404)
+    return CheckedFile(previews.clip_location(content))

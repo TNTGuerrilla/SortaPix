@@ -15,7 +15,7 @@ MAP_PARTS = ("maplibre-gl", "leaflet-maplibre-gl", "leaflet-heat")
 
 def loaded_files():
     """The address of every script and style the Map page itself loads."""
-    return [attrs.get("src") or attrs.get("href") for tag, attrs in parse(PAGE).elements
+    return [(attrs.get("src") or attrs.get("href")).split("?v=")[0] for tag, attrs in parse(PAGE).elements
             if (tag == "script" and "src" in attrs) or (tag == "link" and attrs.get("rel") == "stylesheet")]
 
 
