@@ -86,24 +86,6 @@
 <div id="map"><p id="map-note" role="status" hidden></p></div>
 
 <script>
-    const MAP_SOURCES = '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> '
-        + '<a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">&copy; OpenMapTiles</a> '
-        + 'Data from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>';
-
-    function mapStyle() {
-        const name = document.documentElement.classList.contains('dark') ? 'dark' : 'positron';
-        return `https://tiles.openfreemap.org/styles/${name}`;
-    }
-
-    // MapLibre throws halfway through joining the map if it cannot draw.
-    function canDraw() {
-        if (!window.maplibregl || !L.maplibreGL) return false;
-        const canvas = document.createElement('canvas');
-        const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-        gl?.getExtension('WEBGL_lose_context')?.loseContext();
-        return Boolean(gl);
-    }
-
     // The map under the pins, which comes from the internet. The pins do not
     // wait for it, and stay when it is missing.
     function drawGround(map) {
@@ -113,7 +95,7 @@
             note.hidden = !message;
         };
 
-        if (!canDraw()) {
+        if (!L.maplibreGL || !canDraw()) {
             say('This browser cannot draw the map, so only the pins are shown.');
             return;
         }
@@ -142,13 +124,7 @@
         });
         map.on('moveend', () => { arrived = false; });
 
-        let shown = mapStyle();
-        new MutationObserver(() => {
-            if (mapStyle() === shown) return;
-            shown = mapStyle();
-            arrived = false;
-            glMap.setStyle(shown);
-        }).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+        followTheme(glMap, () => { arrived = false; });
     }
 
     document.addEventListener('DOMContentLoaded', async () => {
@@ -215,7 +191,10 @@
             map.addLayer(markers);
 
             // Fit bounds
-            if (data.length > 0) {
+            const asked = data.find(item => `#${item.id}` === location.hash); // from the details of a photo
+            if (asked) {
+                map.setView([asked.lat, asked.lng], 15);
+            } else if (data.length > 0) {
                 const group = new L.featureGroup(data.map(p => L.marker([p.lat, p.lng])));
                 map.fitBounds(group.getBounds().pad(0.1));
             }

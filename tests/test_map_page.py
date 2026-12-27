@@ -9,6 +9,7 @@ from test_tile_markup import parse
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = (ROOT / "templates/map.html").read_text(encoding="utf-8")
+GROUND = (ROOT / "static/ground.js").read_text(encoding="utf-8")
 README = (ROOT / "README.md").read_text(encoding="utf-8")
 MAP_PARTS = ("maplibre-gl", "leaflet-maplibre-gl", "leaflet-heat")
 
@@ -27,7 +28,7 @@ def test_every_script_and_style_comes_from_sortapix():
 
 
 def test_the_map_is_asked_only_of_openfreemap():
-    asked = {urlsplit(address).netloc for address in re.findall(r"(?<!href=\")https?://[^\s'\"`<>]+", PAGE)}
+    asked = {urlsplit(address).netloc for address in re.findall(r"(?<!href=\")https?://[^\s'\"`<>]+", PAGE + GROUND)}
     assert asked == {"tiles.openfreemap.org"}
 
 
@@ -52,12 +53,12 @@ def test_the_map_scripts_come_with_their_license(name):
 @pytest.mark.parametrize("source", ["https://openfreemap.org", "https://www.openmaptiles.org/",
                                     "https://www.openstreetmap.org/copyright"])
 def test_the_page_names_who_made_the_map(source):
-    assert f'href="{source}"' in PAGE
+    assert f'href="{source}"' in GROUND
 
 
 def test_the_map_follows_both_themes():
-    assert "https://tiles.openfreemap.org/styles/" in PAGE
-    assert "'dark'" in PAGE and "'positron'" in PAGE
+    assert "https://tiles.openfreemap.org/styles/" in GROUND
+    assert "'dark'" in GROUND and "'positron'" in GROUND
 
 
 def test_the_pins_do_not_need_a_font_from_the_internet():

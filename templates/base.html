@@ -148,13 +148,13 @@
 
     <!-- Media Viewer Modal (Global) -->
     <div id="media-modal" class="modal" onclick="closeMedia()">
-        <span class="material-symbols-outlined modal-close" onclick="closeMedia()">close</span>
         <div id="modal-container" class="modal-container" onclick="event.stopPropagation()">
-            <!-- On a phone -->
             <div class="viewer-bar">
-                <button id="viewer-close" type="button" aria-label="Close" onclick="closeMedia()"><span class="material-symbols-outlined" aria-hidden="true">arrow_back</span></button>
-                <button id="viewer-details" type="button" aria-expanded="false" aria-controls="media-sidebar" onclick="toggleDetails()">Details</button>
-                <button id="viewer-options" class="options-btn" type="button" aria-label="More for this photo" onclick="toggleViewerMenu(this)"><span class="material-symbols-outlined" aria-hidden="true">more_vert</span></button>
+                <button id="viewer-close" type="button" aria-label="Close" title="Close" onclick="closeMedia()"><span class="material-symbols-outlined" aria-hidden="true">arrow_back</span></button>
+                <button id="viewer-zoom" type="button" aria-label="Zoom" title="Zoom" aria-pressed="false" onclick="toggleZoom()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 3a6.5 6.5 0 0 1 5.2 10.4l5.6 5.6-1.4 1.4-5.6-5.6A6.5 6.5 0 1 1 9.5 3zm0 2a4.5 4.5 0 1 0 0 9 4.5 4.5 0 0 0 0-9zM8.5 6.5h2v2h2v2h-2v2h-2v-2h-2v-2h2z"/></svg></button>
+                <button id="viewer-details" type="button" aria-label="Info" title="Info" aria-expanded="false" aria-controls="media-sidebar" onclick="chooseDetails()"><span class="material-symbols-outlined" aria-hidden="true">info</span></button>
+                {% if user and user.may_delete %}<button id="viewer-delete" type="button" aria-label="Delete file" title="Delete file" onclick="deleteFile(currentGallery.shown, openTile())"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6l1 1h4v2H4V4h4zM5 7h14l-1 12.2a2 2 0 0 1-2 1.8H8a2 2 0 0 1-2-1.8zm2.2 2 .8 10h8l.8-10zM9.5 10.5h1.6v7H9.5zm3.4 0h1.6v7h-1.6z"/></svg></button>{% endif %}
+                <button id="viewer-options" class="options-btn" type="button" aria-label="More for this photo" title="More" onclick="toggleViewerMenu(this)"><span class="material-symbols-outlined" aria-hidden="true">more_vert</span></button>
                 <div id="viewer-menu" class="dropdown hidden"></div>
             </div>
             <div id="media-view" class="media-view">
@@ -162,6 +162,7 @@
             </div>
             <div id="media-sidebar" class="media-sidebar">
                 <div class="tray-handle" aria-hidden="true"></div>
+                <div class="info-head"><h2>Info</h2><button class="icon-btn" type="button" aria-label="Close info" onclick="chooseDetails()"><span class="material-symbols-outlined" aria-hidden="true">close</span></button></div>
                 <div id="sidebar-content">
                     <!-- Metadata injected via JS -->
                 </div>
@@ -212,6 +213,10 @@
 
     <script src="/static/dialogs.js?v={{ files_version() }}"></script>
     <script src="/static/back.js?v={{ files_version() }}"></script>
+    <script>const MAP_PARTS = ["/static/maplibre-gl.css?v={{ files_version() }}", "/static/maplibre-gl.js?v={{ files_version() }}"];</script>
+    <script src="/static/ground.js?v={{ files_version() }}"></script>
+    <script src="/static/info.js?v={{ files_version() }}"></script>
+    <script src="/static/stack.js?v={{ files_version() }}"></script>
     <script src="/static/modal.js?v={{ files_version() }}"></script>
     <script src="/static/gestures.js?v={{ files_version() }}"></script>
     <script src="/static/options.js?v={{ files_version() }}"></script>

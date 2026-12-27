@@ -37,7 +37,7 @@ The web interface allows users to upload, search, organize, and manage media fil
 
 - Video thumbnail generation, and video analysis that samples one frame every 5 seconds
 
-- Built in media viewer with downloads
+- Built in media viewer that fills the window, with zoom, downloads, and a strip for the photos of a stack
 
 - Actions per photo or video (rename, show details, hide, view similar, add to album, show in folder). None of them changes the file
 
@@ -45,7 +45,7 @@ The web interface allows users to upload, search, organize, and manage media fil
 
 - Deleting files, only for the users you allow it, with 30 days to change your mind
 
-- Metadata viewer with file properties, EXIF info, and location
+- An Info panel beside an opened photo, with its date, camera, file, people and tags, and a small map of where it was taken
 
 - Album and profile pages for browsing and organizing people and collections
 
@@ -213,7 +213,7 @@ SortaPix refuses to delete a file that has changed since the last scan, or that 
 
 ## On a phone
 
-Open SortaPix's address in the phone's browser. Photos, Albums and People are in the bar at the bottom, and "More" has the rest. In an opened photo, swipe to the side for the next one, and tap "Details" for its tags, faces and file. Hold a photo in the gallery to select several. The phone's Back button closes what is open.
+Open SortaPix's address in the phone's browser. Photos, Albums and People are in the bar at the bottom, and "More" has the rest. In an opened photo, swipe to the side for the next one, and tap the "i" at the top for its date, people, tags and place. Hold a photo in the gallery to select several. The phone's Back button closes what is open.
 
 ## Opening SortaPix from other places
 

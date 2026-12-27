@@ -122,14 +122,14 @@ def test_viewer_face_rename_is_not_shadowed():
     profile page, so the viewer's face rename needs its own name."""
     modal = (ROOT / "static/modal.js").read_text(encoding="utf-8")
     assert "function renamePerson" not in modal
-    assert "correctFaceName(label, box)" in modal
+    assert "function correctFaceName(" in modal and "correctFaceName(label, box)" in modal
 
 
 def test_stack_strip_moves_off_a_videos_controls():
     modal = (ROOT / "static/modal.js").read_text(encoding="utf-8")
     css = (ROOT / "static/style.css").read_text(encoding="utf-8")
     assert "renderStackStrip(mediaContainer, media)" in modal
-    assert '(shown.video ? " over-video" : "")' in modal
+    assert '(shown.video ? " over-video" : "")' in (ROOT / "static/stack.js").read_text(encoding="utf-8")
     rule = re.search(r"\.stack-strip\.over-video\s*\{([^}]*)\}", css)
     assert rule and "bottom: auto" in rule.group(1) and "top:" in rule.group(1)
 

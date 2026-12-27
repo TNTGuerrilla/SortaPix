@@ -31,6 +31,12 @@
         stage.place = place;
         stage.style.transition = `transform ${slowly ? SLIDE_MS : 0}ms ease-out, translate var(--tray-ms, 180ms) ease-out`;
         stage.style.transform = place === PLAIN ? "" : `translate(${place.x}px, ${place.y}px) scale(${place.size})`;
+        if (!stage.classList.contains("beside")) sayZoomed(place.size > 1);
+    }
+
+    function sayZoomed(zoomed) {
+        view.classList.toggle("enlarged", zoomed);
+        document.getElementById("viewer-zoom").setAttribute("aria-pressed", String(zoomed));
     }
 
     // Keep a zoomed photo from leaving the view.
@@ -321,6 +327,43 @@
         grip = null;
     }
 
+    // A mouse: click twice or turn the wheel to zoom, and pull the photo around.
+    const byMouse = event => currentGallery.shown && canZoom() && !currentCropper
+        && !event.target.closest("button, .stack-strip, .face-box");
+    window.toggleZoom = point => {
+        const stage = stageNow();
+        if (!stage || !canZoom() || currentCropper) return;
+        const box = view.getBoundingClientRect(), place = placeOf(stage);
+        point ??= { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+        put(stage, place.size > 1 ? PLAIN : inside(stage, zoomed(place, ZOOM_TAP, point)), true);
+    };
+    view.addEventListener("dblclick", event => {
+        if (byMouse(event) && !isMobile()) toggleZoom({ x: event.clientX, y: event.clientY });
+    });
+    view.addEventListener("wheel", event => {
+        const stage = stageNow();
+        if (!stage || !byMouse(event)) return;
+        event.preventDefault();
+        // In lines or in pixels. Two fingers on a touchpad say Ctrl, and move little.
+        const turned = event.deltaY * (event.deltaMode ? 16 : 1) * (event.ctrlKey ? 5 : 1);
+        const place = placeOf(stage), size = between(1, place.size * Math.exp(-turned / 400), ZOOM_MOST);
+        put(stage, size === 1 ? PLAIN : inside(stage, zoomed(place, size, { x: event.clientX, y: event.clientY })));
+    }, { passive: false });
+    view.addEventListener("dragstart", event => event.preventDefault());
+    view.addEventListener("mousedown", event => {
+        const stage = stageNow(), place = stage && placeOf(stage);
+        if (event.button || !place || place.size === 1 || !byMouse(event)) return;
+        event.preventDefault();
+        const pull = at => put(stage, inside(stage, { size: place.size, x: place.x + at.clientX - event.clientX, y: place.y + at.clientY - event.clientY }));
+        window.addEventListener("mousemove", pull);
+        window.addEventListener("mouseup", () => window.removeEventListener("mousemove", pull), { once: true });
+    });
+    // The view got another size, by the window or by the panel beside it.
+    new ResizeObserver(() => {
+        const stage = !grip && currentGallery.shown && stageNow();
+        if (stage && placeOf(stage).size > 1) put(stage, inside(stage, placeOf(stage)));
+    }).observe(view);
+
     // Everything as it was, for the next photo that is opened.
     window.stopGestures = () => {
         if (ending) clearTimeout(ending.timer);
@@ -328,6 +371,7 @@
         beside = {};
         modal.classList.remove("dragging");
         shade(1);
+        sayZoomed(false);
     };
     // The whole photo in its place, for marking something in it.
     window.showWhole = () => {

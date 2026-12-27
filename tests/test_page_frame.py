@@ -133,10 +133,17 @@ def test_the_menus_say_where_one_is(visitor, address):  # noqa: F811
         assert [attrs["href"] for tag, attrs in parse(part).elements if attrs.get("aria-current") == "page"] == [address]
 
 
-def test_an_opened_photo_has_its_own_bar_on_a_phone(anna):
+def test_an_opened_photo_has_its_own_bar(anna):
     page = anna.get("/").text
     elements = {attrs.get("id"): attrs for _tag, attrs in parse(page).elements}
     details = elements["viewer-details"]
     assert (details["aria-expanded"], details["aria-controls"]) == ("false", "media-sidebar")
-    assert elements["viewer-close"]["aria-label"] and elements["viewer-options"]["aria-label"]
+    for name in ("close", "zoom", "details", "options"):
+        assert elements[f"viewer-{name}"]["aria-label"]
     assert page.index('id="viewer-options"') < page.index('id="viewer-menu"')
+
+
+def test_only_someone_who_may_delete_has_the_button_for_it(visitor, anna):  # noqa: F811
+    assert 'id="viewer-delete"' not in visitor().get("/").text  # without a login
+    page = anna.get("/").text
+    assert ('id="viewer-delete"' in page) == ("CAN_DELETE = true" in page)

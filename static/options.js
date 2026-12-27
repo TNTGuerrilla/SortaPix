@@ -172,14 +172,17 @@ function deleteFile(media, tile) {
     return deleteTiles([tile], [media.id]);
 }
 
-async function deleteTiles(chosen, ids = chosen.map(tileId)) {
-    const one = chosen.length === 1;
-    const sure = await showDialog(one ? "Delete this file?" : `Delete ${chosen.length} files?`,
+function sureToDelete(count) {
+    const one = count === 1;
+    return showDialog(one ? "Delete this file?" : `Delete ${count} files?`,
         (one ? "The file moves to a trash folder next to your photos and is erased after 30 days. Until then, it can be "
             : "The files move to a trash folder next to your photos and are erased after 30 days. Until then, they can be ")
         + "restored on the Hidden page. This is for everyone. To only take photos out of view, use Hide.",
         { confirmText: "Delete", safe: true });
-    if (!sure) return;
+}
+
+async function deleteTiles(chosen, ids = chosen.map(tileId)) {
+    if (!(await sureToDelete(chosen.length))) return;
     const data = await postJson("/delete", { ids });
     if (!data) return;
     const gone = chosen.filter((_tile, i) => data.done.includes(ids[i]));

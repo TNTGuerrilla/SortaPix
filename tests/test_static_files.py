@@ -59,3 +59,18 @@ def test_only_a_mouse_lights_up_what_it_is_over():
     without_mouse_rules = re.sub(r"@media \(hover: hover\) \{(?:[^{}]*\{[^{}]*\})*\s*\}", "", style)
     names = {part.strip() for rule in re.findall(r"([^{};]*:hover[^{;]*)\{", without_mouse_rules) for part in rule.split(",")}
     assert {name for name in names if ":hover" in name} == SHOWN_BY_A_TAP
+
+
+def test_the_menu_of_a_stack_can_fill_the_width_of_a_phone():
+    """A menu is fixed to the screen there, but not inside of something that
+    is moved by a transform."""
+    css = (ROOT / "static/style.css").read_text(encoding="utf-8")
+    rule = re.search(r"^\.stack-strip\s*\{([^}]*)\}", css, re.M).group(1)
+    assert not re.search(r"\b(transform|translate|filter)\s*:", rule)
+
+
+def test_only_a_panel_beside_the_photo_takes_room_from_the_bar():
+    """On a phone the details come up from below."""
+    css = (ROOT / "static/style.css").read_text(encoding="utf-8")
+    rules = re.findall(r"([^{}]+)\{[^{}]*right:\s*var\(--info-width\)", css)
+    assert rules and all(":not(.mobile)" in rule for rule in rules)
