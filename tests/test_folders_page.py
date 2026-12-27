@@ -437,7 +437,7 @@ def test_the_folder_window_opens_only_on_this_computer(client, elsewhere, monkey
 def test_other_pages_lead_here(client):
     for address in ("/", "/settings", "/map"):
         assert 'href="/folders"' in client.get(address).text
-    assert "Add Folder" in client.get("/").text
+    assert "See my folders" in client.get("/").text
     settings = client.get("/settings").text
     assert "upload_dir" not in settings and "thumb_dir" not in settings
 

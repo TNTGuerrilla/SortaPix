@@ -50,7 +50,7 @@ ONE_PHOTO = {"/media_proxy", "/download/{media_id}", "/metadata/{media_id}", "/f
 FOR_HIDDEN = {"/hidden"}
 NO_PHOTOS = {"/api/embedding_status", "/settings", "/map", "/custom_tags", "/custom_tags/{tag_id}", "/api/tag_names",
              "/login", "/password", "/account", "/user_picture/{user_id}", "/users", "/updates/status", "/open", "/folders", "/api/folders",
-             "/api/folders/{folder_id}/compare",
+             "/api/folders/{folder_id}/compare", "/setup", "/setup/folders", "/setup/users", "/api/progress",
              "/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
 
 
