@@ -4,6 +4,10 @@
 {% block title %}SortaPix - Home{% endblock %}
 
 {% block content %}
+<div id="progress" hidden>
+    <p></p>
+    <progress aria-label="How far it is"></progress>
+</div>
 <div class="gallery-container">
     {% if grouped_results %}
         {% for group in grouped_results %}
@@ -17,14 +21,20 @@
         </div>
         {% endfor %}
     {% else %}
-        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; height: 60vh; color: var(--text-muted);">
-            <span class="material-symbols-outlined" style="font-size: 64px; margin-bottom: 16px;">image_search</span>
-            <p style="margin-bottom: 24px;">There are no photos yet. Choose the folders they are in, and SortaPix finds them.</p>
+        <div class="no-photos">
+            <span class="material-symbols-outlined">image_search</span>
+            {% if has_folders %}
+            <p>There are no photos yet. Photos appear here as SortaPix finds them in your folders, or when you upload some.</p>
+            <a href="/folders" class="folders-button">See my folders</a>
+            {% else %}
+            <p>There are no photos yet. Choose the folders they are in, and SortaPix finds them.</p>
             <a href="/folders" class="folders-button primary">Add Folder</a>
+            {% endif %}
         </div>
     {% endif %}
 </div>
 {% endblock %}
 
 {% block scripts %}
+<script src="/static/progress.js?v={{ files_version() }}" defer></script>
 {% endblock %}

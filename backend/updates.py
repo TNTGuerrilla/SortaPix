@@ -19,11 +19,11 @@ import zipfile
 import zlib
 from pathlib import Path
 
-from fastapi import APIRouter, Form
+from fastapi import APIRouter, Form, Request
 from fastapi.responses import JSONResponse
 
 import launcher
-from backend import releases, users
+from backend import host_link, releases, users
 from backend.releases import UpdateError
 from config import VERSION, save_settings, settings
 from database import folders
@@ -276,15 +276,15 @@ def clean_up():
 
 # The Settings page
 
-def _obstacle():
-    """Why an update cannot be installed from the Settings page, or None."""
+def _obstacle(request):
+    """Why this browser cannot install an update from the Settings page, or None."""
     if (APP / ".git").exists():
         return "This copy of SortaPix came from git, so update it with: git pull"
     if restart_to_install is None:
         return "To install updates from here, start SortaPix with: python main_web.py"
-    if not users.is_on():
-        return ("To install updates from here, add a user below first, which turns on the login. Without it, anyone on your network could "
-                "start one.")
+    if not users.is_on() and not host_link.is_host(request):
+        return ("The login is off, so updates can only be installed on the computer that runs SortaPix, in the browser that SortaPix opened "
+                "there. If that one is closed, run there: python main_web.py --open")
     return None
 
 
@@ -299,23 +299,23 @@ def _last_result(offered):
 
 
 @router.get("/updates/status")
-def status():
+def status(request: Request):
     offered = available()
     return {"version": VERSION, "available": offered and {"version": offered.version, "page": offered.page},
-            "obstacle": _obstacle(), "working": _progress.get("working"), "error": _progress.get("error"),
+            "obstacle": _obstacle(request), "working": _progress.get("working"), "error": _progress.get("error"),
             "result": _last_result(offered), "automatic": settings.get("CHECK_FOR_UPDATES", True) is not False,
             "checked": _state().get("checked")}
 
 
 @router.post("/updates/check")
-def check_now():
+def check_now(request: Request):
     if not _progress.get("working"):
         _progress["error"] = None
         try:
             check()
         except UpdateError as e:
-            return {**status(), "error": str(e)}
-    return status()
+            return {**status(request), "error": str(e)}
+    return status(request)
 
 
 def _install(release):
@@ -327,8 +327,8 @@ def _install(release):
 
 
 @router.post("/updates/install")
-def install():
-    obstacle = _obstacle()
+def install(request: Request):
+    obstacle = _obstacle(request)
     if obstacle:
         return JSONResponse({"error": obstacle}, status_code=403)
     with _starting:
@@ -336,10 +336,10 @@ def install():
         if release and not _progress.get("working"):
             _progress.update(error=None, working="Starting.")
             threading.Thread(target=_install, args=(release,), name="update", daemon=True).start()
-    return status()
+    return status(request)
 
 
 @router.post("/updates/automatic")
-def set_automatic(on: str = Form(...)):
+def set_automatic(request: Request, on: str = Form(...)):
     save_settings({**settings, "CHECK_FOR_UPDATES": on == "yes"})
-    return status()
+    return status(request)

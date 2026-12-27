@@ -28,14 +28,14 @@ from utils.fingerprint import fingerprint
 from utils.image import (UNSTORABLE_CHARACTERS, bare_label, ensure_people_folder, path_inside,
                          read_identity_embedding, read_photo, safe_label, write_crop)
 import launcher
-from backend import (auth, first_start, folders as folders_page, gallery, host_link, login, places, profile, setup, updates,
-                     users)
+from backend import (auth, first_start, folders as folders_page, gallery, host_link, login, places, profile, progress, setup,
+                     updates, users)
 from backend.hosts import KnownHostsOnly, parse_hosts
 from backend.pages import templates
 from backend import hidden, scanner, trash
 from backend.scanner import periodic_scan, wait_for_models
 from analyzer.media_frames import is_supported_media
-from analyzer.registry import models, faces_failure_message
+from analyzer.registry import analysis_unavailable_message, models
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -118,6 +118,7 @@ app.include_router(login.router)
 app.include_router(setup.router)
 app.include_router(profile.router)
 app.include_router(updates.router)
+app.include_router(progress.router)
 app.include_router(hidden.router)
 app.include_router(folders_page.router)
 app.include_router(host_link.router)
@@ -190,7 +191,8 @@ def homepage(request: Request):
     grouped_results = gallery.home_groups(50, 0)
     return templates.TemplateResponse(request, "index.html", {
         "request": request,
-        "grouped_results": grouped_results
+        "grouped_results": grouped_results,
+        "has_folders": bool(folders.listed()),
     })
 
 def _upload_name(filename):
@@ -242,13 +244,7 @@ def upload_file(background_tasks: BackgroundTasks, file: UploadFile = File(...))
     # Without the models its analysis would fail and it would never appear.
     failed = models.analysis_failure()
     if failed is not None:
-        name, error = failed
-        if name == "faces":
-            message = f"Analysis is unavailable. {faces_failure_message(error)}"
-        else:
-            message = (f"Analysis is unavailable: {error}. Connect to the internet and "
-                       "restart SortaPix once so its models can download.")
-        return JSONResponse({"error": message}, status_code=503)
+        return JSONResponse({"error": analysis_unavailable_message(*failed)}, status_code=503)
 
     filename = _upload_name(file.filename)
     if filename is None:

@@ -15,6 +15,7 @@ import numpy as np
 from analyzer import graphics_card
 from analyzer.registry import models as model_registry
 from config import settings
+from utils import download
 
 # huggingface_hub warns on every download on Windows without Developer Mode.
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
@@ -69,6 +70,35 @@ def active_model_name():
     return None if value == "off" else MODEL_SPECS[value][2]
 
 
+def _download(cfg):
+    """Fetch a checkpoint before open_clip does, which cannot say how far it is.
+    When this fails, open_clip tries by itself, and its error is the one shown."""
+    import huggingface_hub
+    from huggingface_hub.utils import tqdm
+    from open_clip.constants import HF_SAFE_WEIGHTS_NAME
+
+    repo = cfg["hf_hub"].rstrip("/")
+
+    class Bar(tqdm):
+        def __init__(self, *args, **options):
+            super().__init__(*args, **options)
+            self.here, self.all = options.get("initial") or 0, options.get("total") or 0
+            download.report(repo, self.here, self.all)
+
+        def update(self, n=1):
+            self.here += n or 0
+            download.report(repo, self.here, self.all)
+            return super().update(n)
+
+    try:
+        if huggingface_hub.try_to_load_from_cache(repo, HF_SAFE_WEIGHTS_NAME) is None:
+            huggingface_hub.hf_hub_download(repo, HF_SAFE_WEIGHTS_NAME, tqdm_class=Bar)
+    except Exception as e:
+        print(f"[EMBED WARN] The first attempt to download {repo} failed: {e}")
+    finally:
+        download.ended(repo)
+
+
 def _build(value, keep):
     """Build one tower ("image" or "text") with only that tower's weights.
 
@@ -84,7 +114,9 @@ def _build(value, keep):
     import torch
 
     name, pretrained, _ = MODEL_SPECS[value]
-    path = open_clip.download_pretrained(open_clip.get_pretrained_cfg(name, pretrained))
+    cfg = open_clip.get_pretrained_cfg(name, pretrained)
+    _download(cfg)
+    path = open_clip.download_pretrained(cfg)
     if not str(path).endswith(".safetensors"):
         model, _, preprocess = open_clip.create_model_and_transforms(name, pretrained=pretrained)
         _drop_other_tower(model, keep)

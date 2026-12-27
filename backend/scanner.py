@@ -18,6 +18,7 @@ PATIENCE_SEC = 20
 _requests = []  # (folder number or None for all, path to start at or None)
 _worker = None
 _folder_id = None
+_done = _total = 0  # files of the running scan that need a closer look
 _checks = {}  # folder number: the task that checks whether it is connected
 
 
@@ -87,6 +88,14 @@ def now_scanning():
     return _folder_id
 
 
+def progress():
+    """How many files the running scan has analyzed, of how many. The total is
+    0 while it still looks for them. None when there is no scan."""
+    if now_scanning() is None and not _requests:
+        return None
+    return {"done": _done, "total": _total}
+
+
 def is_busy(folder_id):
     """Whether a folder is being scanned, or waits for it."""
     return folder_id == now_scanning() or any(waiting in (None, folder_id) for waiting, _start in list(_requests))
@@ -104,7 +113,7 @@ async def scan_unprocessed(folder_id=None, start=None):
     """Compare the folders with the library, then analyze what is new or
     changed. The first part needs no models, so photos that are gone or back
     are noticed even while the models download or cannot be loaded."""
-    global _folder_id
+    global _folder_id, _done, _total
     if folder_id is None:
         await asyncio.to_thread(_tidy_trash)
     listed = await asyncio.to_thread(folders.listed)
@@ -125,9 +134,11 @@ async def scan_unprocessed(folder_id=None, start=None):
             if found.new or found.changed:
                 waiting.append((folder, found.new + found.changed))
         if waiting:
+            _total = sum(len(paths) for _folder, paths in waiting)
             await _analyze(waiting)
     finally:
         _folder_id = None
+        _done = _total = 0
 
 
 def _tidy_trash(step=None):
@@ -175,6 +186,7 @@ async def _analyze(waiting):
 
 async def _analyze_folder(folder, paths, broadcast_new_media):
     """Analyze files of one folder. False once a model has failed."""
+    global _done
     from analyzer.registry import models, scan_refusal_message
 
     start_time = datetime.datetime.now()
@@ -194,6 +206,7 @@ async def _analyze_folder(folder, paths, broadcast_new_media):
             break
         path, result, error = done
         seen += 1
+        _done += 1
         if error is not None:
             print(f"[SCAN ERROR] {path}: {error}")
             if not await asyncio.to_thread(folders.opens, folder.path):

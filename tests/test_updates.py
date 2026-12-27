@@ -408,10 +408,11 @@ def test_a_built_release_can_be_installed_and_holds_nothing_of_the_user(app):
 
 @pytest.fixture
 def client(app):
-    from backend import auth, users
+    from backend import auth, host_link, users
 
     website = FastAPI()
     website.include_router(updates.router)
+    website.include_router(host_link.router)
     website.add_middleware(auth.LoginRequired)
     client = TestClient(website)
     client.cookies.set(auth.COOKIE, users.start_session(users.everyone()[0].id, True)[0])
@@ -473,6 +474,23 @@ def test_what_stands_in_the_way_is_explained_and_enforced(client, app, monkeypat
     assert message in client.get("/updates/status").json()["obstacle"]
     assert client.post("/updates/install").status_code == 403
     assert ready(app) is None
+
+
+def test_without_a_login_only_this_computer_installs_updates(client, app):
+    from backend import host_link, users
+
+    users.turn(False)
+    client.post("/updates/check")
+    client.get(host_link.create("guests"), follow_redirects=False)
+    assert client.post("/updates/install").status_code == 403 and ready(app) is None
+    client.get(host_link.create(), follow_redirects=False)
+    assert client.get("/updates/status").json()["obstacle"] is None
+    assert client.post("/updates/install").status_code == 200
+    for _ in range(200):
+        if app.restarts:
+            break
+        time.sleep(0.02)
+    assert app.restarts == [1]
 
 
 def test_visitors_who_are_not_signed_in_see_and_start_nothing(client):

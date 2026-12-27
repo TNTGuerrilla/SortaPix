@@ -3,12 +3,37 @@ known SHA-256 when one is given."""
 import hashlib
 import os
 import ssl
+import threading
 import urllib.request
 from pathlib import Path
 
 import certifi
 
 CHUNK_BYTES = 1 << 20
+
+_lock = threading.Lock()
+_files = {}  # name: [bytes that are here, all bytes, whether it still runs]
+
+
+def report(name, done, total):
+    """Say how far the download of a file is."""
+    with _lock:
+        _files[name] = [done, max(done, total), True]
+
+
+def ended(name):
+    with _lock:
+        if name in _files:
+            _files[name][2] = False
+
+
+def progress():
+    """{"done", "total"} in bytes over all files since the start, so that it
+    does not go back when one is there. None when nothing is downloaded now."""
+    with _lock:
+        if not any(running for _done, _total, running in _files.values()):
+            return None
+        return {"done": sum(file[0] for file in _files.values()), "total": sum(file[1] for file in _files.values())}
 
 
 def https_context():
@@ -37,9 +62,12 @@ def download_if_missing(url, dest_path, sha256=None):
     try:
         digest = hashlib.sha256()
         with urllib.request.urlopen(url, timeout=60, context=https_context()) as response, open(partial, "wb") as handle:
+            size = int(response.headers.get("content-length") or 0)
+            report(dest_path.name, 0, size)
             for chunk in iter(lambda: response.read(CHUNK_BYTES), b""):
                 digest.update(chunk)
                 handle.write(chunk)
+                report(dest_path.name, handle.tell(), size)
         if sha256 is not None and digest.hexdigest() != sha256:
             raise ValueError(f"{dest_path.name} failed its checksum: expected {sha256}, "
                              f"got {digest.hexdigest()}")
@@ -51,4 +79,6 @@ def download_if_missing(url, dest_path, sha256=None):
             except OSError:
                 pass
         raise
+    finally:
+        ended(dest_path.name)
     return dest_path

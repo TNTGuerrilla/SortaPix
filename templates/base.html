@@ -358,6 +358,8 @@
                 shows(count) {
                     turn++;
                     offset = count;
+                    hasMore = true; // there may have been none before
+                    if (loader) sentinel.replaceChildren(loader); // not "End of gallery" any more
                     lookAgain();
                 },
                 optionsOf: thumbOptions
@@ -394,7 +396,7 @@
                         offset += returned;
                     } else {
                         hasMore = false;
-                        sentinel.innerHTML = "<div style='padding: 20px; color: var(--text-muted);'>End of gallery</div>";
+                        if (offset) sentinel.innerHTML = "<div style='padding: 20px; color: var(--text-muted);'>End of gallery</div>";
                     }
                 } catch (error) {
                     failed = true;

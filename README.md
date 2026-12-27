@@ -152,7 +152,7 @@ If the PC has an NVIDIA graphics card, run `pip install -r requirements-gpu.txt`
 
 ### 9. Download the AI Models
 
-There is nothing to download by hand. SortaPix fetches its models on the first start, which needs an internet connection and takes a few minutes: the YOLOv8 object detector (23 MB), SigLIP 2 for tags and description search (about 1.5 GB, or 4.5 GB for the "Large" size), the YuNet and SFace face models (about 39 MB), and Places365. Scans wait until they are ready. Model weights are not covered by the SortaPix license; see [Third-party models and licenses](#third-party-models-and-licenses).
+There is nothing to download by hand. SortaPix fetches its models on the first start, which needs an internet connection and takes a few minutes: the YOLOv8 object detector (23 MB), SigLIP 2 for tags and description search (about 1.5 GB, or 4.5 GB for the "Large" size), the YuNet and SFace face models (about 39 MB), and Places365. Scans wait until they are ready, and the Photos page shows how far the download is. Model weights are not covered by the SortaPix license; see [Third-party models and licenses](#third-party-models-and-licenses).
 
 The `data/media` and `data/people` folders are created automatically on first start.
 
@@ -171,9 +171,17 @@ You should see the SortaPix homepage. To open it when you are away from home, se
 
 "Show in Folder" and the window for choosing a folder open on the computer that runs SortaPix, so they are only offered there, in the browser that SortaPix opened itself. If they are missing on that computer, run `python main_web.py --open`. Other devices offer "Copy Address" and a text field instead.
 
-### 12. Choose Your Folders
+### 12. Set It Up
 
-- Open "Folders" and press "Add Folder". See [Folders](#folders).
+SortaPix asks two things in the browser window that it opened:
+
+1. **Where are your photos?** Press "Add Folder" for each folder. A NAS or another computer works too: choose the folder that has everything in it. If there are no photos on this computer yet, start with an empty folder for uploads. See [Folders](#folders).
+2. **Who uses SortaPix?** Add yourself and others with a name and a password, or go on without a login. You can add users later, too. See [Users](#users).
+
+The Photos page then fills while SortaPix looks through your folders, and says how far it is. The first time, that waits for the download of the AI models.
+
+Until you finish these steps, SortaPix opens on no other device, so that nobody gets ahead of you. If the computer that runs SortaPix has no screen, run `python main_web.py --link` there. It shows a link for doing the setup on another device. The link works once, for 15 minutes.
+
 - "Settings" has the size of the description search model. A larger one is more accurate, but slower, and uses more memory. It can also be turned off, and tagging then uses the smallest size. A change takes effect after a restart.
 
 ### 13. Start Using the App
@@ -228,11 +236,11 @@ These addresses work without any setup:
 
 **With your own domain name,** for example through Cloudflare, open `http://localhost:8000/settings` on the computer that runs SortaPix, type the name (such as `photos.example.com`) under "Your Own Web Addresses", and save. It works right away. SortaPix refuses names it does not know, because a harmful website could otherwise pose as SortaPix and reach your photos. Entering `*` accepts every name and turns this protection off. The setting is stored as `ALLOWED_HOSTS` in `data/config.json`.
 
-**Warning:** The login is off until you add the first user. Without it, anyone who can open SortaPix's address can see your photos and change their tags, people, and albums, so add one before you use a public address.
+**Warning:** The login is off if you skipped it during the setup. Without it, anyone who can open SortaPix's address can see your photos and change their tags, people, and albums, so add one before you use a public address.
 
 ## Users
 
-Each person can have a name and password of their own. Everyone shares the same photos, tags, people and albums, and may change all of them. To begin:
+Each person can have a name and password of their own. Everyone shares the same photos, tags, people and albums, and may change all of them. You can add them during the [setup](#12-set-it-up), or later:
 
 1. On the computer that runs SortaPix, open "Settings" in the browser window that SortaPix opened, and choose "Add the first user". This turns the login on, so every device then asks for a name and password.
 2. Add the others there, too. Each person finds "Account" behind the round picture at the top right, for their own password, picture and color.
@@ -249,7 +257,7 @@ After five wrong passwords, SortaPix makes that visitor wait, longer each time.
 
 "Settings" shows which version you have, and whether there is a newer one. SortaPix asks GitHub once a week, which sends nothing about you or your photos, and you can turn that off there. All versions are listed on the [releases page](https://github.com/TNTGuerrilla/SortaPix/releases).
 
-**To install a new version,** open "Settings" and press "Install". This needs the [login](#users) to be on, since anyone on your network could press the button otherwise. SortaPix then:
+**To install a new version,** open "Settings" and press "Install". While the [login](#users) is off, this works only on the computer that runs SortaPix, in the browser that SortaPix opened there, since anyone on your network could press the button otherwise. SortaPix then:
 
 1. Downloads the new version and compares it with the checksum that GitHub publishes for it.
 2. Installs changed Python packages beside the current ones. This needs free space, about 3 GB, or 10 GB with graphics card support, and keeps whichever of the two you have.

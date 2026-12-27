@@ -138,6 +138,14 @@ def faces_failure_message(error):
             "and restart SortaPix once so they can download.")
 
 
+def analysis_unavailable_message(name, error):
+    """What to tell someone who waits for photos to be analyzed."""
+    if name == "faces":
+        return f"Analysis is unavailable. {faces_failure_message(error)}"
+    return ("SortaPix cannot add photos yet, because it could not load what it needs to recognize them. Connect the computer that runs "
+            f"SortaPix to the internet, and restart SortaPix once. The reason: {error}")
+
+
 def scan_refusal_message(name, error):
     """Why a scan is not running, for an analysis_failure() result."""
     if name == "faces":
