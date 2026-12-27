@@ -14,7 +14,9 @@ NASTY = "O'Brien \"Jr\" </div><script>alert(1)</script> & co"
 
 def env():
     # Starlette's Jinja2Templates uses autoescape=True, as here.
-    return jinja2.Environment(loader=jinja2.FileSystemLoader(str(ROOT / "templates")), autoescape=True)
+    made = jinja2.Environment(loader=jinja2.FileSystemLoader(str(ROOT / "templates")), autoescape=True)
+    made.globals["files_version"] = lambda: "1"
+    return made
 
 
 class Collect(HTMLParser):
