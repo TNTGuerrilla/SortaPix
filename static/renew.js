@@ -3,7 +3,8 @@
 
 // Pages that load more photos as one scrolls say here how to ask for them:
 // `read(count)` gives the groups of that many tiles from the start, or null if
-// they are no longer wanted, and `shows(count)` is told how many are there now.
+// they are no longer wanted, `shows(count)` is told how many are there now, and
+// `more()` adds the next ones to the page.
 let tileSource = null;
 
 // Other pages come with all of their photos.

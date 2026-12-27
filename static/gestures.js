@@ -73,6 +73,7 @@
     let beside = {};
     function bringNeighbours() {
         beside = {};
+        readAhead(); // in case that failed before
         [-1, 1].forEach(step => {
             const media = currentGallery.tiles[currentGallery.currentIndex + step];
             if (!media) return;

@@ -103,6 +103,7 @@ function setUpAreaList(scroller, box, failed) {
         // Say it again, in case the end is still in view.
         watch.unobserve(end);
         watch.observe(end);
+        viewerGoesOn();
     }
 
     const watch = new IntersectionObserver(seen => { if (seen.at(-1).isIntersecting) more(); }, { root: scroller, rootMargin: "400px" });
@@ -117,6 +118,7 @@ function setUpAreaList(scroller, box, failed) {
     });
 
     tileSource = {
+        more,
         // The photos of this area again, see renew.js.
         async read(count) {
             if (!offset) return null;

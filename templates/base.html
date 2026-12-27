@@ -340,16 +340,19 @@
             const startContainer = document.querySelector('.gallery-container');
             let offset = startContainer ? startContainer.querySelectorAll('.gallery .thumb').length : 0;
 
-            window.addEventListener('tiles-changed', e => { offset += e.detail; });
-
-            // Goes up when all tiles were renewed: what was asked for before
-            // that does not follow them.
+            // Goes up when the tiles changed: what was asked for before that
+            // does not follow them.
             let turn = 0;
+            window.addEventListener('tiles-changed', e => {
+                offset += e.detail;
+                turn++;
+            });
             const lookAgain = () => {
                 observer.unobserve(sentinel);
                 observer.observe(sentinel);
             };
             tileSource = {
+                more,
                 read: count => readTilesFrom(0, count),
                 shows(count) {
                     turn++;
@@ -370,35 +373,42 @@
                 return (await response.json()) || [];
             }
 
-            const observer = new IntersectionObserver(async (entries) => {
-                if (entries[0].isIntersecting && !loading && hasMore) {
-                    // Only run if there's a gallery-container and we're not on a page that shouldn't lazy load (like settings)
-                    const container = document.querySelector('.gallery-container');
-                    if (!container) return;
+            async function more() {
+                // Only run if there's a gallery-container and we're not on a page that shouldn't lazy load (like settings)
+                const container = document.querySelector('.gallery-container');
+                if (loading || !hasMore || !container) return;
 
-                    loading = true;
-                    if (loader) loader.classList.remove('hidden');
-                    
-                    const mine = turn;
-                    try {
-                        const data = await readTilesFrom(offset, 50);
-                        if (mine !== turn) return;
-                        const returned = data.reduce((n, group) => n + group.tiles.length, 0);
-                        if (returned > 0) {
-                            appendGroups(container, data, thumbOptions);
-                            offset += returned;
-                        } else {
-                            hasMore = false;
-                            sentinel.innerHTML = "<div style='padding: 20px; color: var(--text-muted);'>End of gallery</div>";
-                        }
-                    } catch (error) {
-                        console.error('Error loading more media:', error);
-                    } finally {
-                        loading = false;
-                        if (loader) loader.classList.add('hidden');
-                        if (mine !== turn) lookAgain();
+                loading = true;
+                if (loader) loader.classList.remove('hidden');
+
+                const mine = turn;
+                let failed = false;
+                try {
+                    const data = await readTilesFrom(offset, 50);
+                    const returned = data.reduce((n, group) => n + group.tiles.length, 0);
+                    if (mine !== turn) {
+                        // Asked again below.
+                    } else if (returned > 0) {
+                        appendGroups(container, data, thumbOptions);
+                        offset += returned;
+                    } else {
+                        hasMore = false;
+                        sentinel.innerHTML = "<div style='padding: 20px; color: var(--text-muted);'>End of gallery</div>";
                     }
+                } catch (error) {
+                    failed = true;
+                    console.error('Error loading more media:', error);
                 }
+                loading = false;
+                if (loader) loader.classList.add('hidden');
+                // Scrolling on, or the next photo in the viewer, asks again.
+                if (failed) return;
+                lookAgain();
+                viewerGoesOn();
+            }
+
+            const observer = new IntersectionObserver(entries => {
+                if (entries.at(-1).isIntersecting) more();
             }, { rootMargin: '400px' });
 
             observer.observe(sentinel);

@@ -14,6 +14,8 @@ let currentGallery = {
 };
 // How long the full photo may take before the viewer says that it is loading.
 const PATIENCE_MS = 4000;
+// How close to the last photo on the page the viewer asks for more of them.
+const READ_AHEAD = 10;
 
 // What a gallery tile stands for: one photo or video, and the others folded
 // into its stack.
@@ -64,13 +66,33 @@ function viewerFollows() {
     const { shown } = currentGallery;
     if (!shown) return;
     refreshTiles();
-    const at = currentGallery.currentIndex, view = document.getElementById("media-view");
-    const tile = currentGallery.tiles[at];
+    const tile = currentGallery.tiles[currentGallery.currentIndex];
     shown.name = [tile, ...(tile?.stack || [])].find(media => media?.id === shown.id)?.name ?? shown.name;
-    renderStackStrip(view, shown);
-    view.querySelectorAll(".nav-btn").forEach((button, i) => {
-        button.style.visibility = currentGallery.tiles[at + (i ? 1 : -1)] ? "" : "hidden";
+    renderStackStrip(document.getElementById("media-view"), shown);
+    showArrows();
+    readAhead();
+}
+
+// Without a next or previous photo an arrow keeps its room, so the other stays
+// at its side.
+function showArrows() {
+    document.querySelectorAll("#media-view .nav-btn").forEach((button, i) => {
+        button.style.visibility = currentGallery.tiles[currentGallery.currentIndex + (i ? 1 : -1)] ? "" : "hidden";
     });
+}
+
+// The page loads more photos as one scrolls, which nobody does while one is open.
+function readAhead() {
+    const { shown, tiles, currentIndex } = currentGallery;
+    if (shown && currentIndex >= 0 && tiles.length - currentIndex <= READ_AHEAD) tileSource?.more();
+}
+
+// The page has loaded more photos.
+function viewerGoesOn() {
+    if (!currentGallery.shown) return;
+    refreshTiles();
+    showArrows();
+    readAhead();
 }
 
 // These photos left the page. If one of them is open, go to the next one.
@@ -162,13 +184,10 @@ function renderModalContent(media, options, ready = null) {
 
     const navOverlay = makeElement("div", "nav-overlay");
     [[-1, "Previous", "arrow_back_ios"], [1, "Next", "arrow_forward_ios"]].forEach(([step, label, icon]) => {
-        const to = currentGallery.currentIndex + step;
         const button = makeElement("button", "nav-btn", materialIcon(icon, "24px"));
         button.type = "button";
         button.setAttribute("aria-label", label);
         button.onclick = () => goToTile(currentGallery.currentIndex + step);
-        // Without one it keeps its room, so the other stays at its side.
-        button.style.visibility = currentGallery.tiles[to] ? "" : "hidden";
         navOverlay.append(button);
     });
 
@@ -176,6 +195,8 @@ function renderModalContent(media, options, ready = null) {
     const stage = document.createElement("div");
     stage.className = "media-stage";
     mediaContainer.append(stage, navOverlay);
+    showArrows();
+    readAhead();
 
     // 1. Load Media
     try {
@@ -283,7 +304,7 @@ function sayWhenSlow(signal, endings) {
 }
 
 function goToTile(index, ready = null) {
-    if (!currentGallery.tiles[index]) return;
+    if (!currentGallery.tiles[index]) return readAhead(); // in case that failed before
     currentGallery.currentIndex = index;
     renderModalContent(currentGallery.tiles[index], currentGallery.options, ready);
 }
