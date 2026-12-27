@@ -425,6 +425,11 @@ def main(arguments):
 
         open_from_terminal()
         return 0
+    if "--link" in arguments:
+        from backend.first_start import link_from_terminal
+
+        link_from_terminal()
+        return 0
     if "--serve" in arguments:
         return serve(open_browser="--open-browser" in arguments)
     if "--trial" in arguments:

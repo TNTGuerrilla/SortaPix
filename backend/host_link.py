@@ -22,6 +22,10 @@ FILE = "./data/host-browsers.json"
 COOKIE = "sortapix_host"
 LINK_SECONDS = 15 * 60
 BROWSER_SECONDS = 30 * 24 * 60 * 60
+# "browsers" are on this computer. "guests" opened a link that was printed here,
+# and may set SortaPix up from another device. Each has links of its own.
+LINKS = {"browsers": "links", "guests": "guest links"}
+KINDS = (*LINKS, *LINKS.values())
 
 router = APIRouter()
 _lock = threading.Lock()
@@ -32,18 +36,17 @@ def _now():
 
 
 def _load():
-    """{"links": {hash: until}, "browsers": {hash: until}}. Read every time,
-    because `--open` runs in a program of its own."""
+    """For each kind of KINDS, {hash: until}. Read every time, because `--open`
+    runs in a program of its own."""
     try:
         with open(FILE, encoding="utf-8") as file:
             state = json.load(file)
-        return {kind: {key: until for key, until in state[kind].items() if until > _now()}
-                for kind in ("links", "browsers")}
+        return {kind: {key: until for key, until in state.get(kind, {}).items() if until > _now()} for kind in KINDS}
     except FileNotFoundError:
         pass
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError) as e:
         print(f"[HOST] Could not read {FILE}: {e}")
-    return {"links": {}, "browsers": {}}
+    return {kind: {} for kind in KINDS}
 
 
 def _hash(token):
@@ -51,34 +54,48 @@ def _hash(token):
     return hashlib.sha256(token.encode("utf-8", "surrogatepass")).hexdigest()
 
 
-def create():
-    """A link that makes the browser which opens it count as being here."""
+def create(kind="browsers"):
+    """A link that makes the browser which opens it one of this kind."""
     token = secrets.token_urlsafe(32)
     with _lock:
         state = _load()
-        state["links"][_hash(token)] = _now() + LINK_SECONDS
+        state[LINKS[kind]][_hash(token)] = _now() + LINK_SECONDS
         users.save_private(FILE, state)
     return f"/open?key={token}"
 
 
 def _use(token, before):
-    """What the browser's cookie should hold, or None for a link that does not
-    work. before is what it holds now."""
+    """(the kind of browser this makes it, what its cookie should hold), or
+    (None, None) for a link that changes nothing. before is what it holds now."""
     with _lock:
         state = _load()
-        if state["links"].pop(_hash(token), None) is None:
-            return None
-        state["browsers"].pop(_hash(before), None)
-        cookie = secrets.token_urlsafe(32)
-        state["browsers"][_hash(cookie)] = _now() + BROWSER_SECONDS
+        kind = next((kind for kind, links in LINKS.items() if state[links].pop(_hash(token), None)), None)
+        if kind is None:
+            return None, None
+        if kind == "guests" and _hash(before) in state["browsers"]:
+            kind = cookie = None  # it may do more already
+        else:
+            for browsers in LINKS:
+                state[browsers].pop(_hash(before), None)
+            cookie = secrets.token_urlsafe(32)
+            state[kind][_hash(cookie)] = _now() + BROWSER_SECONDS
         users.save_private(FILE, state)
-        return cookie
+        return kind, cookie
+
+
+def _is_one_of(kind, connection):
+    cookie = connection.cookies.get(COOKIE)
+    return bool(cookie) and _hash(cookie) in _load()[kind]
 
 
 def is_host(connection):
     """Whether a request comes from a browser on this computer."""
-    cookie = connection.cookies.get(COOKIE)
-    return bool(cookie) and _hash(cookie) in _load()["browsers"]
+    return _is_one_of("browsers", connection)
+
+
+def is_invited(connection):
+    """Whether a request comes from a browser that opened a printed link."""
+    return _is_one_of("guests", connection)
 
 
 class NotOnHost(Exception):
@@ -102,11 +119,11 @@ def refuse(_request, error):
 @router.get("/open")
 def open_link(request: Request, key: str = ""):
     response = RedirectResponse("/", status_code=303, headers={"cache-control": "no-store"})
-    cookie = _use(key, request.cookies.get(COOKIE, ""))
+    kind, cookie = _use(key, request.cookies.get(COOKIE, ""))
     if cookie is not None:
         response.set_cookie(COOKIE, cookie, max_age=BROWSER_SECONDS, httponly=True, samesite="strict",
                             secure=request.url.scheme == "https")
-        user = users.signed_in_here()
+        user = users.signed_in_here() if kind == "browsers" else None
         if user is not None and not auth.allows(request):
             auth.sign_in(response, request, user.id, remember=True, automatic=True)
     return response

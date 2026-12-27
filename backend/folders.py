@@ -6,7 +6,7 @@ from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, StrictBool
 
-from backend import host_link, relocate, scanner, survey, users
+from backend import first_start, host_link, relocate, scanner, survey, users
 from backend.pages import templates
 from database import folders
 
@@ -20,7 +20,12 @@ router = APIRouter()
 
 def _may_name_places(request):
     # With the login on, only those who signed in get this far.
-    return users.is_on() or host_link.is_host(request)
+    return users.is_on() or first_start.may_set_up(request)
+
+
+def refusal(request):
+    """Why someone cannot add a folder from here, or ""."""
+    return "" if _may_name_places(request) else LOGIN_FIRST
 
 
 def only_trusted(request: Request):
@@ -55,7 +60,7 @@ def _place(path):
 @router.get("/folders", response_class=HTMLResponse)
 def folders_page(request: Request):
     return templates.TemplateResponse(request, "folders.html", {
-        "request": request, "refusal": "" if _may_name_places(request) else LOGIN_FIRST})
+        "request": request, "refusal": refusal(request)})
 
 
 @router.get("/api/folders")

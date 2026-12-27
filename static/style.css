@@ -920,6 +920,26 @@ button.tag-chip { cursor: pointer; }
 .folder-panel h2 { margin-bottom: 8px; font-size: 18px; font-weight: 500; outline: none; }
 .folder-panel .folder-list { max-height: 50vh; overflow-y: auto; }
 .folder-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+
+/* The first start */
+.bare :is(.sidebar, .top-bar, .bottom-bar, #sentinel) { display: none; }
+.setup-page { max-width: 720px; margin: 0 auto; padding: 24px 0; }
+.setup-page h1 { margin-bottom: 12px; font-family: 'Google Sans', sans-serif; font-weight: 500; font-size: 32px; }
+.setup-page h2 { margin-bottom: 8px; font-size: 18px; font-weight: 500; }
+.setup-step { margin-bottom: 4px; font-size: 14px; color: var(--accent-primary); }
+.setup-help { margin-bottom: 24px; color: var(--text-secondary); line-height: 1.5; }
+.setup-error { margin-bottom: 16px; color: #ef4444; font-weight: 500; overflow-wrap: anywhere; }
+.setup-page #add-folder { margin-bottom: 24px; }
+.setup-page .folder-actions:not(:has(:enabled)) { display: none; }
+.setup-next { margin: 8px 0 24px; }
+.setup-form { max-width: 400px; margin-bottom: 24px; }
+.setup-form label { display: block; margin-bottom: 16px; font-size: 14px; font-weight: 500; color: var(--text-secondary); }
+.setup-form input { display: block; width: 100%; margin-top: 8px; padding: 12px; font-size: 16px; color: var(--text-primary); background: var(--bg-secondary); border: 1px solid var(--wireframe); border-radius: 8px; }
+.setup-other { padding-top: 24px; border-top: 1px solid var(--wireframe); }
+.setup-other p { margin-bottom: 16px; font-size: 14px; line-height: 1.5; color: var(--text-secondary); overflow-wrap: anywhere; }
+.setup-users { list-style: none; margin: 0 0 16px; padding: 0; }
+.setup-users li { display: flex; align-items: center; gap: 12px; padding: 8px 0; overflow-wrap: anywhere; }
+.setup-back { display: inline-block; margin-top: 24px; padding: 12px 0; font-size: 14px; color: var(--text-secondary); }
 :where(.mobile) {
     .folder-row { padding-left: calc(4px + var(--depth) * 16px); padding-right: 12px; }
     .folder-line { flex-wrap: wrap; row-gap: 0; padding-bottom: 6px; }

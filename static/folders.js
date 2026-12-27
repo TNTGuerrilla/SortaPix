@@ -145,12 +145,24 @@ function render() {
     if (!rows.some(({ item }) => item.address === selected)) selected = null;
     fill(folderList, rows.map(buildRow));
     document.getElementById("no-folders").hidden = rows.length > 0;
-    document.getElementById("uploads-to").textContent = `New uploads go to ${overview.uploads_to}`;
+    const uploadsTo = document.getElementById("uploads-to");
+    if (uploadsTo) uploadsTo.textContent = `New uploads go to ${overview.uploads_to}`;
+    showSetUp(rows.length > 0);
 
     const chosen = chosenRow();
     actionButtons.forEach(button => {
         button.disabled = !chosen || (button.dataset.action !== "rescan" && chosen.item !== chosen.folder);
     });
+}
+
+// On the first start this list is one step of the setup.
+function showSetUp(hasFolders) {
+    const next = document.getElementById("setup-next");
+    if (!next) return;
+    next.disabled = !hasFolders;
+    addButton.classList.toggle("primary", !hasFolders);
+    document.getElementById("setup-empty").hidden = hasFolders;
+    document.getElementById("no-folders").hidden = true;
 }
 
 function chosenRow() {
@@ -356,7 +368,7 @@ const inWords = (number, one, many) => `${number.toLocaleString()} ${number === 
 
 function stopMoving() {
     moving = null;
-    movePanel.hidden = true;
+    if (movePanel) movePanel.hidden = true; // the setup has none
 }
 
 async function changeLocation(folder) {
@@ -392,13 +404,13 @@ async function changeLocation(folder) {
     }
 }
 
-moveUse.addEventListener("click", () => busy(moveUse, async () => {
+moveUse?.addEventListener("click", () => busy(moveUse, async () => {
     if (!moving || !(await postJson(`/api/folders/${moving.folder.id}/move`, {}))) return;
     stopMoving();
     showToast("The folder has its new location.");
     await refresh(true);
 }));
-document.getElementById("move-cancel").addEventListener("click", stopMoving);
+document.getElementById("move-cancel")?.addEventListener("click", stopMoving);
 
 async function act(folder, action, body = {}) {
     const done = await postJson(`/api/folders/${folder.id}/${action}`, body);

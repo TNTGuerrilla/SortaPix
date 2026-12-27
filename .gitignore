@@ -18,6 +18,7 @@ mobileclip*.ts
 data/auth.json*
 data/users/
 data/host-browsers.json*
+data/setup-unfinished
 data/updates/
 .venv-update/
 dist/

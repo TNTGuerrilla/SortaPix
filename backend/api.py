@@ -28,7 +28,8 @@ from utils.fingerprint import fingerprint
 from utils.image import (UNSTORABLE_CHARACTERS, bare_label, ensure_people_folder, path_inside,
                          read_identity_embedding, read_photo, safe_label, write_crop)
 import launcher
-from backend import auth, folders as folders_page, gallery, host_link, login, places, profile, updates, users
+from backend import (auth, first_start, folders as folders_page, gallery, host_link, login, places, profile, setup, updates,
+                     users)
 from backend.hosts import KnownHostsOnly, parse_hosts
 from backend.pages import templates
 from backend import hidden, scanner, trash
@@ -45,6 +46,8 @@ async def lifespan(app: FastAPI):
     if launcher.trying:
         yield
         return
+    if not first_start.finished() and not launcher.has_screen():
+        print("[SETUP] SortaPix is not set up yet. For a link to do that from another device, run: python main_web.py --link")
     threading.Thread(target=updates.clean_up, name="update-leftovers", daemon=True).start()
 
     # Warming happens on a background thread. Importing analyzer.categorize
@@ -108,9 +111,11 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 
-# Middleware added later runs earlier, so this is the last check of all.
+# Middleware added later runs earlier, so these are the last checks of all.
+app.add_middleware(first_start.SetUpFirst)
 app.add_middleware(auth.LoginRequired)
 app.include_router(login.router)
+app.include_router(setup.router)
 app.include_router(profile.router)
 app.include_router(updates.router)
 app.include_router(hidden.router)
@@ -180,6 +185,8 @@ PLACEHOLDER = "static/placeholder.svg"
 
 @app.get("/", response_class=HTMLResponse, name="homepage")
 def homepage(request: Request):
+    if not first_start.finished():
+        return RedirectResponse("/setup", status_code=303, headers={"cache-control": "no-store"})
     grouped_results = gallery.home_groups(50, 0)
     return templates.TemplateResponse(request, "index.html", {
         "request": request,

@@ -49,7 +49,8 @@
     {% block scripts %}{% endblock %}
 </head>
 
-<body class="dark">
+{# A page that is `bare` has no menus. #}
+<body class="dark{% if bare %} bare{% endif %}">
     <div class="app-container">
         <!-- Sidebar -->
         <aside class="sidebar">

@@ -3,7 +3,7 @@ What could lock someone out is not here, see backend/users_terminal.py."""
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from backend import auth, host_link, profile, users
+from backend import auth, first_start, host_link, profile, users
 from backend.pages import templates
 
 router = APIRouter()
@@ -69,8 +69,8 @@ def sign_out(request: Request):
 def _only_trusted(request):
     """Without a login, only the browser on this computer. Or anyone on the
     network could make the first account, and lock the owner out."""
-    if not users.is_on():
-        host_link.only_on_host(request)
+    if not users.is_on() and not first_start.may_set_up(request):
+        raise host_link.NotOnHost
 
 
 @router.post("/login/on")
@@ -94,10 +94,7 @@ def add(request: Request, name: str = Form(""), password: str = Form(""), repeat
     _only_trusted(request)
     first = not users.everyone()
     try:
-        problem = users.password_problem(password, repeat) if name.strip() else None
-        if problem:
-            raise users.Problem(problem)
-        user = users.add(name, password)
+        user = users.add_checked(name, password, repeat)
     except users.Problem as error:
         return _page(request, "add", 400, str(error), first=first, name=name)
     response = _go(SETTINGS)

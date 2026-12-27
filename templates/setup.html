@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% from "_avatar.html" import avatar with context %}
+{% set bare = true %}
+{% set title = "Where are your photos?" if step == "folders" else "Who uses SortaPix?" %}
+
+{% block title %}SortaPix - {{ title }}{% endblock %}
+
+{% block content %}
+<div class="setup-page">
+    <p class="setup-step">Step {{ 1 if step == "folders" else 2 }} of 2</p>
+    <h1>{{ title }}</h1>
+    {% if error %}<p class="setup-error" role="alert">{{ error }}</p>{% endif %}
+
+    {% if step == "folders" %}
+    <p class="setup-help">Add the folders with your photos and videos. They can be on this computer, on a USB drive, or on a NAS or another computer. SortaPix looks through them, and never moves or changes your photos.</p>
+    <button type="button" class="folders-button" id="add-folder" data-refusal="{{ refusal }}">Add Folder</button>
+    {% include "_folder_list.html" %}
+    <div class="folder-actions" role="group" aria-label="What to do with the chosen folder">
+        <button type="button" class="folders-button" data-action="remove" disabled>Remove</button>
+    </div>
+    <form class="setup-next" action="/setup/users"><button type="submit" class="folders-button primary" id="setup-next" disabled>Next</button></form>
+    <form class="setup-other" id="setup-empty" method="post" action="/setup/uploads">
+        <h2>No photos on this computer yet?</h2>
+        <p>Start with an empty folder, and upload photos from your phone or another device later. They go to {{ uploads_to }}</p>
+        <button type="submit" class="folders-button">Start with an empty folder</button>
+    </form>
+
+    {% else %}
+    {% if users %}
+    <p class="setup-help">Everyone here can sign in, and shares the same photos, tags, people and albums.</p>
+    <ul class="setup-users">
+        {% for one in users %}<li>{{ avatar(one, 40) }}<span>{{ one.name }}{% if one.id == user.id %} (you){% endif %}</span></li>
+        {% endfor %}
+    </ul>
+    <form class="setup-next" action="/"><button type="submit" class="folders-button primary">Open SortaPix</button></form>
+    {% else %}
+    <p class="setup-help">Give yourself a name and a password. Every device then asks for them. After that, you can add the other people who may see your photos.</p>
+    {% endif %}
+    <form class="setup-form" method="post" action="/setup/users">
+        {% if users %}<h2>Add someone else</h2>{% endif %}
+        <label>Name
+            <input type="text" name="name" value="{{ name }}" maxlength="50" autocomplete="{{ "off" if users else "username" }}" autocapitalize="words" spellcheck="false" required{% if not users or error %} autofocus{% endif %}>
+        </label>
+        <label>Password (at least {{ min_length }} characters)
+            <input type="password" name="password" autocomplete="new-password" minlength="{{ min_length }}" required>
+        </label>
+        <label>Password again
+            <input type="password" name="repeat" autocomplete="new-password" minlength="{{ min_length }}" required>
+        </label>
+        <button type="submit" class="folders-button{% if not users %} primary{% endif %}">Add</button>
+    </form>
+    {% if not users %}
+    <form class="setup-other" method="post" action="/setup/skip">
+        <h2>Or go on without a login</h2>
+        <p>Then anyone on your network can open SortaPix, see your photos, and change their tags, people and albums. You can add users later in Settings, on the computer that runs SortaPix.</p>
+        <button type="submit" class="folders-button">Skip, I do not need a login</button>
+    </form>
+    <p><a class="setup-back" href="/setup/folders">Back to the folders</a></p>
+    {% endif %}
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+{% if step == "folders" %}<script src="/static/folders.js?v={{ files_version() }}" defer></script>{% endif %}
+{% endblock %}

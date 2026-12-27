@@ -349,6 +349,14 @@ def add(name, password):
     return _user(entry)
 
 
+def add_checked(name, password, repeat):
+    """A new user, from a form with the password typed twice."""
+    problem = password_problem(password, repeat) if name.strip() else None
+    if problem:
+        raise Problem(problem)
+    return add(name, password)
+
+
 def check(name, password):
     """The user with this name and password, or None."""
     state = _load()

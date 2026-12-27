@@ -10,17 +10,7 @@
     </div>
     <p class="folders-help">SortaPix shows the photos and videos of these folders. It never moves, changes or deletes them. Ticked folders are included. To use one of the buttons below the list, first choose a folder by its name.</p>
 
-    <section id="new-folder" class="folder-panel" aria-labelledby="new-folder-title" hidden>
-        <h2 id="new-folder-title" tabindex="-1">Add this folder?</h2>
-        <p id="new-folder-text"></p>
-        <p id="new-folder-part" hidden></p>
-        <ul id="new-folder-list" class="folder-list" aria-label="Subfolders"></ul>
-        <button type="button" class="folders-button primary" id="new-folder-add">Add</button>
-        <button type="button" class="folders-button" id="new-folder-cancel">Cancel</button>
-    </section>
-
-    <ul id="folder-list" class="folder-list" aria-label="Folders"></ul>
-    <p id="no-folders" class="folders-help" hidden>No folder has been added yet.</p>
+    {% include "_folder_list.html" %}
 
     <div class="folder-actions" role="group" aria-label="What to do with the chosen folder">
         <button type="button" class="folders-button" data-action="rescan" disabled>Rescan</button>
