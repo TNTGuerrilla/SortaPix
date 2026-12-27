@@ -107,24 +107,28 @@ def make(path, fingerprint, video):
 
 def make_clip(path, fingerprint):
     """Make a few small seconds of the video at path, without sound, and return
-    where they are kept, or None when it cannot be read."""
+    where they are kept, or None when it is broken. Raises an OSError for
+    trouble that can pass, also when another clip is being made: that one may
+    be on a drive that does not answer."""
     kept = clip_location(fingerprint)
-    with _one_clip:
+    if not _one_clip.acquire(blocking=False):
+        raise BlockingIOError("Another clip is being made")
+    try:
         if os.path.exists(kept):
             return kept
         os.makedirs(os.path.dirname(kept), exist_ok=True)
         partial = f"{kept[:-5]}.{os.getpid()}.webm"
         try:
             if not _write_clip(path, partial):
+                os.stat(path)  # it is still there, so it is the video itself
                 print(f"[PREVIEW] Could not make a clip of {path}")
                 return None
             os.replace(partial, kept)
-        except OSError as e:
-            print(f"[PREVIEW] Could not keep a clip of {path}: {e}")
-            return None
         finally:
             if os.path.exists(partial):
                 os.remove(partial)
+    finally:
+        _one_clip.release()
     return kept
 
 
@@ -155,7 +159,7 @@ def _write_clip(path, to):
             if clip is None:
                 clip = cv2.VideoWriter(to, cv2.CAP_FFMPEG, cv2.VideoWriter_fourcc(*"VP80"), rate, (width, height))
                 if not clip.isOpened():
-                    return False
+                    raise OSError(f"Could not write {to}")
             clip.write(cv2.resize(small, (width, height)))
         return clip is not None
     finally:

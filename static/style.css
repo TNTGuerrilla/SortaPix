@@ -639,7 +639,7 @@ body.select-mode .gallery .thumb .options-btn-mini { display: none; }
 
 :where(.mobile) {
     & { --bar-height: calc(60px + env(safe-area-inset-bottom)); }
-    body { height: 100dvh; }
+    & body { height: 100dvh; }
     .app-container { flex-direction: column; }
     .sidebar, #scan-btn { display: none; }
     .main-content { min-height: 0; }
@@ -687,7 +687,7 @@ body.select-mode .gallery .thumb .options-btn-mini { display: none; }
 
     #snackbar { --above: calc(var(--bar-height) + 12px); }
     .select-bar { bottom: calc(var(--bar-height) + 8px); padding: 8px; gap: 8px; }
-    body.select-mode .content-area { padding-bottom: 128px; }
+    & body.select-mode .content-area { padding-bottom: 128px; }
     .account-card { padding: 20px; }
     .custom-tags-page, .custom-tag-page { padding: 0; }
     .folder-list input[type="checkbox"] { width: 24px; height: 24px; margin: 10px; }

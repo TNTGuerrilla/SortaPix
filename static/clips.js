@@ -1,49 +1,66 @@
 // static/clips.js: videos in the gallery play a few seconds of themselves,
 // without sound. With a mouse the one it is on, and on a phone those on the
 // screen, one after another.
+let restClips = () => {}; // when a photo or video is opened
 (function () {
     if (calm() || navigator.connection?.saveData) return;
-    const REST_MS = 400, HOVER_MS = 200, LOOK_MS = 1000;
+    const REST_MS = 400, HOVER_MS = 200, LOOK_MS = 1000, LONGEST_MS = 6000, KEPT = 20;
     const wait = ms => new Promise(done => setTimeout(done, ms));
 
-    // The address of the clip of a video, or null when it has none.
-    const clips = new Map();
+    // Only one is asked for at a time: a browser allows a few requests, and the
+    // photo that someone opens needs them.
+    let asking = null;
+    const clips = new Map(); // the last ones: the address by number, null for none
     async function clipOf(id) {
         if (clips.has(id)) return clips.get(id);
+        const request = asking = new AbortController();
         try {
-            const answer = await fetch(`/video_clip?id=${id}`);
+            const answer = await fetch(`/video_clip?id=${id}`, { signal: request.signal });
+            if (!answer.ok && answer.status !== 404) return null; // it may be there later
             clips.set(id, answer.ok ? URL.createObjectURL(await answer.blob()) : null);
         } catch {
-            return null; // SortaPix does not answer now, and may later
+            return null;
+        }
+        if (clips.size > KEPT) {
+            const [oldest, address] = clips.entries().next().value;
+            clips.delete(oldest);
+            if (address) URL.revokeObjectURL(address);
         }
         return clips.get(id);
     }
 
+    const clip = document.createElement("video");
+    Object.assign(clip, { className: "clip", muted: true, playsInline: true });
+    restClips = () => {
+        asking?.abort();
+        clip.remove(); // which pauses it
+    };
+
     // Each start or stop is a new turn, which ends what belongs to the one before.
     let turn = 0;
-    let shown = null;
     function stop() {
-        shown?.remove();
-        shown = null;
+        restClips();
         return ++turn;
     }
 
-    // Play the clip on this tile. Resolves once it has ended, to whether it played.
+    // Play the clip on this tile. Resolves once it has ended or was taken away,
+    // to whether it played.
     async function play(tile, mine, loop) {
         const address = await clipOf(tile.dataset.id);
-        if (mine !== turn || !address || !tile.isConnected) return false;
-        const clip = document.createElement("video");
-        Object.assign(clip, { className: "clip", muted: true, playsInline: true, loop, src: address });
-        const ended = new Promise(done => ["ended", "error"].forEach(name => clip.addEventListener(name, done)));
+        if (mine !== turn || !address || !tile.isConnected || currentGallery.shown) return false;
+        Object.assign(clip, { loop, src: address });
+        tile.querySelector("img").after(clip);
         try {
-            tile.querySelector("img").after(clip);
-            shown = clip;
             await clip.play();
-            await ended;
+            const over = new Promise(done => {
+                clip.onended = clip.onerror = done;
+                clip.onpause = () => { if (!clip.ended) done(); }; // taken away
+            });
+            await (loop ? over : Promise.race([over, wait(LONGEST_MS)]));
         } catch {
-            return false; // stopped, or this device does not play videos by itself
+            return false; // taken away, or this device does not play videos by itself
         } finally {
-            if (!loop) clip.remove();
+            if (mine === turn) clip.remove();
         }
         return true;
     }

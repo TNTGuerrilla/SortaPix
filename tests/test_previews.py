@@ -227,3 +227,50 @@ def test_a_photo_has_no_clip_and_a_broken_video_is_tried_once(client, tmp_path, 
     assert client.get("/video_clip?id=2").status_code == 404
     monkeypatch.setattr(api.previews, "make_clip", lambda *_: pytest.fail("tried again"))
     assert client.get("/video_clip?id=2").status_code == 404
+
+
+def test_a_clip_that_takes_long_keeps_nothing_else_waiting(client, tmp_path, monkeypatch):
+    """A drive can stop answering while a video is read. Neither that request
+    nor the next one may wait for it."""
+    import threading
+    import time
+
+    import backend.api as api
+
+    video(tmp_path / "photos" / "b.mp4", 30)
+    monkeypatch.setattr(api, "CLIP_PATIENCE_SEC", 0.2)
+    answers, real = threading.Event(), previews._write_clip
+
+    def slow(path, to):
+        answers.wait(10)
+        return real(path, to)
+
+    monkeypatch.setattr(previews, "_write_clip", slow)
+    start = time.monotonic()
+    assert [client.get("/video_clip?id=2").status_code for _ in range(2)] == [503, 503]
+    assert time.monotonic() - start < 3
+    answers.set()
+    made = previews.clip_location(fingerprint(str(tmp_path / "photos" / "b.mp4")))
+    while not os.path.exists(made) and time.monotonic() - start < 10:
+        time.sleep(0.05)
+    assert client.get("/video_clip?id=2").status_code == 200
+
+
+@pytest.mark.parametrize("trouble", ["no room", "gone meanwhile"])
+def test_a_clip_that_failed_for_a_moment_is_tried_again(client, tmp_path, monkeypatch, trouble):
+    path = tmp_path / "photos" / "b.mp4"
+    video(path, 30)
+    real = previews._write_clip
+
+    def fails(source, to):
+        if trouble == "no room":
+            raise OSError("no room")
+        path.rename(path.with_suffix(".away"))
+        return False
+
+    monkeypatch.setattr(previews, "_write_clip", fails)
+    assert client.get("/video_clip?id=2").status_code == 503
+    if trouble == "gone meanwhile":
+        path.with_suffix(".away").rename(path)
+    monkeypatch.setattr(previews, "_write_clip", real)
+    assert client.get("/video_clip?id=2").status_code == 200

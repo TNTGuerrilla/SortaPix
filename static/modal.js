@@ -31,6 +31,7 @@ function readTiles() {
 function showModal(id, isVideo, options = {}) {
     // Rebuilt on every open so lazily loaded tiles are included.
     readTiles();
+    restClips();
     currentGallery.currentIndex = currentGallery.tiles.findIndex(t => t.id === id);
     currentGallery.options = options;
     forgetViewer();
@@ -229,18 +230,27 @@ function renderModalContent(media, options, ready = null) {
 // few requests at a time, so those for a drive that does not answer would hold
 // up the next photo.
 function clearView(container) {
-    stopMarking();
     stopGestures();
+    stopLoading(container);
+    container.innerHTML = "";
+}
+
+function stopLoading(container) {
+    stopMarking();
     if (currentGallery.leaving) currentGallery.leaving.abort();
-    if (currentGallery.photo) currentGallery.photo.removeAttribute("src");
+    const photo = currentGallery.photo;
+    if (photo) {
+        photo.removeAttribute("src");
+        photo.remove();
+    }
     currentGallery.leaving = currentGallery.photo = null;
     const video = container.querySelector("video");
     if (video) {
         video.pause();
         video.replaceChildren();
         video.load();
+        video.remove();
     }
-    container.innerHTML = "";
 }
 
 function showPreview(container, media, ready = null) {
@@ -275,19 +285,14 @@ function sayWhenSlow(signal, endings) {
     }, { signal }));
 }
 
-function prevMedia(ready = null) {
-    if (currentGallery.currentIndex > 0) {
-        currentGallery.currentIndex--;
-        renderModalContent(currentGallery.tiles[currentGallery.currentIndex], currentGallery.options, ready);
-    }
+function goToTile(index, ready = null) {
+    if (!currentGallery.tiles[index]) return;
+    currentGallery.currentIndex = index;
+    renderModalContent(currentGallery.tiles[index], currentGallery.options, ready);
 }
 
-function nextMedia(ready = null) {
-    if (currentGallery.currentIndex < currentGallery.tiles.length - 1) {
-        currentGallery.currentIndex++;
-        renderModalContent(currentGallery.tiles[currentGallery.currentIndex], currentGallery.options, ready);
-    }
-}
+const prevMedia = () => goToTile(currentGallery.currentIndex - 1);
+const nextMedia = () => goToTile(currentGallery.currentIndex + 1);
 
 // The folded members of the current tile's stack, or null.
 function currentStack() {
@@ -593,16 +598,13 @@ async function showFileDetails(media, rows, signal, leaveOut, addExif) {
 function showUnavailable(media, text) {
     const view = document.getElementById("media-view");
     if (!currentGallery.shown || currentGallery.shown.id !== media.id) return;
-    const strip = view.querySelector(".stack-strip"), overlay = view.querySelector(".nav-overlay");
-    clearView(view);
+    // The rest stays: a finger may be moving it.
+    stopLoading(view);
     // Changing a tag asks for the details again.
     currentGallery.leaving = new AbortController();
-    const stage = document.createElement("div");
-    stage.className = "media-stage";
-    view.appendChild(stage);
-    if (overlay) view.appendChild(overlay);
-    showPreview(stage, media);
-    if (strip) view.appendChild(strip);
+    const stage = view.querySelector(".media-stage:not(.beside)");
+    stage.querySelectorAll(".face-box").forEach(box => box.remove());
+    if (!stage.querySelector(".media-preview")) showPreview(stage, media);
     showNote(text);
 }
 

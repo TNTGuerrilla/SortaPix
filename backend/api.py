@@ -1635,27 +1635,35 @@ def get_preview(id: int):
 
 # Videos that no clip can be made of, by content.
 _without_clip = set()
+# How long a page waits for one. It is made in any case, for the next time.
+CLIP_PATIENCE_SEC = 20
 
 
 @app.get("/video_clip")
-def get_clip(id: int):
+async def get_clip(id: int):
     """A few seconds of a video for the gallery, made when first asked for."""
-    photo = photos.find(id)
+    photo = await asyncio.to_thread(photos.find, id)
     if photo is None or not photo.video:
         raise _no_file(None)
     content = photo.fingerprint if not photo.changed else None
     if content is None or not os.path.exists(previews.clip_location(content)):
-        path = _file_of(photo)
-        if path is None:
-            raise _no_file(photo)
-        try:
-            content = fingerprint(path)
-        except OSError as e:
-            print(f"[PREVIEW] Could not read {path}: {e}")
-            raise _no_file(None)
-        if content not in _without_clip and not os.path.exists(previews.clip_location(content)) \
-                and previews.make_clip(path, content) is None:
-            _without_clip.add(content)
+        if content not in _without_clip:
+            _photo, path = await _ask_drive(id, _file_of)
+            try:
+                content = await asyncio.wait_for(scanner.in_own_thread(_make_clip, path), CLIP_PATIENCE_SEC)
+            except (OSError, asyncio.TimeoutError) as e:
+                if not isinstance(e, BlockingIOError):
+                    print(f"[PREVIEW] No clip of {path} yet: {e or 'it takes long'}")
+                return JSONResponse({"error": "There is no clip of this video yet."}, status_code=503)
         if content in _without_clip:
             return JSONResponse({"error": "This video could not be opened."}, status_code=404)
     return CheckedFile(previews.clip_location(content))
+
+
+def _make_clip(path):
+    """What is in the video at path, once its clip was made or cannot be."""
+    content = fingerprint(path)
+    if content not in _without_clip and not os.path.exists(previews.clip_location(content)) \
+            and previews.make_clip(path, content) is None:
+        _without_clip.add(content)
+    return content

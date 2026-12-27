@@ -73,7 +73,7 @@
             stage.className = "media-stage beside";
             const preview = showPreview(stage, media);
             view.appendChild(stage);
-            beside[step] = { stage, preview };
+            beside[step] = { stage, preview, id: media.id };
         });
     }
 
@@ -100,10 +100,14 @@
         const { shown } = currentGallery;
         slideTo(stage, goes ? -step * (view.clientWidth + GAP) : 0, true);
         const then = () => {
-            // Closed, or another photo was opened, meanwhile.
-            if (goes && currentGallery.shown === shown) (step > 0 ? nextMedia : prevMedia)(chosen.preview);
-            else Object.values(beside).forEach(({ stage: other }) => other.remove());
+            Object.values(beside).forEach(({ stage: other }) => other.remove());
             beside = {};
+            // Closed, or another photo was opened, meanwhile.
+            if (!goes || currentGallery.shown !== shown) return;
+            // Something that was hidden or deleted can have moved the others.
+            const at = findTile(chosen.id, currentGallery.currentIndex + step);
+            if (at >= 0) goToTile(at, chosen.preview);
+            else put(stage, PLAIN, true);
         };
         ending = { then, timer: setTimeout(finishSlide, calm() ? 0 : SLIDE_MS) };
     }
@@ -146,7 +150,7 @@
     window.visualViewport?.addEventListener("resize", () => view.classList.toggle("zoomed", pageIsZoomed()));
 
     function isForPhoto(event) {
-        if (!currentGallery.shown || currentCropper || pageIsZoomed()) return false;
+        if (!currentGallery.shown || currentCropper || pageIsZoomed() || document.fullscreenElement) return false;
         if (document.querySelector(".dropdown:not(.hidden)")) return false;
         const { target, touches } = event;
         if (target.closest(".stack-strip, #selection-controls")) return false;
@@ -175,7 +179,7 @@
 
     // What a finger does is clear once it has moved a little.
     function decide(x, y) {
-        if (grip.does === "tap again") return "zoom";
+        if (grip.does === "tap again" && Math.abs(y) > Math.abs(x)) return "zoom";
         if (grip.place.size > 1) return "pan";
         if (Math.abs(x) > Math.abs(y)) {
             bringNeighbours();
@@ -287,6 +291,7 @@
         if (!finger) return;
         const at = pointOf(finger), y = at.y - grip.began.y;
         if (grip.does === "pull") {
+            if (Math.hypot(at.x - grip.began.x, y) < 4) return; // a tap
             // Up is for the browser: it scrolls what is in the tray.
             if (y <= 0 || Math.abs(at.x - grip.began.x) > y || !event.cancelable) {
                 grip = null;
