@@ -109,7 +109,14 @@ def bottom_bar(html):
 
 
 def more(html):
-    return html[html.index('id="more-sheet"'):html.index("<!-- Media Viewer")]
+    return inside(html, 'id="more-sheet"', "nav")
+
+
+@pytest.mark.parametrize("address", FRAMED)
+def test_every_page_says_what_is_in_the_library(visitor, address):  # noqa: F811
+    page = visitor().get(address).text
+    assert "data-status" in side_bar(page) and "data-status" in more(page) and page.count("data-status") == 3
+    assert page.index("/static/amounts.js") < page.index("/static/info.js") < page.index("/static/progress.js")
 
 
 @pytest.mark.parametrize("address", FRAMED)
