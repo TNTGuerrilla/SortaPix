@@ -8,6 +8,10 @@
                     {% endif %}<span class="nav-label">{{ label }}</span>
                 </a>
 {%- endmacro -%}
+{#- What the library has, or how far a scan is, see static/progress.js. -#}
+{% macro status() -%}
+<span class="status-title"></span><span class="status-bar" hidden><i></i></span><span class="status-lines"></span>
+{%- endmacro -%}
 <!DOCTYPE html>
 <html lang="en">
 
@@ -72,6 +76,7 @@
                 {{ page_link("/folders", "folder", "Folders") }}
                 {% if not user %}{{ page_link("/settings", "settings", "Settings") }}{% endif %}
             </nav>
+            <button class="status" type="button" data-status aria-expanded="false" aria-controls="status-sheet">{{ status() }}</button>
         </aside>
 
         <!-- Main Content -->
@@ -120,6 +125,8 @@
                     <span class="loader hidden">Loading...</span>
                 </div>
             </div>
+            <!-- On a phone, while photos are added -->
+            <button id="status-strip" class="status" type="button" data-status aria-expanded="false" aria-controls="status-sheet" hidden>{{ status() }}</button>
         </main>
 
         <!-- On a phone, in place of the sidebar -->
@@ -136,6 +143,7 @@
 
     <div id="more-sheet" hidden>
         <nav class="sheet" aria-label="More">
+            <button class="status" type="button" data-status aria-expanded="false" aria-controls="status-sheet">{{ status() }}</button>
             {{ page_link("/map", "map", "Map") }}
             {{ page_link("/places", "place", "Places") }}
             {{ page_link("/custom_tags", "sell", "Custom Tags") }}
@@ -148,6 +156,15 @@
                 <span class="nav-label">Detect New Media</span>
             </button>
         </nav>
+    </div>
+
+    <div id="status-sheet" hidden>
+        <section class="sheet" aria-labelledby="status-heading">
+            <h2 id="status-heading"></h2>
+            <p id="status-total"></p>
+            <ul id="status-list"></ul>
+            <a href="/folders" class="folders-button">Folders</a>
+        </section>
     </div>
 
     <!-- Media Viewer Modal (Global) -->
@@ -219,6 +236,7 @@
     <script src="/static/back.js?v={{ files_version() }}"></script>
     <script>const MAP_PARTS = ["/static/maplibre-gl.css?v={{ files_version() }}", "/static/maplibre-gl.js?v={{ files_version() }}"];</script>
     <script src="/static/ground.js?v={{ files_version() }}"></script>
+    <script src="/static/amounts.js?v={{ files_version() }}"></script>
     <script src="/static/info.js?v={{ files_version() }}"></script>
     <script src="/static/stack.js?v={{ files_version() }}"></script>
     <script src="/static/modal.js?v={{ files_version() }}"></script>
@@ -473,6 +491,7 @@
             toastTimer = setTimeout(() => { bar.className = ""; }, button ? 8000 : 3000);
         }
     </script>
+    {% if not bare %}<script src="/static/progress.js?v={{ files_version() }}"></script>{% endif %}
 </body>
 
 </html>

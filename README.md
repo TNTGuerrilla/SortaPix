@@ -32,6 +32,8 @@ The web interface allows users to upload, search, organize, and manage media fil
 
 - Media scanning (automatically every hour, or manually via button)
 
+- Shows how many photos and videos there are and how large they are, for the library and for each folder, and how long a scan still takes
+
 - Drag-and-drop uploads of single files or whole folders
 
 - Real-time updates via WebSockets (Allows you to see new media appear without refreshing)
@@ -195,8 +197,9 @@ Until you finish these steps, SortaPix opens on no other device, so that nobody 
 
 SortaPix does not move, rename, change or delete the photos and videos in your folders. It only remembers where they are, and what it found out about them. There are two exceptions: it adds the files you upload, and a user you allow it can [delete files](#deleting-files).
 
-- **Add Folder** works for folders on this computer, a USB drive, or a NAS or other computer (`\\NAS\Photos`, or its drive letter). SortaPix first shows its subfolders, all ticked, so that you can untick the ones you do not want. Nothing is added before you press "Add". Keep the other computer on, or its photos cannot be opened. From another device, adding a folder needs the [login](#users) to be on, since anyone on your network could look into any folder of your computer otherwise.
+- **Add Folder** works for folders on this computer, a USB drive, or a NAS or other computer (`\\NAS\Photos`, or its drive letter). SortaPix first shows its subfolders, all ticked, so that you can untick the ones you do not want. Beside each one it says how many photos and videos are in it, and how large they are. Nothing is added before you press "Add". Keep the other computer on, or its photos cannot be opened. From another device, adding a folder needs the [login](#users) to be on, since anyone on your network could look into any folder of your computer otherwise.
 - **The checkboxes** say what is included. Unticking a subfolder hides its photos, and ticking it brings them back. To include only some subfolders, untick the folder itself, then tick those.
+- **How far it is:** the button at the bottom of the menu shows how many files are done and about how long the rest takes. Press it to see each folder. On a phone it appears above the bottom menu while photos are added. Photos are added while SortaPix still counts the rest, and you can use everything meanwhile. When there is nothing to add, the button shows what is in your library (on a phone, look under "More").
 - **Rescan** looks for new, changed and missing files in the chosen folder. All folders are scanned every hour, too.
 - **Use for uploads** sends new uploads to the chosen folder. Until you choose one, they go to a folder named "SortaPix" in your Pictures, or in your home folder if OneDrive copies your Pictures to the cloud.
 - **Remove** takes a folder off the list and hides its photos. Adding it again brings them back.

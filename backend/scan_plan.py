@@ -273,12 +273,12 @@ class Plan:
                 "left": left if counted and to_do.items and self._speed.is_known else None}
 
     def _describe(self, folder):
-        working = {folder.part_name(file) for file in folder.working.values()}
         done, active, waiting = [], [], []
         for name, (its_to_do, its_done) in folder.parts.items():
             if not its_to_do.items and not its_done.items:
                 continue  # it was left out
-            state = "done" if not its_to_do.items else "adding" if name in working or its_done.items else "waiting"
+            # Several files are analyzed at once, so some of later parts are too.
+            state = "done" if not its_to_do.items else "waiting" if active and not its_done.items else "adding"
             {"done": done, "adding": active, "waiting": waiting}[state].append(
                 {"name": name, "state": state, **self._numbers(its_to_do, its_done, folder.counted)})
         active, waiting = active[:SHOWN_ACTIVE], active[SHOWN_ACTIVE:] + waiting

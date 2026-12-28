@@ -30,8 +30,13 @@ function visibleRows() {
 
 function countText(item) {
     if (!item.included && !item.mixed) return "not included";
-    return `${item.photos.toLocaleString()} ${item.photos === 1 ? "item" : "items"}`;
+    // What the scan still has to add belongs to it already.
+    const all = item.photos + item.waiting, size = item.size + item.waiting_size;
+    return item.waiting ? `${item.photos.toLocaleString()} of ${amountInWords(all, size)}` : amountInWords(all, size);
 }
+
+// For a folder that has some in it, and more in its subfolders.
+const directText = (direct, all) => direct && direct < all ? `${direct.toLocaleString()} of them directly in this folder` : "";
 
 function statusText(folder) {
     if (folder.scanning) return "being scanned";
@@ -58,6 +63,12 @@ function notes(folder) {
         found.push("This folder is on another computer. Keep that computer on, or its photos cannot be opened.");
     }
     return found;
+}
+
+function countOf(text, below) {
+    const count = element("span", "folder-count", text);
+    if (below) count.append(element("small", "", below));
+    return count;
 }
 
 // A row with its arrow, checkbox and name. `on` has what they do.
@@ -109,7 +120,7 @@ function buildRow({ item, folder, depth }) {
     });
     row.classList.toggle("selected", item.address === selected);
     name.setAttribute("aria-pressed", item.address === selected);
-    line.append(element("span", "folder-count", countText(item)));
+    line.append(countOf(countText(item), item.waiting ? "" : directText(item.direct, item.photos)));
     if (item === folder) line.append(element("span", "folder-status", statusText(folder)));
 
     if (item === folder) {
@@ -248,7 +259,9 @@ async function add(address, choices = []) {
 const newPanel = document.getElementById("new-folder");
 const newList = document.getElementById("new-folder-list");
 const newAdd = document.getElementById("new-folder-add");
-let adding = null;  // { top, choices }: the folder with its subfolders, and what was clicked, in that order
+const newTotal = document.getElementById("new-folder-total");
+let adding = null;  // { top, choices, counts, chosen }: the folder with its subfolders, what was clicked, in that order, and what is counted
+let countTimer = null;
 
 function lookInto(address, path = null) {
     return postJson("/api/folders/look", { address, path });
@@ -263,12 +276,54 @@ function setAll(item, included) {
     (item.inside || []).forEach(one => setAll(one, included));
 }
 
+// Every row of the new folder that is visible now.
+function visibleNew(item = adding.top) {
+    return [item, ...(item.open ? item.inside.flatMap(visibleNew) : [])];
+}
+
+// Ask how much is in what is visible, until all of it is counted. The numbers
+// come from the lists of files, while the folder is looked through.
+async function countNew() {
+    clearTimeout(countTimer);
+    const mine = adding;
+    if (!mine) return;
+    const asked = mine.asked = {};
+    let found = null;
+    try {
+        const res = await fetch("/api/folders/count", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ address: mine.top.address, paths: visibleNew().map(item => item.address), choices: mine.choices })
+        });
+        if (res.ok) found = await res.json();
+    } catch (error) {
+        console.error("The folder could not be counted:", error);
+    }
+    // Something was clicked meanwhile, which has asked again.
+    if (adding !== mine || mine.asked !== asked) return;
+    if (found) {
+        mine.counts = { ...mine.counts, ...found.folders };
+        mine.chosen = found.chosen;
+        renderNew();
+    }
+    const all = found && Object.values(found.folders).every(one => one.counted) && (!found.chosen || found.chosen.counted);
+    if (!all) countTimer = setTimeout(countNew, found ? 700 : 5000);
+}
+
+function newCount(item) {
+    const count = adding.counts[item.address];
+    if (!count) return countOf("", "");
+    const online = count.only_online ? `${itemsInWords(count.only_online)} only in the cloud` : "";
+    if (!count.counted) return countOf(count.items ? `${amountInWords(count.items, count.size)} so far` : "counting", "");
+    return countOf(amountInWords(count.items, count.size), online || directText(count.direct, count.items));
+}
+
 function renderNew() {
     const rows = [];
     const visit = (item, depth) => {
-        const { row } = buildLine({ ...item, mixed: isMixed(item) }, depth, Boolean(item.open), {
+        const { row, line } = buildLine({ ...item, mixed: isMixed(item) }, depth, Boolean(item.open), {
             open: () => openNew(item), tick: () => tickNew(item), name: () => tickNew(item)
         });
+        line.append(newCount(item));
         if (item.open && !item.inside.length) row.append(element("p", "folder-note", "It has no subfolders."));
         rows.push(row);
         if (item.open) item.inside.forEach(one => visit(one, depth + 1));
@@ -276,6 +331,9 @@ function renderNew() {
     visit(adding.top, 0);
     fill(newList, rows);
     newAdd.disabled = !adding.top.included && !isMixed(adding.top);
+    const { chosen } = adding;
+    newTotal.hidden = !chosen || !chosen.items && !chosen.counted;
+    if (chosen) newTotal.textContent = `Will be added: ${amountInWords(chosen.items, chosen.size)}${chosen.counted ? "" : " so far"}`;
 }
 
 function tickNew(item) {
@@ -283,6 +341,7 @@ function tickNew(item) {
     setAll(item, included);
     adding.choices.push({ path: item.address, included });
     renderNew();
+    countNew();
 }
 
 async function openNew(item) {
@@ -296,6 +355,7 @@ async function openNew(item) {
     }
     item.open = !item.open;
     renderNew();
+    countNew();
 }
 
 async function confirmFolder(address) {
@@ -307,7 +367,7 @@ async function confirmFolder(address) {
         showToast("This folder is on the list already.");
         return;
     }
-    adding = { choices: [], top: {
+    adding = { choices: [], counts: {}, chosen: null, top: {
         address: found.address, name: found.address, included: found.included, mixed: found.mixed,
         has_subfolders: found.subfolders.length > 0, open: found.subfolders.length > 0, inside: found.subfolders
     } };
@@ -319,11 +379,13 @@ async function confirmFolder(address) {
     part.textContent = `This folder is part of ${found.part_of}, which is on the list. It will be included there.`;
     newPanel.hidden = false;
     renderNew();
+    countNew();
     newPanel.scrollIntoView({ block: "nearest" });
     document.getElementById("new-folder-title").focus();
 }
 
 function stopAdding() {
+    clearTimeout(countTimer);
     adding = null;
     newPanel.hidden = true;
 }

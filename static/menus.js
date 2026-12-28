@@ -1,27 +1,34 @@
-// static/menus.js: menus that open from a button and close again.
-function setUpMenu(button, menu) {
-    if (!button || !menu) return;
-    let forget = () => {};
+// static/menus.js: menus that open from a button, or one of several, and close
+// again. `opened` is called each time it opens.
+function setUpMenu(buttons, menu, opened = () => {}) {
+    buttons = [buttons].flat().filter(Boolean);
+    if (!buttons.length || !menu) return;
+    let forget = () => {}, pressed = buttons[0];
+    const onButton = target => buttons.some(button => button.contains(target));
     const isOpen = () => !menu.hidden;
     const set = open => {
         if (open === isOpen()) return;
         menu.hidden = !open;
-        button.setAttribute("aria-expanded", String(open));
+        buttons.forEach(button => button.setAttribute("aria-expanded", String(open)));
         if (open) forget = backCloses(() => set(false));
         else forget();
+        if (open) opened();
     };
 
-    button.addEventListener("click", () => set(!isOpen()));
+    buttons.forEach(button => button.addEventListener("click", () => {
+        pressed = button;
+        set(!isOpen());
+    }));
     document.addEventListener("click", event => {
         // The dark part around a sheet is the menu itself.
         const outside = !menu.contains(event.target) || event.target === menu;
-        if (isOpen() && outside && !button.contains(event.target)) set(false);
+        if (isOpen() && outside && !onButton(event.target)) set(false);
     }, true);
     menu.addEventListener("focusout", event => {
-        if (event.relatedTarget && !menu.contains(event.relatedTarget) && event.relatedTarget !== button) set(false);
+        if (event.relatedTarget && !menu.contains(event.relatedTarget) && !onButton(event.relatedTarget)) set(false);
     });
     menu.addEventListener("click", event => {
-        if (event.target.closest("[data-scan]")) set(false);
+        if (event.target.closest("[data-scan], [data-status]")) set(false);
     });
     // Back can bring the page again as it was left.
     window.addEventListener("pagehide", () => set(false));
@@ -30,7 +37,7 @@ function setUpMenu(button, menu) {
         if (!isOpen() || event.key !== "Escape") return;
         event.stopImmediatePropagation(); // one Escape closes one thing
         set(false);
-        button.focus();
+        pressed.focus();
     }, true);
 }
 

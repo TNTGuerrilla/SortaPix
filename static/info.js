@@ -56,11 +56,6 @@ const dateInWords = date => [
     date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
 ];
 
-function sizeInWords(bytes) {
-    return bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB`
-        : bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
-
 // What the camera was, and how it was set, each as one line.
 function cameraInWords(exif) {
     const text = value => typeof value === "string" ? value.replace(/\0/g, "").trim() : "";
