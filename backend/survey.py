@@ -37,7 +37,7 @@ class Survey:
 
 
 @dataclass
-class _File:
+class File:
     path: str
     size: int
     date: int
@@ -109,28 +109,42 @@ def _entries(place, wanted):
                 yield entry, is_folder, facts
 
 
-def walk(top, rules):
-    """(files, folders that could not be read) of everything included under top."""
-    files, unreadable, own = [], [], _own_folders()
+def contents(top, takes_files=lambda folder: True, enters=lambda folder: True):
+    """(folder, its photos and videos, its subfolders) for `top` and everything
+    in it that a scan does not skip. The files are None for a folder that
+    cannot be read. Only reads the listings."""
+    own = _own_folders()
     if own.intersection(folders.and_above(folders.key(top))) or folders.TRASH in os.fspath(top).split(os.sep):
-        return files, unreadable
+        return
     waiting = [top]
     while waiting:
         place = waiting.pop()
-        found, inside, included = [], [], rules.included(place)
+        files, inside, takes = [], [], takes_files(place)
         try:
-            for entry, is_folder, facts in _entries(place, lambda name: included and is_supported_media(name)):
+            for entry, is_folder, facts in _entries(place, lambda name: takes and is_supported_media(name)):
                 if not is_folder:
                     online_only = bool(getattr(facts, "st_file_attributes", 0) & ONLY_ONLINE)
-                    found.append(_File(entry.path, facts.st_size, facts.st_mtime_ns, online_only))
-                elif folders.key(entry.path) not in own and rules.any_included_under(entry.path):
+                    files.append(File(entry.path, facts.st_size, facts.st_mtime_ns, online_only))
+                elif folders.key(entry.path) not in own and enters(entry.path):
                     inside.append(entry.path)
         except OSError as e:
             print(f"[SCAN] Could not read {place}: {e}")
-            unreadable.append(place)
+            yield place, None, []
             continue
-        files += sorted(found, key=lambda file: file.path)
+        yield place, sorted(files, key=lambda file: file.path), inside
         waiting += sorted(inside, reverse=True)
+
+
+def walk(top, rules, step=lambda files: None):
+    """(files, folders that could not be read) of everything included under
+    top. Calls `step` with the files of each folder on the way."""
+    files, unreadable = [], []
+    for place, found, _inside in contents(top, rules.included, rules.any_included_under):
+        if found is None:
+            unreadable.append(place)
+        else:
+            files += found
+            step(found)
     return files, unreadable
 
 
@@ -310,9 +324,19 @@ def classify(files, unreadable, rows, step=lambda: None):
     return places
 
 
-def survey(folder, start=None):
+def _known_sizes():
+    conn = db._connect()
+    try:
+        return {row[0] for row in conn.execute("SELECT DISTINCT Size FROM Media")}
+    finally:
+        conn.close()
+
+
+def survey(folder, start=None, found=lambda files, changed=False: None):
     """Compare a listed folder with the library, or only the part below
-    `start`, and store what does not need an analysis."""
+    `start`, and store what does not need an analysis. `found` is called with
+    the files that do. That starts during the walk, with those that cannot be
+    a photo that was moved. A file may be told twice."""
     top = os.fspath(start) if start else folder.path
     if not folders.opens(folder.path):
         folders.set_state(folder.id, folders.AWAY)
@@ -325,7 +349,10 @@ def survey(folder, start=None):
     # Before the walk, so that a photo stored meanwhile is not taken for missing.
     inside = find_rows(*folders.under(top))
     rules = folders.rules()
-    files, unreadable = walk(top, rules)
+    places, sizes = {folders.key(row.path) for row in inside}, _known_sizes()
+    files, unreadable = walk(top, rules, lambda some: found([
+        file for file in some
+        if not file.online_only and file.size not in sizes and folders.key(file.path) not in places]))
 
     # A connection can fail at any moment. What was read before that is right,
     # but what was not found proves nothing.
@@ -342,9 +369,11 @@ def survey(folder, start=None):
     # One in a folder that is not ticked was not looked for.
     gone = [row for row in at_place.gone if not row.excluded]
     known = {row.id for row in inside if not row.excluded}
+    # Among them the photos that were added during the walk.
+    there = {folders.key(file.path) for file in files}
     reachable = {}
     lost = gone + [row for rows in _rows_by_size({file.size for file in unknown}).values() for row in rows
-                   if row.id not in known and _is_gone(row, rules, reachable)]
+                   if row.id not in known and folders.key(row.path) not in there and _is_gone(row, rules, reachable)]
     # A new file is read only if it may be one of those that lost their place.
     # Many can have the same size, as some cameras round it.
     sizes = {row.size for row in [*lost, *(row for _file, _content, row in differs)]}
@@ -363,6 +392,8 @@ def survey(folder, start=None):
     at = {file.path: file for file in files}
     _store(folder, started, top == folder.path, [(at[path], row) for path, row in moved.items()], missing, back, dates,
            changed, [row for row in same if row.changed], result.online_only)
+    found([at[path] for path in result.new])
+    found([file for file, _row in changed], changed=True)
     return result
 
 

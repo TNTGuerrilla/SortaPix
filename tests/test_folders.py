@@ -88,7 +88,7 @@ def test_similar_names_do_not_mix(tmp_path):
     assert shown(camera, camera2, inside) == [True, True, False]
     assert folders.folder_for(tmp_path / "Camera/a.jpg").path == str(tmp_path / "Camera")
     assert folders.counts([tmp_path / "Camera", tmp_path / "Cam"]) == {
-        str(tmp_path / "Camera"): 1, str(tmp_path / "Cam"): 0}
+        str(tmp_path / "Camera"): (1, 1, 1), str(tmp_path / "Cam"): (0, 0, 0)}
 
 
 @pytest.mark.parametrize("name", ["100% _real_", "it's [new]", "東京", "a^b"])

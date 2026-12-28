@@ -5,8 +5,8 @@ import threading
 
 import pytest
 
+from backend import counting, host_link
 from backend import folders as page
-from backend import host_link
 from database import db, folders
 
 CANNOT_OPEN = "SortaPix cannot open this folder. Check the address, and that the computer it is on is turned on."
@@ -61,13 +61,12 @@ def choose(client, path, included):
 
 
 def test_the_list_says_what_there_is_to_know(client, photo_library, folder, monkeypatch):
-    photo_library.add("a.jpg")
-    photo_library.add("sub/b.jpg")
+    size = sum(photo_library.row(photo_library.add(name))["Size"] for name in ("a.jpg", "sub/b.jpg"))
     monkeypatch.setattr(folders, "on_network", lambda path: True)
-    monkeypatch.setattr(page.scanner, "now_scanning", lambda: folder.id)
+    monkeypatch.setattr(page.scanner, "_surveying", [(folder.id, None)])
     [listed] = overview(client)["folders"]
     assert listed == {"id": folder.id, "address": folder.path, "name": folder.path, "network": True, "state": "ready",
-                      "scanning": True, "photos": 2, "scanned": None, "only_online": 0, "uploads": None, "included": True,
+                      "scanning": True, "photos": 2, "direct": 1, "size": size, "waiting": 0, "waiting_size": 0, "scanned": None, "only_online": 0, "uploads": None, "included": True,
                       "mixed": False, "has_subfolders": True}
     assert overview(client)["uploads_to"] == folders.default_uploads()
 
@@ -151,7 +150,7 @@ def test_without_a_login_only_this_computer_names_new_places(client, elsewhere, 
     it sign in to a computer of theirs, otherwise."""
     monkeypatch.setattr(folders, "opens", lambda path: pytest.fail("looked at it"))
     place = {"address": str(tmp_path)}
-    for url in ("/api/folders", "/api/folders/look", f"/api/folders/{folder.id}/compare"):
+    for url in ("/api/folders", "/api/folders/look", "/api/folders/count", f"/api/folders/{folder.id}/compare"):
         response = elsewhere.post(url, json=place)
         assert response.status_code == 403 and "turn on the login" in response.json()["error"]
     assert len(folders.listed()) == 1 and scans == []
@@ -187,6 +186,55 @@ def test_the_subfolders_are_shown_before_a_folder_is_added(client, scans, new):
     assert looked_at(client, new) == {"a": (True, False, True), "b": (True, False, False)}
     assert looked_at(client, new, new / "a") == {"deeper": (True, False, False)}
     assert len(folders.known()) == 1 and scans == [], "nothing has been added yet"
+
+
+def test_the_numbers_come_while_someone_chooses(client, scans, photo_library, new):
+    sizes = {}
+    for name in ("top.jpg", "a/one.jpg", "a/deeper/two.jpg", "b/three.jpg"):
+        (new / name).write_bytes(photo_library.write(name).read_bytes())
+        sizes[name] = (new / name).stat().st_size
+    look(client, new)
+
+    def ask(*choices, address=new):
+        response = client.post("/api/folders/count", json={
+            "address": str(address), "paths": [str(new), str(new / "a")],
+            "choices": [{"path": str(new / way), "included": included} for way, included in choices]})
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    counting.running(str(new))._thread.join(10)
+    now = ask()
+    assert now["folders"][str(new)] == {"items": 4, "size": sum(sizes.values()), "only_online": 0, "direct": 1, "counted": True}
+    assert now["folders"][str(new / "a")]["items"] == 2
+    assert now["chosen"] == {"items": 4, "size": sum(sizes.values()), "counted": True}
+    assert ask(("a", False), ("a/deeper", True))["chosen"]["items"] == 3
+    assert ask(("../photos", False))["chosen"] is None
+    counting.stop(str(new))
+    assert ask()["chosen"] is not None and counting.running(str(new)), "it counts again"
+    assert len(folders.known()) == 1 and scans == []
+
+    client.post("/api/folders", json={"address": str(new)})
+    assert counting.running(str(new)) is None, "the scan counts now"
+
+
+def test_a_folder_that_is_not_there_is_not_counted(client, tmp_path):
+    for address in (tmp_path / "nowhere", "", "photos"):
+        assert client.post("/api/folders/count", json={"address": str(address)}).status_code == 400
+
+
+def test_a_scan_forgets_what_is_unticked_or_removed(client, scans, photo_library, folder, monkeypatch):
+    forgotten = []
+    monkeypatch.setattr(page.scanner, "leave_out", forgotten.append)
+    (photo_library.folder / "sub").mkdir()
+    choose(client, photo_library.folder / "sub", False)
+    choose(client, photo_library.folder / "sub", True)
+    folders.use_for_uploads(folder.id)
+    choose(client, folder.path, False)
+    client.post(f"/api/folders/{folder.id}/remove")
+    assert forgotten == [str(photo_library.folder / "sub")], "uploads go there, so it stays"
+    monkeypatch.setattr(folders, "remove", lambda number: None)
+    client.post(f"/api/folders/{folder.id}/remove")
+    assert len(forgotten) == 1
 
 
 def test_what_is_unticked_before_adding_is_never_looked_at(client, scans, photo_library, new, monkeypatch):
@@ -270,8 +318,9 @@ def test_subfolders_are_listed_one_level_at_a_time(client, photo_library, folder
     photo_library.add("photo.jpg")
     found = inside(client, folder.path)
     assert list(found) == ["A", "b", "c"]
-    assert found["b"] == {"address": str(photo_library.folder / "b"), "name": "b", "photos": 2, "included": True,
-                          "mixed": False, "has_subfolders": True}
+    size = sum((photo_library.folder / "b" / "deeper" / name).stat().st_size for name in ("a.jpg", "b.jpg"))
+    assert found["b"] == {"address": str(photo_library.folder / "b"), "name": "b", "photos": 2, "direct": 0, "size": size,
+                          "waiting": 0, "waiting_size": 0, "included": True, "mixed": False, "has_subfolders": True}
     assert not found["A"]["has_subfolders"]
     assert list(inside(client, found["b"]["address"])) == ["deeper"]
 

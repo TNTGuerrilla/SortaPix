@@ -19,6 +19,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+from analyzer.media_frames import is_video_path
 from database import db
 
 READY, AWAY, EMPTY = "ready", "away", "empty"
@@ -289,26 +290,30 @@ def add(address, chosen=()):
     ticked means that it lies in a folder that is listed already, and was
     ticked there. Raises ValueError for a checkbox outside the folder, and
     UploadsHere."""
+    with changing() as conn:
+        return _add_with(conn, address, chosen)
+
+
+def rules_after_adding(address, chosen=()):
+    """The rules as they would be after add(). Adds nothing."""
+    conn = db._connect()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        _add_with(conn, address, chosen)
+        return _rules(conn)
+    finally:
+        conn.close()  # which undoes it
+
+
+def _add_with(conn, address, chosen):
     path = clean(address)
     chosen = [(clean(place), included) for place, included in chosen]
     if any(key(path) not in and_above(key(place)) for place, _included in chosen):
         raise ValueError("a checkbox outside the folder")
-    with changing() as conn:
-        added = _add(conn, path)
-        for place, included in chosen:
-            _choose(conn, place, included)
-        return added
-
-
-def rules_after_adding(address):
-    """The rules as they would be with a folder on the list. Adds nothing."""
-    conn = db._connect()
-    try:
-        conn.execute("BEGIN IMMEDIATE")
-        _add(conn, clean(address))
-        return _rules(conn)
-    finally:
-        conn.close()  # which undoes it
+    added = _add(conn, path)
+    for place, included in chosen:
+        _choose(conn, place, included)
+    return added
 
 
 def _add(conn, path):
@@ -633,16 +638,36 @@ def known_subfolders(path):
     return [(start + name, deeper) for name, deeper in sorted(names.values(), key=lambda one: one[0].casefold())]
 
 
+_IN_LIBRARY = f"Excluded = 0 AND Missing_Since IS NULL AND {_NOT_DELETED}"
+
+
 def counts(paths):
-    """{path: how many photos in it are in the library}"""
+    """{path: (how many photos and videos in it are in the library, how large
+    they are in bytes, how many of them are directly in it)}"""
     conn = db._connect()
     try:
         found = {}
         for path in map(os.fspath, paths):
             sql, values = under(path)
             found[path] = conn.execute(
-                f"SELECT COUNT(*) FROM Media WHERE {sql} AND Excluded = 0 AND Missing_Since IS NULL AND {_NOT_DELETED}",
-                values).fetchone()[0]
+                f"SELECT COUNT(*), COALESCE(SUM(Size), 0), COALESCE(SUM(instr(substr(Path, ?), ?) = 0), 0) "
+                f"FROM Media WHERE {sql} AND {_IN_LIBRARY}", (len(values[0]) + 1, os.sep, *values)).fetchone()
+        return found
+    finally:
+        conn.close()
+
+
+def library_totals():
+    """{"photos", "videos", "size"} for everything in the library."""
+    conn = db._connect()
+    try:
+        # One group for each ending, since only few of them are videos.
+        conn.create_function("ending", 1, lambda path: os.path.splitext(path)[1].lower(), deterministic=True)
+        found = {"photos": 0, "videos": 0, "size": 0}
+        for ending, number, size in conn.execute(
+                f"SELECT ending(Path), COUNT(*), SUM(Size) FROM Media WHERE {_IN_LIBRARY} GROUP BY 1"):
+            found["videos" if is_video_path(f"file{ending}") else "photos"] += number
+            found["size"] += size
         return found
     finally:
         conn.close()

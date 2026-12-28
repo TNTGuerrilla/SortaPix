@@ -190,7 +190,7 @@ def test_a_box_that_is_taken_is_left_alone(photo_library, folder):
 def test_nothing_counts_or_lists_it(photo_library, folder):
     media_id = photo_library.add("trip/a.jpg")
     trash.delete(media_id)
-    assert folders.counts([folder.path]) == {folder.path: 0}
+    assert folders.counts([folder.path]) == {folder.path: (0, 0, 0)}
     assert folders.known_subfolders(folder.path) == []
     assert erase._find() == ({}, [])
     conn = db._connect()

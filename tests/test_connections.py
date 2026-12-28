@@ -168,7 +168,7 @@ def test_an_analysis_stops_when_the_folder_goes(photo_library, folder, monkeypat
     async def announce(media_id):
         pass
 
-    assert asyncio.run(scanner._analyze_folder(folder, paths, announce))
+    assert asyncio.run(scanner._analyze_folder(folder.id, folder.path, iter(paths), announce))
     assert len(tried) == 2 and state() == "away"
     assert "not connected" in capsys.readouterr().out
 

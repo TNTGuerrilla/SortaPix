@@ -284,8 +284,8 @@ def surveys(tmp_path, monkeypatch):
     monkeypatch.setattr(models, "failure", lambda name: None)
     done = []
 
-    def survey(folder, start=None):
-        done.append((os.path.basename(folder.path), start, scanner.now_scanning()))
+    def survey(folder, start, found):
+        done.append((os.path.basename(folder.path), start, scanner.is_busy(folder.id)))
         return Survey()
 
     monkeypatch.setattr(scanner, "survey", survey)
@@ -298,8 +298,8 @@ def test_one_folder_or_a_part_of_it_can_be_scanned(surveys):
         await scanner.request_scan(surveys.ids["second"], "D:/part")
 
     asyncio.run(ask())
-    assert surveys.done == [("second", "D:/part", surveys.ids["second"])]
-    assert scanner.now_scanning() is None
+    assert surveys.done == [("second", "D:/part", True)]
+    assert not scanner.is_busy(surveys.ids["second"])
 
 
 def test_scans_run_one_after_another_and_none_twice(surveys):
@@ -309,7 +309,7 @@ def test_scans_run_one_after_another_and_none_twice(surveys):
         await scan
 
     asyncio.run(ask())
-    assert [name for name, _start, _now in surveys.done] == ["first", "second"]
+    assert [name for name, _start, _busy in surveys.done] == ["first", "second"]
 
 
 def test_a_request_during_that_scan_starts_another(surveys, monkeypatch):
@@ -338,7 +338,7 @@ def test_stopping_leaves_a_finished_scan_alone(surveys):
 
     asyncio.run(ask())
     asyncio.run(scanner.stop())
-    assert [name for name, _start, _now in surveys.done] == ["first"]
+    assert [name for name, _start, _busy in surveys.done] == ["first"]
 
 
 def test_stopping_ends_the_running_scan_and_forgets_the_rest(surveys, monkeypatch):
@@ -349,7 +349,7 @@ def test_stopping_ends_the_running_scan_and_forgets_the_rest(surveys, monkeypatc
             started.set()
             await asyncio.Event().wait()
 
-        monkeypatch.setattr(scanner, "scan_unprocessed", endless)
+        monkeypatch.setattr(scanner, "_survey", endless)
         scan = scanner.request_scan(surveys.ids["first"])
         await started.wait()
         scanner.request_scan(surveys.ids["second"])
@@ -363,14 +363,14 @@ def test_stopping_ends_the_running_scan_and_forgets_the_rest(surveys, monkeypatc
 def test_a_folder_that_cannot_be_compared_does_not_stop_the_others(surveys, monkeypatch, capsys):
     survey = scanner.survey
 
-    def fail_first(folder, start=None):
+    def fail_first(folder, *args):
         if folder.path.endswith("first"):
             raise OSError("a strange drive")
-        return survey(folder, start)
+        return survey(folder, *args)
 
     monkeypatch.setattr(scanner, "survey", fail_first)
     asyncio.run(scanner.scan_unprocessed())
-    assert [name for name, _start, _now in surveys.done] == ["second"]
+    assert [name for name, _start, _busy in surveys.done] == ["second"]
     assert "a strange drive" in capsys.readouterr().out
 
 

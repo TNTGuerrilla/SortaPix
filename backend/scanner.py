@@ -1,8 +1,11 @@
 ### backend/scanner.py
 import asyncio
+import contextlib
 import contextvars
 import datetime
 import threading
+import time
+from backend.scan_plan import Plan
 from backend.survey import look, survey
 from database import folders, viewer
 
@@ -16,9 +19,11 @@ WATCH_INTERVAL_SEC = 60
 PATIENCE_SEC = 20
 
 _requests = []  # (folder number or None for all, path to start at or None)
-_worker = None
-_folder_id = None
-_done = _total = 0  # files of the running scan that need a closer look
+_surveying = []  # the one of them that is being compared with the library
+_surveyor = None  # the task that does it
+_worker = None  # the task that analyzes what is new
+_news = None  # set when that task has something to look at
+_plan = Plan()
 _checks = {}  # folder number: the task that checks whether it is connected
 
 
@@ -45,14 +50,6 @@ async def wait_for_models():
         await asyncio.sleep(1)
 
 
-def _until_a_model_fails(paths):
-    from analyzer.registry import models
-    for path in paths:
-        if models.analysis_failure() is not None:
-            return
-        yield path
-
-
 def _analyze_files(paths):
     # Importing the analyzer takes seconds the first time, so not on the event loop.
     from analyzer.categorize import process_files
@@ -60,60 +57,78 @@ def _analyze_files(paths):
 
 
 def request_scan(folder_id=None, start=None):
-    """Scan every folder, or one, or the part of it below `start`. One scan
-    runs at a time, and what is waiting already is not added again. Call this
+    """Scan every folder, or one, or the part of it below `start`. What is
+    waiting already is not added again. Folders are compared with the library
+    one after another, and what is new in them is analyzed meanwhile. Call this
     on the event loop. Returns a task that ends when nothing is waiting."""
-    global _worker
+    global _worker, _surveyor, _news
     if (folder_id, start) not in _requests:
         _requests.append((folder_id, start))
-    if _worker is None or _worker.done():
-        # A scan works for everyone, not for the one who asked for it.
-        with viewer.seeing(None):
-            _worker = asyncio.create_task(_work())
+    # A scan works for everyone, not for the one who asked for it.
+    with viewer.seeing(None):
+        if _worker is None or _worker.done():
+            _news = asyncio.Event()
+            _worker = asyncio.create_task(_analyze_what_is_found())
+        if _surveyor is None or _surveyor.done():
+            _surveyor = asyncio.create_task(_survey_requests(_plan, _news))
     return _worker
 
 
-async def _work():
-    while _requests:
-        # Taken off first: a photo added from now on may need another scan.
-        folder_id, start = _requests.pop(0)
-        try:
-            await scan_unprocessed(folder_id, start)
-        except Exception as e:
-            print(f"[SCAN ERROR] The scan failed: {e}")
-
-
-def now_scanning():
-    """The number of the folder being scanned, or None."""
-    return _folder_id
+async def scan_unprocessed(folder_id=None, start=None):
+    """The same, until it is done."""
+    await request_scan(folder_id, start)
 
 
 def progress():
-    """How many files the running scan has analyzed, of how many. The total is
-    0 while it still looks for them. None when there is no scan."""
-    if now_scanning() is None and not _requests and (_worker is None or _worker.done()):
+    """How far the scan is, see scan_plan.py. None when there is none."""
+    if not _requests and (_worker is None or _worker.done()):
         return None
-    return {"done": _done, "total": _total}
+    return _plan.overview()
 
 
 def is_busy(folder_id):
     """Whether a folder is being scanned, or waits for it."""
-    return folder_id == now_scanning() or any(waiting in (None, folder_id) for waiting, _start in list(_requests))
+    asked = [*_requests, *_surveying]
+    return any(waiting in (None, folder_id) for waiting, _start in asked) or _plan.is_open(folder_id)
+
+
+def waiting_in(path):
+    """(number, size) of the files in a folder that the scan will add."""
+    return _plan.waiting_in(path)
+
+
+def leave_out(path):
+    """Do not analyze what is in a folder, as it is not wanted any more."""
+    _plan.leave_out(path)
 
 
 async def stop():
     """End the running scan, and forget the ones that wait."""
     _requests.clear()
-    if _worker is not None and not _worker.done():
-        _worker.cancel()
-        await asyncio.gather(_worker, return_exceptions=True)
+    running = [task for task in (_worker, _surveyor) if task is not None and not task.done()]
+    for task in running:
+        task.cancel()
+    await asyncio.gather(*running, return_exceptions=True)
 
 
-async def scan_unprocessed(folder_id=None, start=None):
-    """Compare the folders with the library, then analyze what is new or
-    changed. The first part needs no models, so photos that are gone or back
-    are noticed even while the models download or cannot be loaded."""
-    global _folder_id, _done, _total
+async def _survey_requests(plan, news):
+    """Compare folders with the library, which needs no models. So photos that
+    are gone or back are noticed even while the models download or cannot be
+    loaded."""
+    try:
+        while _requests:
+            # Taken off first: a photo added from now on may need another scan.
+            _surveying[:] = [_requests.pop(0)]
+            try:
+                await _survey(*_surveying[0], plan, news)
+            except Exception as e:
+                print(f"[SCAN ERROR] The scan failed: {e}")
+    finally:
+        _surveying.clear()
+        news.set()
+
+
+async def _survey(folder_id, start, plan, news):
     if folder_id is None:
         await asyncio.to_thread(_tidy_trash)
     listed = await asyncio.to_thread(folders.listed)
@@ -121,24 +136,45 @@ async def scan_unprocessed(folder_id=None, start=None):
         listed = [folder for folder in listed if folder.id == folder_id]
     elif not listed:
         print("[SCAN] No folder is listed yet.")
+    for folder in listed:
+        plan.begin(folder.id, folder.path)
+    loop = asyncio.get_running_loop()
+    for folder in listed:
+        def found(files, changed=False, folder_id=folder.id):
+            if files:
+                plan.add(folder_id, files, changed)
+                with contextlib.suppress(RuntimeError):  # SortaPix has ended meanwhile
+                    loop.call_soon_threadsafe(news.set)
+
+        try:
+            result = await asyncio.to_thread(survey, folder, start, found)
+            print(f"[SCAN] {folder.path}: {_summary(result)}")
+        except Exception as e:
+            print(f"[SCAN ERROR] Could not compare {folder.path} with the library: {e}")
+        finally:
+            plan.counted(folder.id)
+
+
+async def _analyze_what_is_found():
+    global _plan
+    news = _news
     try:
-        waiting = []
-        for folder in listed:
-            _folder_id = folder.id
-            try:
-                found = await asyncio.to_thread(survey, folder, start)
-            except Exception as e:
-                print(f"[SCAN ERROR] Could not compare {folder.path} with the library: {e}")
-                continue
-            print(f"[SCAN] {folder.path}: {_summary(found)}")
-            if found.new or found.changed:
-                waiting.append((folder, found.new + found.changed))
-        if waiting:
-            _total = sum(len(paths) for _folder, paths in waiting)
-            await _analyze(waiting)
+        while True:
+            news.clear()
+            folder = _plan.next_folder()
+            if folder is not None:
+                try:
+                    if not await _analyze(*folder):
+                        _plan.give_up()
+                except Exception as e:
+                    print(f"[SCAN ERROR] The scan failed: {e}")
+                    _plan.give_up()
+            elif _requests or _surveying:
+                await news.wait()
+            else:
+                return
     finally:
-        _folder_id = None
-        _done = _total = 0
+        _plan = Plan()
 
 
 def _tidy_trash(step=None):
@@ -161,37 +197,41 @@ def _summary(found):
     return ", ".join(f"{count} {name}" for name, count in counts.items() if count) or "nothing new"
 
 
-async def _analyze(waiting):
+async def _analyze(folder_id, path):
+    """Analyze what waits in a folder. False if a model has failed."""
     # Checked before the analyzer or backend.api is even imported, since those
     # imports pull in the rest of the app. Without the models that tag photos,
     # scanning anyway would mark real photos as processed with few or no tags,
     # and they would never be retried. Without the face models every file
     # would fail.
-    global _folder_id
     from analyzer.registry import models, scan_refusal_message
     await wait_for_models()
     failed = models.analysis_failure()
     if failed is not None:
         print(f"[SCAN] {scan_refusal_message(*failed)}")
-        return
+        return False
 
     # Imported here because backend.api imports this module at startup.
     from backend.api import broadcast_new_media
 
-    for folder, paths in waiting:
-        _folder_id = folder.id
-        if not await _analyze_folder(folder, paths, broadcast_new_media):
-            return
+    return await _analyze_folder(folder_id, path, _waiting_files(_plan, folder_id), broadcast_new_media)
 
 
-async def _analyze_folder(folder, paths, broadcast_new_media):
+def _waiting_files(plan, folder_id):
+    """The files that wait now. Not those that are still to be found, as the
+    analysis would keep what it has done to itself until then."""
+    from analyzer.registry import models
+    while models.analysis_failure() is None and (path := plan.take(folder_id)) is not None:
+        yield path
+
+
+async def _analyze_folder(folder_id, folder_path, paths, broadcast_new_media):
     """Analyze files of one folder. False once a model has failed."""
-    global _done
     from analyzer.registry import models, scan_refusal_message
 
     start_time = datetime.datetime.now()
     seen = added = 0
-    results = await asyncio.to_thread(_analyze_files, _until_a_model_fails(paths))
+    results = await asyncio.to_thread(_analyze_files, paths)
     while True:
         # Re-checked before every file, not just once before the walk: a model
         # that fails partway through a long sweep must stop the rest of the
@@ -201,19 +241,21 @@ async def _analyze_folder(folder, paths, broadcast_new_media):
             print(f"[SCAN] {scan_refusal_message(*failed)}")
             results.close()
             return False
+        asked = time.monotonic()
         done = await asyncio.to_thread(next, results, None)
         if done is None:
             break
         path, result, error = done
         seen += 1
-        _done += 1
+        _plan.finished(folder_id, path, time.monotonic() - asked)
         if error is not None:
             print(f"[SCAN ERROR] {path}: {error}")
-            if not await asyncio.to_thread(folders.opens, folder.path):
+            if not await asyncio.to_thread(folders.opens, folder_path):
                 # The rest would fail too. It is scanned again once it is back.
-                await asyncio.to_thread(folders.set_state, folder.id, folders.AWAY)
-                print(f"[SCAN] {folder.path} is not connected any more.")
+                await asyncio.to_thread(folders.set_state, folder_id, folders.AWAY)
+                print(f"[SCAN] {folder_path} is not connected any more.")
                 await asyncio.to_thread(results.close)
+                _plan.drop(folder_id, path)
                 return True
         elif result:
             # Empty for a file that got into the library meanwhile.
@@ -221,7 +263,7 @@ async def _analyze_folder(folder, paths, broadcast_new_media):
             print(f"[SCAN] Added {path}")
             await broadcast_new_media(result.get("media_id"))
     elapsed = datetime.datetime.now() - start_time
-    print(f"[SCAN] Completed {folder.path}: {seen} files, {added} new, in {format_elapsed(elapsed)}")
+    print(f"[SCAN] Completed {folder_path}: {seen} files, {added} new, in {format_elapsed(elapsed)}")
     return True
 
 
@@ -229,7 +271,7 @@ async def periodic_scan(initial_delay=SCAN_INITIAL_DELAY_SEC, interval_sec=SCAN_
     await asyncio.sleep(initial_delay)
     while True:
         try:
-            await asyncio.shield(request_scan())
+            await asyncio.shield(scan_unprocessed())
         except asyncio.CancelledError:
             raise
         except Exception as e:

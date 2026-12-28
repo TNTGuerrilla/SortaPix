@@ -26,7 +26,15 @@ def photos_to_add(tmp_path):
         (tmp_path / f"{name}.jpg").write_bytes(name.encode())
 
 
-NOTHING = {"failed": None, "loading": False, "download": None, "scan": None}
+NOTHING = {"failed": None, "loading": False, "download": None, "scan": None,
+           "library": {"photos": 0, "videos": 0, "size": 0}}
+
+
+def count():
+    """(whether it still counts, how many are done, of how many)"""
+    now = progress.now()
+    assert now["library"] is None, "nobody needs that during a scan"
+    return tuple(now["scan"][name] for name in ("counting", "done", "total"))
 
 
 def test_there_is_nothing_to_say_when_nothing_happens():
@@ -38,14 +46,15 @@ def test_a_scan_counts_the_files_it_has_looked_at(photos_to_add, monkeypatch):
 
     def process_files(paths):
         for path in paths:
-            seen.append(progress.now()["scan"])
+            seen.append(count())
             yield path, {}, ValueError("broken") if len(seen) == 2 else None
 
     _install_fake_app(monkeypatch, [])
     monkeypatch.setattr(scanner, "_analyze_files", process_files)
-    monkeypatch.setattr(scanner, "survey", lambda *args, real=scanner.survey: seen.append(progress.now()["scan"]) or real(*args))
+    monkeypatch.setattr(scanner, "survey", lambda *args, real=scanner.survey: seen.append(count()) or real(*args))
     asyncio.run(scanner.scan_unprocessed())
-    assert seen == [{"done": 0, "total": 0}] + [{"done": done, "total": 3} for done in range(3)]
+    assert seen[0] == (True, 0, 0)
+    assert [(done, total) for _counting, done, total in seen[1:]] == [(done, 3) for done in range(3)]
     assert progress.now() == NOTHING
 
 
@@ -54,20 +63,19 @@ def test_a_scan_that_waits_for_the_models_says_how_much_there_is(photos_to_add, 
     seen = []
 
     async def wait_for_models():
-        seen.append(progress.now()["scan"])
+        seen.append(count()[1:])
 
     monkeypatch.setattr(scanner, "wait_for_models", wait_for_models)
     asyncio.run(scanner.scan_unprocessed())
-    assert seen == [{"done": 0, "total": 3}]
+    assert seen == [(0, 3)]
 
 
 def test_a_scan_that_fails_is_over(photos_to_add, monkeypatch):
-    async def fail(waiting):
+    async def fail(*folder):
         raise RuntimeError("no")
 
     monkeypatch.setattr(scanner, "_analyze", fail)
-    with pytest.raises(RuntimeError):
-        asyncio.run(scanner.scan_unprocessed())
+    asyncio.run(asyncio.wait_for(scanner.scan_unprocessed(), 5))
     assert progress.now() == NOTHING
 
 
@@ -95,14 +103,13 @@ def test_a_failed_download_does_not_count():
 def test_a_scan_that_tidies_up_first_is_a_scan(photos_to_add, monkeypatch):
     seen = []
     _install_fake_app(monkeypatch, [])
-    monkeypatch.setattr(scanner, "_tidy_trash", lambda: seen.append(progress.now()["scan"]))
-    monkeypatch.setattr(scanner, "_worker", None)
+    monkeypatch.setattr(scanner, "_tidy_trash", lambda: seen.append(count()))
 
     async def scan():
         await scanner.request_scan()
 
     asyncio.run(scan())
-    assert seen == [{"done": 0, "total": 0}] and progress.now() == NOTHING
+    assert seen == [(False, 0, 0)] and progress.now() == NOTHING
 
 
 def test_a_download_is_followed(tmp_path, monkeypatch):

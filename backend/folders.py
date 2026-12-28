@@ -6,7 +6,7 @@ from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, StrictBool
 
-from backend import first_start, host_link, relocate, scanner, survey, users
+from backend import counting, first_start, host_link, relocate, scanner, survey, users
 from backend.pages import templates
 from database import folders
 
@@ -73,21 +73,34 @@ def overview():
     counts = folders.counts(folder.path for folder in listed)
     return {"uploads_to": folders.uploads_folder(), "folders": [{
         "id": folder.id, "address": folder.path, "name": folder.path, "network": folders.on_network(folder.path),
-        "state": folder.state, "scanning": folder.id in busy, "photos": counts[folder.path],
+        "state": folder.state, "scanning": folder.id in busy, **_amounts(folder.path, counts),
         "scanned": folder.last_scan, "only_online": folder.only_online, "uploads": folder.uploads, "included": rules.included(folder.path),
         "mixed": rules.mixed(folder.path), "has_subfolders": True} for folder in listed]}
 
 
-async def _to_be_added(request, address):
-    """The cleaned address of a folder that someone wants to add, or None when
-    it cannot be opened."""
+def _amounts(path, counts):
+    """How much of a folder is in the library, and how much the scan that runs
+    now will add."""
+    photos, size, direct = counts[path]
+    waiting, waiting_size = scanner.waiting_in(path)
+    return {"photos": photos, "size": size, "direct": direct, "waiting": waiting, "waiting_size": waiting_size}
+
+
+async def _may_be_added(request, address):
+    """The cleaned address of a folder that someone wants to add, or None."""
     try:
         path = folders.clean(address)
     except ValueError:
         return None
     if folders.key(path) not in map(folders.key, await asyncio.to_thread(folders.known)):
         only_trusted(request)  # anyone may bring back one that was on the list
-    return path if await _ask_disk(folders.opens, path) else None
+    return path
+
+
+async def _to_be_added(request, address):
+    """The same, or None when it cannot be opened."""
+    path = await _may_be_added(request, address)
+    return path if path is not None and await _ask_disk(folders.opens, path) else None
 
 
 @router.post("/api/folders/look")
@@ -106,6 +119,8 @@ async def look_before_adding(request: Request, address: str = Body(), path: str 
     found = await _ask_disk(survey.subfolders, path, address)
     if found is None:
         return _refuse(CANNOT_OPEN)
+    if folders.key(path) == folders.key(address):
+        counting.start(address)
     rules = await asyncio.to_thread(folders.rules_after_adding, address)
     around = await asyncio.to_thread(folders.folder_for, address)
     return {"address": address, "part_of": around and around.path, "included": rules.included(address),
@@ -115,6 +130,23 @@ async def look_before_adding(request: Request, address: str = Body(), path: str 
 class Choice(BaseModel):
     path: str
     included: StrictBool
+
+
+@router.post("/api/folders/count")
+async def count(request: Request, address: str = Body(), paths: list[str] = Body([]), choices: list[Choice] = Body([])):
+    """How much is in a folder that someone looks at before adding it, as far
+    as it is counted: in the places `paths` in it, and with these checkboxes."""
+    path = await _may_be_added(request, address)
+    counted = path and counting.running(path)
+    if not counted:
+        if path is None or not await _ask_disk(folders.opens, path):
+            return _refuse(CANNOT_OPEN)
+        counted = counting.start(path)
+    try:
+        chosen = await asyncio.to_thread(counted.chosen, [(choice.path, choice.included) for choice in choices])
+    except ValueError:
+        chosen = None  # adding it will say why
+    return {"folders": {place: counted.of(place) for place in paths}, "chosen": chosen}
 
 
 @router.post("/api/folders")
@@ -128,6 +160,7 @@ async def add_folder(request: Request, address: str = Body(), choices: list[Choi
         return _refuse(str(e))
     except ValueError:
         return _refuse(NOT_LISTED)
+    counting.stop(path)
     scanner.request_scan(added["id"], added["path"] if added["ticked"] else None)
     return {"id": added["id"], "address": added["path"], "ticked": added["ticked"]}
 
@@ -160,7 +193,7 @@ async def subfolders(path: str = Body(embed=True)):
 
 def _describe(found, rules=None):
     rules, counts = rules or folders.rules(), folders.counts(path for path, _deeper in found)
-    return [{"address": path, "name": os.path.basename(path), "photos": counts[path],
+    return [{"address": path, "name": os.path.basename(path), **_amounts(path, counts),
              "included": rules.included(path), "mixed": rules.mixed(path), "has_subfolders": deeper}
             for path, deeper in found]
 
@@ -176,6 +209,8 @@ async def choose(path: str = Body(), included: bool = Body(strict=True)):
         return _refuse(NOT_LISTED, 403)
     if included:
         scanner.request_scan(folder.id, path)
+    else:
+        scanner.leave_out(path)
     return {"included": included}
 
 
@@ -206,7 +241,11 @@ def _change(folder_id, change):
 
 @router.post("/api/folders/{folder_id}/remove")
 def remove(folder_id: int):
-    return _change(folder_id, folders.remove)
+    folder = folders.get(folder_id)
+    done = _change(folder_id, folders.remove)
+    if folder and folders.get(folder_id) is None:
+        scanner.leave_out(folder.path)
+    return done
 
 
 @router.post("/api/folders/{folder_id}/uploads")
