@@ -147,6 +147,7 @@ async def _survey(folder_id, start, plan, news):
                     loop.call_soon_threadsafe(news.set)
 
         try:
+            plan.begin(folder.id, folder.path)  # again, as others may have taken hours
             result = await asyncio.to_thread(survey, folder, start, found)
             print(f"[SCAN] {folder.path}: {_summary(result)}")
         except Exception as e:
@@ -167,8 +168,8 @@ async def _analyze_what_is_found():
                     if not await _analyze(*folder):
                         _plan.give_up()
                 except Exception as e:
-                    print(f"[SCAN ERROR] The scan failed: {e}")
-                    _plan.give_up()
+                    print(f"[SCAN ERROR] The analysis of {folder[1]} failed: {e}")
+                    _plan.drop(folder[0])
             elif _requests or _surveying:
                 await news.wait()
             else:
@@ -247,18 +248,18 @@ async def _analyze_folder(folder_id, folder_path, paths, broadcast_new_media):
             break
         path, result, error = done
         seen += 1
-        _plan.finished(folder_id, path, time.monotonic() - asked)
+        _plan.finished(folder_id, path, time.monotonic() - asked if result or error else None)
         if error is not None:
             print(f"[SCAN ERROR] {path}: {error}")
-            if not await asyncio.to_thread(folders.opens, folder_path):
-                # The rest would fail too. It is scanned again once it is back.
-                await asyncio.to_thread(folders.set_state, folder_id, folders.AWAY)
-                print(f"[SCAN] {folder_path} is not connected any more.")
-                await asyncio.to_thread(results.close)
-                _plan.drop(folder_id, path)
-                return True
-        elif result:
-            # Empty for a file that got into the library meanwhile.
+        # Empty for a file that is gone, or got into the library meanwhile.
+        if not result and not await asyncio.to_thread(folders.opens, folder_path):
+            # The rest would fail too. It is scanned again once it is back.
+            await asyncio.to_thread(folders.set_state, folder_id, folders.AWAY)
+            print(f"[SCAN] {folder_path} is not connected any more.")
+            await asyncio.to_thread(results.close)
+            _plan.drop(folder_id)
+            return True
+        if result and error is None:
             added += 1
             print(f"[SCAN] Added {path}")
             await broadcast_new_media(result.get("media_id"))

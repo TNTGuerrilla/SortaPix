@@ -141,6 +141,18 @@ function buildRow({ item, folder, depth }) {
     return row;
 }
 
+// Resolves once no button or key is held down. Rows that are replaced between
+// pressing and letting go would lose the click.
+let held = false, onRelease = [];
+const release = () => setTimeout(() => {
+    held = false;
+    onRelease.splice(0).forEach(go => go());
+});
+["pointerdown", "keydown"].forEach(type => document.addEventListener(type, () => { held = true; }, true));
+["pointerup", "pointercancel", "keyup"].forEach(type => document.addEventListener(type, release, true));
+window.addEventListener("blur", release);
+const released = () => held ? new Promise(go => onRelease.push(go)) : Promise.resolve();
+
 // Replace the rows of a list, and leave the keyboard where it was.
 function fill(list, rows) {
     const focused = list.contains(document.activeElement) && document.activeElement.dataset.key;
@@ -224,6 +236,7 @@ async function refresh(all = false) {
                 if (res && res.ok) opened.set(address, (await res.json()).subfolders);
                 else opened.delete(address);
             }
+            await released();
             if (mine !== latest) return;
             known = text;
             render();
@@ -298,6 +311,7 @@ async function countNew() {
     } catch (error) {
         console.error("The folder could not be counted:", error);
     }
+    await released();
     // Something was clicked meanwhile, which has asked again.
     if (adding !== mine || mine.asked !== asked) return;
     if (found) {
@@ -392,7 +406,13 @@ function stopAdding() {
 
 newAdd.addEventListener("click", () => busy(newAdd, async () => {
     const mine = adding;
-    if (mine && await add(mine.top.address, mine.choices) && adding === mine) stopAdding();
+    if (!mine) return;
+    // From now on the scan counts, so an answer that is on its way is not wanted.
+    clearTimeout(countTimer);
+    mine.asked = null;
+    if (await add(mine.top.address, mine.choices)) {
+        if (adding === mine) stopAdding();
+    } else countNew();
 }));
 document.getElementById("new-folder-cancel").addEventListener("click", () => {
     stopAdding();

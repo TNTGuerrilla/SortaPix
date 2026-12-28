@@ -324,12 +324,23 @@ def classify(files, unreadable, rows, step=lambda: None):
     return places
 
 
-def _known_sizes():
+def _surely_new(files, places):
+    """Those of the files that cannot be a photo the library knows, which may
+    have been moved: no photo has their size. Asked for each folder, because
+    photos are added and moved while the others are read."""
+    files = [file for file in files if not file.online_only and folders.key(file.path) not in places]
+    if not files:
+        return files
+    sizes, known = sorted({file.size for file in files}), set()
     conn = db._connect()
     try:
-        return {row[0] for row in conn.execute("SELECT DISTINCT Size FROM Media")}
+        for i in range(0, len(sizes), db.ID_CHUNK):
+            chunk = sizes[i:i + db.ID_CHUNK]
+            known.update(row[0] for row in conn.execute(
+                f"SELECT DISTINCT Size FROM Media WHERE Size IN ({','.join('?' * len(chunk))})", chunk))
     finally:
         conn.close()
+    return [file for file in files if file.size not in known]
 
 
 def survey(folder, start=None, found=lambda files, changed=False: None):
@@ -349,10 +360,8 @@ def survey(folder, start=None, found=lambda files, changed=False: None):
     # Before the walk, so that a photo stored meanwhile is not taken for missing.
     inside = find_rows(*folders.under(top))
     rules = folders.rules()
-    places, sizes = {folders.key(row.path) for row in inside}, _known_sizes()
-    files, unreadable = walk(top, rules, lambda some: found([
-        file for file in some
-        if not file.online_only and file.size not in sizes and folders.key(file.path) not in places]))
+    places = {folders.key(row.path) for row in inside}
+    files, unreadable = walk(top, rules, lambda some: found(_surely_new(some, places)))
 
     # A connection can fail at any moment. What was read before that is right,
     # but what was not found proves nothing.
@@ -369,11 +378,9 @@ def survey(folder, start=None, found=lambda files, changed=False: None):
     # One in a folder that is not ticked was not looked for.
     gone = [row for row in at_place.gone if not row.excluded]
     known = {row.id for row in inside if not row.excluded}
-    # Among them the photos that were added during the walk.
-    there = {folders.key(file.path) for file in files}
     reachable = {}
     lost = gone + [row for rows in _rows_by_size({file.size for file in unknown}).values() for row in rows
-                   if row.id not in known and folders.key(row.path) not in there and _is_gone(row, rules, reachable)]
+                   if row.id not in known and _is_gone(row, rules, reachable)]
     # A new file is read only if it may be one of those that lost their place.
     # Many can have the same size, as some cameras round it.
     sizes = {row.size for row in [*lost, *(row for _file, _content, row in differs)]}
@@ -397,6 +404,18 @@ def survey(folder, start=None, found=lambda files, changed=False: None):
     return result
 
 
+def _without_taken(conn, moved):
+    """[(file, row)] for the moved photos whose new place is free. A copy there
+    may have been added as a photo of its own meanwhile."""
+    going = {row.id: (file, row) for file, row in moved}
+    there = {row.id: conn.execute("SELECT ID FROM Media WHERE Path = ?", (file.path,)).fetchone() for file, row in moved}
+    # Free is also a place that another of them leaves, as long as it does.
+    while stuck := [media_id for media_id in going if there[media_id] and there[media_id][0] not in going]:
+        for media_id in stuck:
+            del going[media_id]
+    return list(going.values())
+
+
 def _store(folder, started, whole, moved, missing, back, dates, changed, unchanged, online_only):
     conn = db._connect()
     try:
@@ -411,6 +430,7 @@ def _store(folder, started, whole, moved, missing, back, dates, changed, unchang
         moved = [(file, row) for file, row in moved if row.id not in deleted and folders.key(file.path) not in coming]
         dates, changed = ([(file, row) for file, row in some if row.id not in deleted] for some in (dates, changed))
         missing, back, unchanged = ([row for row in some if row.id not in deleted] for some in (missing, back, unchanged))
+        moved = _without_taken(conn, moved)
         # Two photos may have changed places, so all leave theirs first.
         conn.executemany("UPDATE Media SET Path = '?' || ID WHERE ID = ?", [(row.id,) for _file, row in moved])
         for file, row in moved:

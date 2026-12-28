@@ -92,11 +92,13 @@ class _Folder:
         self.id, self.path = folder_id, path
         self.counted = False
         self.waiting = deque()
-        self.working = {}  # {key of a file's place: file} for those being analyzed
-        self.known = set()  # keys of every file that was added
+        self.working = {}  # {key of a file's place: files} for those being analyzed
+        self.unwanted = set()  # keys of those among them that were unticked, so that they are skipped
+        self.known = set()  # keys of the files that were added since it was begun
         self.left_out = []  # keys of folders that were unticked since it was begun
         self.parts = {}  # {name of the subfolder, or "" for the folder itself: [to do, done]}
-        self.new_in = {}  # {key of a folder: [items, size]} for new files that still wait
+        self.new_in = {}  # {key of a folder: [items, size]} for new files that still wait in all of it
+        self._around = {}  # {folder: the keys of it and of those around it, up to this one}
 
     def part_name(self, file):
         way = file.path[len(self.path):].lstrip(os.sep)
@@ -106,9 +108,14 @@ class _Folder:
         return self.parts.setdefault(self.part_name(file), [Amount(), Amount()])
 
     def count_new(self, file, times):
-        place = self.new_in.setdefault(folders.key(os.path.dirname(file.path)), [0, 0])
-        place[0] += times
-        place[1] += times * file.size
+        inside = os.path.dirname(file.path)
+        if inside not in self._around:
+            top = folders.key(self.path)
+            self._around[inside] = [place for place in folders.and_above(folders.key(inside)) if _is_in(place, top)]
+        for place in self._around[inside]:
+            amount = self.new_in.setdefault(place, [0, 0])
+            amount[0] += times
+            amount[1] += times * file.size
 
     @property
     def is_open(self):
@@ -126,10 +133,20 @@ class Plan:
     # The comparison
 
     def begin(self, folder_id, path):
-        """A folder is about to be compared with the library, maybe again."""
+        """A folder is about to be compared with the library, maybe again. Then
+        files that were tried before are tried again, if they are still new."""
         with self._lock:
-            folder = self._folders.setdefault(folder_id, _Folder(folder_id, path))
+            folder = self._folders.get(folder_id)
+            if folder is None or folder.path != path:
+                folder = self._folders[folder_id] = _Folder(folder_id, path)
             folder.counted, folder.left_out = False, []
+            folder.known = {folders.key(file.path) for file in folder.waiting} | folder.working.keys() - folder.unwanted
+            # One that holds others has taken their place on the list.
+            for other in list(self._folders.values()):
+                if other is not folder and _is_in(folders.key(other.path), folders.key(path)):
+                    self._empty(other, working=False)
+                    if not other.parts:
+                        del self._folders[other.id]
 
     def add(self, folder_id, files, changed=False):
         """Files to analyze, which may have been added before."""
@@ -139,7 +156,8 @@ class Plan:
                 return
             for file in files:
                 place = folders.key(file.path)
-                if place in folder.known or any(_is_in(place, top) for top in folder.left_out):
+                if place in folder.known or any(_is_in(place, top) for top in folder.left_out) \
+                        or any(place in other.working for other in self._folders.values() if other is not folder):
                     continue
                 folder.known.add(place)
                 folder.waiting.append(file)
@@ -168,17 +186,22 @@ class Plan:
             if folder is None or not folder.waiting:
                 return None
             file = folder.waiting.popleft()
-            folder.working[folders.key(file.path)] = file
+            folder.working.setdefault(folders.key(file.path), []).append(file)
             return file.path
 
     def finished(self, folder_id, path, seconds):
-        """A file is analyzed, or cannot be. `seconds` since the one before."""
+        """A file is analyzed, or cannot be. `seconds` since the one before, or
+        None if there was nothing to do for it."""
         with self._lock:
-            folder = self._folders.get(folder_id)
-            file = folder and folder.working.pop(folders.key(path), None)
-            if file is None:
+            folder, place = self._folders.get(folder_id), folders.key(path)
+            if folder is None or place not in folder.working:
                 return
-            self._speed.measure(file, seconds)
+            file = folder.working[place].pop()
+            if not folder.working[place]:
+                del folder.working[place]
+                folder.unwanted.discard(place)
+            if seconds is not None:
+                self._speed.measure(file, seconds)
             self._forget_waiting(folder, file)
             folder.part(file)[1].add(file)
 
@@ -194,39 +217,37 @@ class Plan:
         top = folders.key(path)
         with self._lock:
             for folder in self._folders.values():
+                folder.unwanted.update(place for place in folder.working if _is_in(place, top))
                 kept = deque()
                 for file in folder.waiting:
                     place = folders.key(file.path)
                     if _is_in(place, top):
-                        folder.known.discard(place)
                         self._forget_waiting(folder, file)
                     else:
                         kept.append(file)
                 folder.waiting = kept
                 folder.left_out.append(top)
 
-    def drop(self, folder_id, path):
-        """Skip the rest of a folder, as the file at `path` and others cannot
-        be read any more. They may be added again."""
+    def drop(self, folder_id):
+        """Skip the rest of a folder, until it is compared again."""
         with self._lock:
-            folder = self._folders.get(folder_id)
-            if folder is not None:
-                folder.known.difference_update(folder.working, (folders.key(file.path) for file in folder.waiting),
-                                               (folders.key(path),))
-                self._drop(folder)
+            if folder_id in self._folders:
+                self._empty(self._folders[folder_id])
 
     def give_up(self):
         """Skip everything, now and later."""
         with self._lock:
             self._gave_up = True
             for folder in self._folders.values():
-                self._drop(folder)
+                self._empty(folder)
 
-    def _drop(self, folder):
-        for file in [*folder.waiting, *folder.working.values()]:
+    def _empty(self, folder, working=True):
+        for file in [*folder.waiting, *(file for files in folder.working.values() for file in files if working)]:
             self._forget_waiting(folder, file)
         folder.waiting.clear()
-        folder.working.clear()
+        if working:
+            folder.working.clear()
+        folder.parts = {name: amounts for name, amounts in folder.parts.items() if amounts[0].items or amounts[1].items}
 
     # What pages show
 
@@ -237,13 +258,10 @@ class Plan:
     def waiting_in(self, path):
         """(number, size) of the new files in a folder that are not in the
         library yet."""
-        top, items, size = folders.key(path), 0, 0
+        place = folders.key(path)
         with self._lock:
-            for folder in self._folders.values():
-                for place, (its_items, its_size) in folder.new_in.items():
-                    if its_items and _is_in(place, top):
-                        items, size = items + its_items, size + its_size
-        return items, size
+            found = [folder.new_in.get(place, (0, 0)) for folder in self._folders.values()]
+        return sum(items for items, _size in found), sum(size for _items, size in found)
 
     def overview(self):
         with self._lock:

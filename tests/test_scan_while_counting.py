@@ -89,13 +89,47 @@ def test_a_moved_photo_waits_until_everything_was_read(photo_library, analyzer, 
     assert sorted(analyzer.added) == ["new, and first by name.jpg", "other.jpg"]
 
 
-def test_a_photo_added_during_the_walk_is_not_looked_for_again(photo_library, analyzer, pause_at, monkeypatch):
-    for name in ("a.jpg", "Two/c.jpg"):
-        photo_library.write(name)
-    pause_at("Two", "a.jpg")
-    monkeypatch.setattr(surveying, "_is_gone", lambda row, *args: pytest.fail(f"looked for {row.path}"))
-    scan()
-    assert analyzer.added == ["a.jpg", "c.jpg"] and photos.not_shown() == set()
+def test_a_photo_that_is_added_and_then_moved_during_the_walk_keeps_its_tags(photo_library, analyzer, monkeypatch):
+    one, two = photo_library.write("One/a.jpg"), photo_library.folder / "Two"
+    two.mkdir()
+    analyzer.wanted = {"a.jpg"}
+    real = os.scandir
+
+    def scandir(path):
+        if str(path) == str(two) and one.exists() and threading.current_thread() is not threading.main_thread():
+            assert analyzer.reached.wait(PATIENCE)
+            db.set_object_tag(db.media_id_for_path(str(one)), "tractor", "add")
+            os.rename(one, two / "b.jpg")
+        return real(path)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(surveying.os, "scandir", scandir)
+        scan()
+    assert analyzer.added == ["a.jpg"] and photos.not_shown() == set()
+    assert db.media_id_for_path(str(two / "b.jpg")) and not db.media_id_for_path(str(one))
+
+
+def test_a_copy_that_was_added_meanwhile_keeps_its_place(photo_library, monkeypatch):
+    """Its original is gone, and would be taken for a photo that moved there."""
+    original, other = photo_library.add("a.jpg"), photo_library.add("gone.jpg")
+    (photo_library.folder / "b.jpg").write_bytes((photo_library.folder / "a.jpg").read_bytes())
+    for name in ("a.jpg", "gone.jpg"):
+        (photo_library.folder / name).unlink()
+    walk, copies = surveying.walk, []
+
+    def walk_while_it_is_added(*args):
+        found = walk(*args)
+        copies.append(photo_library.add("b.jpg"))
+        return found
+
+    [folder] = folders.listed()
+    with monkeypatch.context() as patch:
+        patch.setattr(surveying, "walk", walk_while_it_is_added)
+        surveying.survey(folder)
+    assert photo_library.row(copies[0])["Path"].endswith("b.jpg") and photo_library.row(original)["Path"].endswith("a.jpg")
+    assert photo_library.row(other)["Missing_Since"], "the rest is stored all the same"
+    surveying.survey(folder)
+    assert photo_library.row(original)["Missing_Since"] and not photo_library.row(copies[0])["Missing_Since"]
 
 
 def test_a_folder_asked_for_during_a_scan_joins_it(photo_library, analyzer, tmp_path):
@@ -178,33 +212,69 @@ def test_stopping_in_the_middle_leaves_nothing_behind(photo_library, analyzer):
     assert "b.jpg" in analyzer.added
 
 
-def test_a_folder_that_comes_back_during_the_same_scan_is_scanned_again(photo_library, analyzer, monkeypatch):
-    photo_library.write("a.jpg")
-    [folder] = folders.listed()
-    opens, tries = folders.opens, []
+@pytest.mark.parametrize("how", ["an error", "nothing"])
+def test_a_folder_that_comes_back_during_the_same_scan_is_scanned_again(photo_library, tmp_path, analyzer, monkeypatch, how):
+    """The analysis finds that a file is gone, or fails to read it."""
+    for name in ("a.jpg", "b.jpg"):
+        photo_library.write(name)
+    (tmp_path / "second").mkdir()
+    (tmp_path / "second" / "z.jpg").write_bytes(b"another")
+    [first] = folders.listed()
+    folders.add(tmp_path / "second")
+    opens, tries, plans = folders.opens, [], []
+    unplugged = threading.Event()
 
     def process_files(paths):
         for path in paths:
-            tries.append(path)
-            if len(tries) == 1:
-                monkeypatch.setattr(folders, "opens", lambda path: False)
-                asked = asyncio.run_coroutine_threadsafe(come_back(), loop)
-                yield path, {}, OSError("gone")
-                asked.result(PATIENCE)
-            else:
-                yield path, {"media_id": 1}, None
+            name = os.path.basename(path)
+            plans.append(scanner._plan)
+            tries.append(name)
+            if name == "a.jpg" and not unplugged.is_set():
+                for _ in range(500):  # the comparison would notice it too
+                    if not scanner._surveying:
+                        break
+                    threading.Event().wait(0.01)
+                unplugged.set()
+                monkeypatch.setattr(folders, "opens", lambda path: False if path == first.path else opens(path))
+                yield path, {}, OSError("gone") if how == "an error" else None
+                continue
+            if name == "z.jpg":
+                monkeypatch.setattr(folders, "opens", opens)
+                asyncio.run_coroutine_threadsafe(ask_again(), loop).result(PATIENCE)
+                for _ in range(500):
+                    if scanner._plan.waiting_in(first.path)[0] == 2:
+                        break
+                    threading.Event().wait(0.01)
+            yield path, {"media_id": 1}, None
 
-    async def come_back():
-        await asyncio.sleep(0.2)
-        monkeypatch.setattr(folders, "opens", opens)
+    async def ask_again():
+        assert next(folder for folder in folders.listed() if folder.id == first.id).state == folders.AWAY
+        scanner.request_scan(first.id)
 
     async def run():
-        global loop
+        nonlocal loop
         loop = asyncio.get_running_loop()
-        scanner.request_scan(folder.id)
-        await asyncio.sleep(0.4)
-        await scanner.request_scan(folder.id)
+        await asyncio.wait_for(scanner.scan_unprocessed(), 3 * PATIENCE)
 
+    loop = None
     monkeypatch.setattr(scanner, "_analyze_files", process_files)
     asyncio.run(run())
-    assert len(tries) == 2
+    assert tries == ["a.jpg", "z.jpg", "a.jpg", "b.jpg"]
+    assert len(set(map(id, plans))) == 1, "it was the same scan"
+
+
+def test_an_error_in_one_folder_does_not_stop_the_others(photo_library, tmp_path, analyzer, monkeypatch, capsys):
+    photo_library.write("a.jpg")
+    (tmp_path / "second").mkdir()
+    (tmp_path / "second" / "z.jpg").write_bytes(b"another")
+    folders.add(tmp_path / "second")
+    real = scanner._analyze_folder
+
+    async def fail_first(folder_id, path, *args):
+        if path.endswith("photos"):
+            raise RuntimeError("the library is locked")
+        return await real(folder_id, path, *args)
+
+    monkeypatch.setattr(scanner, "_analyze_folder", fail_first)
+    scan()
+    assert analyzer.added == ["z.jpg"] and "the library is locked" in capsys.readouterr().out

@@ -37,7 +37,8 @@ function setUpMenu(buttons, menu, opened = () => {}) {
         if (!isOpen() || event.key !== "Escape") return;
         event.stopImmediatePropagation(); // one Escape closes one thing
         set(false);
-        pressed.focus();
+        // The one that was pressed may be in another menu, which is closed now.
+        (pressed.offsetWidth ? pressed : buttons.find(button => button.offsetWidth) || document.getElementById("more-btn")).focus();
     }, true);
 }
 

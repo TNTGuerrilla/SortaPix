@@ -119,10 +119,10 @@ async def look_before_adding(request: Request, address: str = Body(), path: str 
     found = await _ask_disk(survey.subfolders, path, address)
     if found is None:
         return _refuse(CANNOT_OPEN)
-    if folders.key(path) == folders.key(address):
-        counting.start(address)
     rules = await asyncio.to_thread(folders.rules_after_adding, address)
     around = await asyncio.to_thread(folders.folder_for, address)
+    if folders.key(path) == folders.key(address) and not (around and folders.key(around.path) == folders.key(address)):
+        counting.start(address)
     return {"address": address, "part_of": around and around.path, "included": rules.included(address),
             "mixed": rules.mixed(address), "subfolders": await asyncio.to_thread(_describe, found, rules)}
 

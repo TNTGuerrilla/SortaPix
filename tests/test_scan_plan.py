@@ -71,6 +71,15 @@ def test_a_folder_of_only_videos_has_a_time_too(plan):
     assert plan.overview()["left"] == pytest.approx(50, rel=0.1)
 
 
+def test_files_with_nothing_to_do_are_no_measure(plan):
+    """One that is in the library already takes no time."""
+    plan.add(1, [file(f"{number:02}.jpg") for number in range(40)])
+    plan.counted(1)
+    work(plan, 20, 1.0)
+    work(plan, 10, None)
+    assert plan.overview()["left"] == pytest.approx(10)
+
+
 def test_empty_files_do_no_harm(plan):
     plan.add(1, [file("a.mp4", 0), file("b.mp4", 0), file("c.jpg", 0)])
     plan.counted(1)
@@ -133,6 +142,65 @@ def test_what_is_unticked_is_not_analyzed(plan):
     assert plan.take(1) == file("One/a.jpg").path
 
 
+def test_what_is_unticked_on_its_way_can_be_ticked_again(plan):
+    """The analysis skips such a file at the end, when it is not wanted."""
+    plan.add(1, [file("One/a.jpg")])
+    path = plan.take(1)
+    plan.leave_out(os.path.join(TOP, "One"))
+    for _ in range(2):
+        plan.begin(1, TOP)
+    for _ in range(2):
+        plan.add(1, [file("One/a.jpg")])
+    assert plan.take(1) == path and plan.take(1) is None
+    for _ in range(2):
+        plan.finished(1, path, None)
+    plan.counted(1)
+    now = plan.overview()
+    assert now["done"] == now["total"] and not plan.is_open(1) and plan.waiting_in(TOP) == (0, 0)
+
+
+def test_a_file_that_could_not_be_added_is_tried_again_when_asked(plan):
+    """It may have been half copied, and a scan can take days."""
+    plan.add(1, [file("a.jpg"), file("b.jpg"), file("c.jpg")])
+    work(plan)
+    plan.take(1)
+    plan.begin(1, TOP)
+    plan.add(1, [file("a.jpg"), file("b.jpg"), file("c.jpg")])
+    assert [plan.take(1) for _ in range(3)] == [file("c.jpg").path, file("a.jpg").path, None]
+
+
+def test_a_folder_that_was_moved_has_its_new_place(plan):
+    plan.add(1, [file("a.jpg")])
+    plan.counted(1)
+    work(plan)
+    place = TOP + " moved"
+    plan.begin(1, place)
+    plan.add(1, [File(os.path.join(place, "2020 Holiday", "a.jpg"), 1, 0, False)])
+    assert plan.next_folder() == (1, place) and set(parts(plan)) == {"2020 Holiday"}
+
+
+def test_a_folder_added_around_another_is_not_counted_twice(plan):
+    inner = os.path.join(TOP, "One")
+    plan = Plan()
+    plan.begin(2, inner)
+    plan.add(2, [file(f"One/{name}.jpg") for name in "abcd"])
+    work(plan, 1, folder_id=2)
+    on_its_way = plan.take(2)
+    plan.begin(1, TOP)
+    plan.add(1, [file(f"One/{name}.jpg") for name in "bcd"])
+    assert plan.overview()["total"] == 4 and plan.waiting_in(TOP)[0] + plan.waiting_in(inner)[0] >= 3
+    plan.finished(2, on_its_way, 1)
+    assert plan.next_folder() == (1, TOP) and plan.waiting_in(inner) == (2, 2 * MB) == plan.waiting_in(TOP)
+
+
+def test_a_folder_that_did_nothing_yet_leaves_the_list_for_one_around_it():
+    plan = Plan()
+    plan.begin(2, os.path.join(TOP, "One"))
+    plan.add(2, [file("One/a.jpg")])
+    plan.begin(1, TOP)
+    assert [folder["id"] for folder in plan.overview()["folders"]] == [1]
+
+
 def test_what_waits_is_new_or_changed(plan):
     """A changed photo is in the library already, and is not counted twice."""
     plan.add(1, [file("a.jpg")])
@@ -147,8 +215,9 @@ def test_a_folder_that_goes_away_is_read_again_later(plan):
     plan.counted(1)
     first, _second = plan.take(1), plan.take(1)
     plan.finished(1, first, 1)
-    plan.drop(1, first)
+    plan.drop(1)
     assert not plan.is_open(1) and plan.waiting_in(TOP) == (0, 0)
+    plan.begin(1, TOP)
     plan.add(1, [file("a.jpg"), file("b.jpg"), file("c.jpg")])
     assert [plan.take(1) for _ in range(3)] == [file(name).path for name in ("a.jpg", "b.jpg", "c.jpg")]
 
