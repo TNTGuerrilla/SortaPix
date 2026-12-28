@@ -231,19 +231,20 @@ def test_a_scan_does_not_look_through_the_eyes_of_whoever_started_it(monkeypatch
 
     seen = []
 
-    async def work():
-        seen.append(viewer.now())
+    async def survey(*args):
+        seen.append(("compares", viewer.now()))
+
+    async def analyze():
+        seen.append(("analyzes", viewer.now()))
 
     async def start():
         with viewer.seeing(5):
             await scanner.request_scan()
-    monkeypatch.setattr(scanner, "_work", work)
-    monkeypatch.setattr(scanner, "_worker", None)
-    try:
-        asyncio.run(asyncio.wait_for(start(), 0.5))
-    except asyncio.TimeoutError:
-        pass
-    assert seen == [None]
+            await scanner._surveyor
+    monkeypatch.setattr(scanner, "_survey", survey)
+    monkeypatch.setattr(scanner, "_analyze_what_is_found", analyze)
+    asyncio.run(asyncio.wait_for(start(), 5))
+    assert sorted(seen) == [("analyzes", None), ("compares", None)]
 
 
 def test_every_connection_knows_who_is_looking():
