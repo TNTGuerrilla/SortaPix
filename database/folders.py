@@ -644,15 +644,24 @@ _IN_LIBRARY = f"Excluded = 0 AND Missing_Since IS NULL AND {_NOT_DELETED}"
 def counts(paths):
     """{path: (how many photos and videos in it are in the library, how large
     they are in bytes, how many of them are directly in it)}"""
+    return counts_and_stored(paths, ())[0]
+
+
+def counts_and_stored(paths, files):
+    """(counts(paths), those of the files that are in the library), as they
+    were at the same moment."""
     conn = db._connect()
     try:
+        conn.execute("BEGIN")
+        stored = {file for file in files if conn.execute(
+            f"SELECT 1 FROM Media WHERE Path = ? AND {_IN_LIBRARY}", (file,)).fetchone()}
         found = {}
         for path in map(os.fspath, paths):
             sql, values = under(path)
             found[path] = conn.execute(
                 f"SELECT COUNT(*), COALESCE(SUM(Size), 0), COALESCE(SUM(instr(substr(Path, ?), ?) = 0), 0) "
                 f"FROM Media WHERE {sql} AND {_IN_LIBRARY}", (len(values[0]) + 1, os.sep, *values)).fetchone()
-        return found
+        return found, stored
     finally:
         conn.close()
 

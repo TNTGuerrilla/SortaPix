@@ -20,7 +20,8 @@
             return { title: "Getting ready", lines: [`Downloading, ${sizeInWords(download.done)} of ${sizeInWords(download.total)}`],
                 part: download.total ? download.done / download.total : null };
         }
-        if (scan && !scan.total) return { title: "Looking for new photos", lines: [], part: null };
+        // Every hour, and mostly there are none.
+        if (scan && !scan.total) return { title: "Looking for new photos", lines: [], part: null, quiet: true };
         if (scan) {
             const all = amountInWords(scan.total, scan.size);
             if (loading) return { title: "Getting ready", lines: [scan.counting ? `Still counting: ${all}` : `${all} to add`], part: null };
@@ -60,7 +61,7 @@
             button.querySelector(".status-lines").replaceChildren(...short.lines.map(line => element("span", "", line)));
             setBar(button.querySelector(".status-bar"), short.part);
         }
-        strip.hidden = short.part === undefined && !short.stopped;
+        strip.hidden = short.quiet || short.part === undefined && !short.stopped;
     }
 
     // One folder, or a part of it: a name and what is known about it.

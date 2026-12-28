@@ -256,12 +256,20 @@ class Plan:
             return folder_id in self._folders and self._folders[folder_id].is_open
 
     def waiting_in(self, path):
-        """(number, size) of the new files in a folder that are not in the
-        library yet."""
-        place = folders.key(path)
+        """(number, size) of the new files in a folder that are not finished."""
+        return self.waiting_in_each([path])[0][path]
+
+    def waiting_in_each(self, paths):
+        """({path: the same}, the files among them that are being analyzed). Each
+        of those gets into the library a moment before it is finished."""
+        places = {path: folders.key(path) for path in paths}
         with self._lock:
-            found = [folder.new_in.get(place, (0, 0)) for folder in self._folders.values()]
-        return sum(items for items, _size in found), sum(size for _items, size in found)
+            found = {path: [folder.new_in.get(place, (0, 0)) for folder in self._folders.values()]
+                     for path, place in places.items()}
+            on_their_way = [file for folder in self._folders.values() for place, files in folder.working.items()
+                            if place not in self._changed for file in files]
+        return {path: (sum(items for items, _size in some), sum(size for _items, size in some))
+                for path, some in found.items()}, on_their_way
 
     def overview(self):
         with self._lock:

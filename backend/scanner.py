@@ -92,9 +92,9 @@ def is_busy(folder_id):
     return any(waiting in (None, folder_id) for waiting, _start in asked) or _plan.is_open(folder_id)
 
 
-def waiting_in(path):
-    """(number, size) of the files in a folder that the scan will add."""
-    return _plan.waiting_in(path)
+def waiting_in_each(paths):
+    """How much the scan will add to each folder, see Plan.waiting_in_each()."""
+    return _plan.waiting_in_each(paths)
 
 
 def leave_out(path):

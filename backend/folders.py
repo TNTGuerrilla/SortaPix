@@ -70,20 +70,28 @@ def overview():
     # Asked first: what a scan has found is stored before it ends.
     busy = {folder.id for folder in folders.listed() if scanner.is_busy(folder.id)}
     listed, rules = folders.listed(), folders.rules()
-    counts = folders.counts(folder.path for folder in listed)
+    amounts = _amounts([folder.path for folder in listed])
     return {"uploads_to": folders.uploads_folder(), "folders": [{
         "id": folder.id, "address": folder.path, "name": folder.path, "network": folders.on_network(folder.path),
-        "state": folder.state, "scanning": folder.id in busy, **_amounts(folder.path, counts),
+        "state": folder.state, "scanning": folder.id in busy, **amounts[folder.path],
         "scanned": folder.last_scan, "only_online": folder.only_online, "uploads": folder.uploads, "included": rules.included(folder.path),
         "mixed": rules.mixed(folder.path), "has_subfolders": True} for folder in listed]}
 
 
-def _amounts(path, counts):
-    """How much of a folder is in the library, and how much the scan that runs
-    now will add."""
-    photos, size, direct = counts[path]
-    waiting, waiting_size = scanner.waiting_in(path)
-    return {"photos": photos, "size": size, "direct": direct, "waiting": waiting, "waiting_size": waiting_size}
+def _amounts(paths):
+    """How much of each folder is in the library, and how much the scan that
+    runs now will add."""
+    # What waits is asked first, so that no file is missing from both.
+    waiting, on_their_way = scanner.waiting_in_each(paths)
+    counts, stored = folders.counts_and_stored(paths, [file.path for file in on_their_way])
+    there = [(set(folders.and_above(folders.key(file.path))), file.size) for file in on_their_way if file.path in stored]
+    found = {}
+    for path in paths:
+        (photos, size, direct), (items, items_size) = counts[path], waiting[path]
+        twice = [its_size for around, its_size in there if folders.key(path) in around]
+        found[path] = {"photos": photos, "size": size, "direct": direct,
+                       "waiting": items - len(twice), "waiting_size": items_size - sum(twice)}
+    return found
 
 
 async def _may_be_added(request, address):
@@ -192,8 +200,8 @@ async def subfolders(path: str = Body(embed=True)):
 
 
 def _describe(found, rules=None):
-    rules, counts = rules or folders.rules(), folders.counts(path for path, _deeper in found)
-    return [{"address": path, "name": os.path.basename(path), **_amounts(path, counts),
+    rules, amounts = rules or folders.rules(), _amounts([path for path, _deeper in found])
+    return [{"address": path, "name": os.path.basename(path), **amounts[path],
              "included": rules.included(path), "mixed": rules.mixed(path), "has_subfolders": deeper}
             for path, deeper in found]
 

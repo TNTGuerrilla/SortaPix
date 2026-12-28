@@ -278,3 +278,26 @@ def test_an_error_in_one_folder_does_not_stop_the_others(photo_library, tmp_path
     monkeypatch.setattr(scanner, "_analyze_folder", fail_first)
     scan()
     assert analyzer.added == ["z.jpg"] and "the library is locked" in capsys.readouterr().out
+
+
+def test_a_photo_that_is_stored_but_not_finished_is_counted_once(photo_library, monkeypatch):
+    """It is in the library a moment before the scan knows that it is done."""
+    from backend.folders import _amounts
+
+    for name in ("One/a.jpg", "b.jpg", "c.jpg"):
+        photo_library.write(name)
+    [folder] = folders.listed()
+    inner = str(photo_library.folder / "One")
+    seen = []
+
+    def process_files(paths):
+        for path in list(paths):
+            media_id = photo_library.add(os.path.relpath(path, photo_library.folder))
+            seen.append(_amounts([folder.path, inner]))
+            yield path, {"media_id": media_id}, None
+
+    monkeypatch.setattr(scanner, "_analyze_files", process_files)
+    scan()
+    whole = [(now[folder.path]["photos"], now[folder.path]["waiting"]) for now in seen]
+    assert whole == [(1, 2), (2, 1), (3, 0)]
+    assert all(now[inner]["photos"] + now[inner]["waiting"] == 1 for now in seen)
