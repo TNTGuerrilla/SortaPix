@@ -384,11 +384,11 @@ def embed_text(text, loaded=None):
 
     Never waits for the text tower to load; see text_model().
     """
-    import torch
-
     loaded = loaded or text_model()
     if loaded is None:
         return None
+    import torch  # takes seconds the first time, so not before it is needed
+
     with torch.no_grad():
         features = loaded["model"].encode_text(loaded["tokenizer"]([text]), normalize=True)
     return _to_vector(features)

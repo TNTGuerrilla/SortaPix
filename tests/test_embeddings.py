@@ -106,6 +106,13 @@ def test_text_tower_loads_in_the_background_without_blocking(slow_text_loader):
     assert embeddings.text_model()["name"] == "siglip2-b16-384"
 
 
+def test_a_search_does_not_wait_for_torch_while_the_text_tower_loads(slow_text_loader, monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "torch", None)  # importing it fails
+    assert embeddings.embed_text("a dog") is None
+
+
 def test_text_tower_failure_is_remembered(slow_text_loader):
     slow_text_loader["fail"] = RuntimeError("no download")
     slow_text_loader["release"].set()
