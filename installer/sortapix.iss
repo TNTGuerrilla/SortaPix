@@ -189,25 +189,58 @@ begin
     CancelPressed := True;
 end;
 
+{ Adds the lines that are new in this file, and complete. }
+procedure ShowLines(Box: TNewMemo; FileName: String; var Seen: Integer);
+var
+  All, New: AnsiString;
+  Last: Integer;
+begin
+  if not LoadStringFromLockedFile(FileName, All) then
+    Exit;
+  New := Copy(All, Seen + 1, Length(All));
+  Last := Length(New);
+  while (Last > 0) and (New[Last] <> #10) do
+    Last := Last - 1;
+  if Last = 0 then
+    Exit;
+  Seen := Seen + Last;
+  while (Last > 0) and ((New[Last] = #10) or (New[Last] = #13)) do
+    Last := Last - 1;
+  { All at once, as the box would flicker otherwise. It scrolls along. }
+  Box.Lines.Add(UTF8Decode(Copy(New, 1, Last)));
+end;
+
 { Runs install.py and shows how far it is. Returns what went wrong, or nothing. }
 function InstallPackages: String;
 var
   Progress: TOutputProgressWizardPage;
-  Status, Cancel, Ended, Chosen, Text, Previous: String;
+  Box: TNewMemo;
+  Status, Lines, Cancel, Ended, Chosen, Text, Previous: String;
   Line: AnsiString;
-  Code, Percent, Split: Integer;
+  Code, Split, Seen: Integer;
 begin
   Status := ExpandConstant('{tmp}\status');
+  Lines := ExpandConstant('{tmp}\lines');
   Cancel := ExpandConstant('{tmp}\cancel');
   Ended := ExpandConstant('{tmp}\ended');
-  DeleteFile(Status); DeleteFile(Cancel); DeleteFile(Ended);
+  DeleteFile(Status); DeleteFile(Lines); DeleteFile(Cancel); DeleteFile(Ended);
   Chosen := 'none';
   if CardPage.SelectedValueIndex = Card then
     Chosen := CardPackages;
   CancelPressed := False;
   Text := '';
   Progress := CreateOutputProgressPage('Getting the packages',
-    'SortaPix downloads what it needs. Depending on your connection, this takes a few minutes or longer.');
+    'SortaPix downloads what it needs, or uses what was downloaded earlier. This takes a few minutes, or longer with a slow connection.');
+  Box := TNewMemo.Create(Progress);
+  Box.Parent := Progress.Surface;
+  Box.Left := 0;
+  Box.Top := Progress.ProgressBar.Top + Progress.ProgressBar.Height + ScaleY(12);
+  Box.Width := Progress.SurfaceWidth;
+  Box.Height := Progress.SurfaceHeight - Box.Top;
+  Box.Anchors := [akLeft, akTop, akRight, akBottom];
+  Box.ReadOnly := True;
+  Box.ScrollBars := ssVertical;
+  Seen := 0;
   Progress.Show;
   try
     WizardForm.CancelButton.Visible := True;
@@ -215,7 +248,7 @@ begin
     WizardForm.CancelButton.OnClick := @PressCancel;
     Progress.SetText('Preparing Python', '');
     if not Exec(ExpandConstant('{cmd}'), '/S /C ""' + ExpandConstant('{app}\python\python.exe') + '" "' +
-                ExpandConstant('{app}\install.py') + '" --card ' + Chosen + ' --status "' + Status + '" --cancel "' +
+                ExpandConstant('{app}\install.py') + '" --card ' + Chosen + ' --status "' + Status + '" --lines "' + Lines + '" --cancel "' +
                 Cancel + '" & call echo %^errorlevel%> "' + Ended + '""', ExpandConstant('{app}'), SW_HIDE, ewNoWait, Code) then begin
       Result := 'Python could not be started. ' + SysErrorMessage(Code);
       Exit;
@@ -224,18 +257,14 @@ begin
       if LoadStringFromFile(Status, Line) then begin
         Split := Pos('|', String(Line));
         if Split > 0 then begin
-          Percent := StrToIntDef(Copy(String(Line), 1, Split - 1), -1);
+          Progress.SetProgress(StrToIntDef(Copy(String(Line), 1, Split - 1), 0), 100);
           Text := UTF8Decode(Copy(Line, Split + 1, Length(Line)));
           if Text <> Previous then
             Progress.SetText(Text, '');
           Previous := Text;
-          if Percent >= 0 then begin
-            Progress.ProgressBar.Style := npbstNormal;
-            Progress.SetProgress(Percent, 100);
-          end else
-            Progress.ProgressBar.Style := npbstMarquee;
         end;
       end;
+      ShowLines(Box, Lines, Seen);
       if CancelPressed and not FileExists(Cancel) then begin
         SaveStringToFile(Cancel, '', False);
         Progress.SetText('Stopping', '');

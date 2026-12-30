@@ -32,28 +32,110 @@ def test_without_the_program_of_nvidia_there_is_no_card(monkeypatch):
     assert install.find_card() == "none"
 
 
-def test_the_shown_text_follows_pip():
-    shown = []
+@pytest.fixture
+def pip(tmp_path):
+    """With what it shows above the bar, and the lines in the box below it."""
     progress = install.Progress()
-    progress.say = lambda text, percent=-1: shown.append((text, percent))
-    pip = install.Pip(progress)
+    progress.shown, progress.notes = [], []
+    progress.show = lambda text, percent: progress.shown.append((text, percent))
+    progress.note = progress.notes.append
+    pip = install.Pip(progress, 1000, tmp_path)
+    pip.shown, pip.notes = progress.shown, progress.notes
+    return pip
+
+
+def test_downloads_are_shown_with_their_size_and_move_the_bar(pip):
     for line in ("Collecting torch==2.9.1+cu126\n", "Progress 5 of 10\n",
-                 "  Downloading https://download.pytorch.org/whl/torch-2.9.1%2Bcu126-cp311-win_amd64.whl (2.6 GB)\n",
-                 "Progress 1 of 4\n", "Progress 4 of 4\n", "Using cached open_clip_torch-3.3.0-py3-none-any.whl (1 MB)\n",
-                 "WARNING: Retrying (Retry(total=5, connect=None)) after connection broken by 'NewConnectionError'\n",
-                 "Installing collected packages: a, b\n"):
+                 "  Downloading https://download.pytorch.org/whl/torch-2.9.1%2Bcu126-cp311-win_amd64.whl.metadata (29 kB)\n",
+                 "  Downloading https://download.pytorch.org/whl/torch-2.9.1%2Bcu126-cp311-win_amd64.whl (500.0 MB)\n",
+                 "Progress 125000000 of 500000000\n", "Progress 500000000 of 500000000\n",
+                 "Using cached open_clip_torch-3.3.0-py3-none-any.whl (1.5 MB)\n",
+                 "WARNING: Retrying (Retry(total=5, connect=None)) after connection broken by 'NewConnectionError'\n"):
         pip.read(line)
-    assert shown == [("Downloading torch", -1), ("Downloading torch", 25), ("Downloading torch", 100),
-                     ("Downloading open-clip-torch", -1),
-                     ("The connection is interrupted. Trying again.", -1),
-                     ("Unpacking everything. This can take several minutes.", -1)]
+    assert pip.notes == ["Found torch 2.9.1", "Downloading torch 2.9.1 (500.0 MB)",
+                         "open-clip-torch 3.3.0 was downloaded earlier (1.5 MB)",
+                         "The connection is interrupted. Trying again."]
+    assert ("Downloading torch: 125 of 500 MB", 8) in pip.shown and ("Downloading torch: 500 of 500 MB", 26) in pip.shown
+    assert [percent for _text, percent in pip.shown] == sorted(percent for _text, percent in pip.shown)
+
+
+def test_more_than_expected_does_not_run_past_the_downloads(pip):
+    pip.read("Using cached torch-2.9.1-cp311-win_amd64.whl (9.0 GB)\n")
+    assert pip.shown[-1][1] == install.UNPACKING
+
+
+def test_unpacking_shows_each_package_and_moves_the_bar(pip, tmp_path):
+    def unpacked(name):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "INSTALLER").touch()
+
+    unpacked("setuptools-65.0.dist-info")  # is there from the start
+    for line in ("Using cached torch-2.9.1%2Bcu126-cp311-win_amd64.whl (2.6 GB)\n",
+                 "Using cached MarkupSafe-3.0.4-cp311-win_amd64.whl (15 kB)\n",
+                 "Installing collected packages: MarkupSafe, torch, setuptools\n"):
+        pip.read(line)
+    assert pip.shown[-1] == ("Unpacking MarkupSafe", install.UNPACKING) and pip.notes[-1] == "Unpacking 3 packages"
+    (tmp_path / "torch-2.9.1+cu126.dist-info").mkdir()  # has begun, and is not complete
+    unpacked("markupsafe-3.0.4.dist-info")
+    pip.look()
+    text, percent = pip.shown[-1]
+    assert text == "Unpacking torch (2.6 GB)" and install.UNPACKING <= percent < install.UNPACKING + 5
+    assert pip.notes[-1] == "Unpacked markupsafe 3.0.4"
+    (tmp_path / "torch-2.9.1+cu126.dist-info/INSTALLER").touch()
+    pip.look()
+    assert install.TRYING - 5 < pip.shown[-1][1] <= install.TRYING and pip.notes[-1] == "Unpacked torch 2.9.1"
+
+
+def test_the_bar_never_goes_back(tmp_path):
+    progress = install.Progress(tmp_path / "status")
+    progress.show("a", 40)
+    progress.show("b", 10)
+    assert (tmp_path / "status").read_text(encoding="utf-8") == "40|b"
 
 
 def test_an_installation_ends_with_an_environment(app):
-    status = app / "status"
-    assert install.main(["--card", "none", "--status", str(status)]) == 0
+    status, box = app / "status", app / "box"
+    assert install.main(["--card", "none", "--status", str(status), "--lines", str(box)]) == 0
     assert install.python_in(app / ".venv").exists() and not (app / ".venv-unfinished").exists()
     assert status.read_text(encoding="utf-8") == "100|Done"
+    lines = box.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "Preparing Python" and lines[-1] == "Done" and "Looking for the packages" in lines
+
+
+@pytest.fixture
+def installed(app):
+    assert install.main(["--card", "none"]) == 0
+    (app / ".venv/old").touch()
+    return app
+
+
+def test_packages_that_fit_already_are_kept(installed, monkeypatch, capsys):
+    monkeypatch.setattr(install.shutil, "disk_usage", lambda _folder: type("Usage", (), {"free": 0}))  # needs none
+    assert install.main(["--card", "none"]) == 0
+    assert (installed / ".venv/old").exists() and "are there already" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("why", ["another package is needed", "it does not work", "it is for another card"])
+def test_packages_that_do_not_fit_are_replaced(installed, monkeypatch, why):
+    tried = []
+    run = install._run
+
+    def noted(command, *others, **named):
+        if "--trial" in command:
+            tried.append(install.UNFINISHED in str(command[0]))
+            if why == "it does not work" and len(tried) == 1:
+                return 1
+        elif "-r" in command and why == "another package is needed" and "--dry-run" not in command:
+            return 0  # as if it were there to download
+        return run(command, *others, **named)
+
+    monkeypatch.setattr(install, "_run", noted)
+    if why == "another package is needed":
+        (installed / "requirements.txt").write_text("a-package-that-is-not-there==1", encoding="utf-8")
+    if why == "it is for another card":
+        (install.packages_in(installed / ".venv") / "torch-2.9.1+cu126.dist-info").mkdir()
+    assert install.main(["--card", "none"]) == 0
+    assert not (installed / ".venv/old").exists() and tried == ([False, True] if why == "it does not work" else [True])
 
 
 @pytest.mark.parametrize("file, content, told", [
