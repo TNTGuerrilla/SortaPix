@@ -27,10 +27,18 @@ WAITING_PAGE = """<!DOCTYPE html>
 <body style="font-family: sans-serif; max-width: 40em; margin: 4em auto; padding: 0 1em; line-height: 1.5;">
 <h1>SortaPix is not set up yet</h1>
 <p>Finish the setup on the computer it runs on, in the browser window that SortaPix opened there.</p>
-<p>Is that window gone? In the SortaPix folder on that computer, run <code>python main_web.py --open</code>.
-If that computer has no screen, run <code>python main_web.py --link</code>, and open the link it shows on this device.</p>
+<p>Is that window gone? {again}</p>
 </body>
 </html>"""
+
+AGAIN_IN_TERMINAL = """In the SortaPix folder on that computer, run <code>python main_web.py --open</code>.
+If that computer has no screen, run <code>python main_web.py --link</code>, and open the link it shows on this device."""
+
+
+def _waiting_page():
+    again = f"On that computer, {launcher.how_to('open')}." if launcher.with_icon else AGAIN_IN_TERMINAL
+    return WAITING_PAGE.format(again=again)
+
 
 _finished = False
 _lock = threading.RLock()
@@ -92,7 +100,7 @@ class SetUpFirst:
             return await send({"type": "websocket.close", "code": 1008})
         headers = {"cache-control": "no-store"}
         if scope["method"] == "GET" and "text/html" in connection.headers.get("accept", ""):
-            response = HTMLResponse(WAITING_PAGE, status_code=403, headers=headers)
+            response = HTMLResponse(_waiting_page(), status_code=403, headers=headers)
         else:
             response = JSONResponse({"error": WAIT}, status_code=403, headers=headers)
         await response(scope, receive, send)

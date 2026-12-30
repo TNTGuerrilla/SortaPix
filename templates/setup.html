@@ -60,7 +60,7 @@
     {% if not users %}
     <form class="setup-other" method="post" action="/setup/skip">
         <h2>Or go on without a login</h2>
-        <p>Then anyone on your network can open SortaPix, see your photos, and change their tags, people and albums. You can add users later{% if on_host %} in Settings, on this computer{% else %}: on the computer that runs SortaPix, run <code>python main_web.py --users</code> in its folder{% endif %}.</p>
+        <p>Then anyone on your network can open SortaPix, see your photos, and change their tags, people and albums. You can add users later{% if on_host %} in Settings, on this computer{% else %}: on the computer that runs SortaPix, {{ how_to("users") }}{% endif %}.</p>
         <button type="submit" class="folders-button">Skip, I do not need a login</button>
     </form>
     <p><a class="setup-back" href="/setup/folders">Back to the folders</a></p>

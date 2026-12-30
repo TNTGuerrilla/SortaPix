@@ -118,9 +118,9 @@ def is_invited(connection):
 class NotOnHost(Exception):
     """Someone on another device asked for something that only works here."""
 
-    def __init__(self, message="This only works on the computer that runs SortaPix, in the browser that SortaPix "
-                               "opened there. To open it, run: python main_web.py --open"):
-        super().__init__(message)
+    def __init__(self, message=None):
+        super().__init__(message or "This only works on the computer that runs SortaPix, in the browser that SortaPix "
+                                    f"opened there. To open it, {launcher.how_to('open')}")
 
 
 def only_on_host(request: Request):

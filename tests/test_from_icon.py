@@ -70,6 +70,32 @@ def test_one_failure_does_not_end_the_listening(monkeypatch, capsys):
     assert "division by zero" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("with_icon, named, not_named", [
+    (True, "icon next to the clock", "python main_web.py"), (False, "python main_web.py", "icon next to the clock")])
+def test_people_are_told_what_works_for_them(monkeypatch, photo_library, with_icon, named, not_named):
+    """Someone who has never seen a terminal must not be sent to one."""
+    from fastapi.testclient import TestClient
+
+    import backend.api as api
+    from backend import users
+
+    monkeypatch.setattr(launcher, "with_icon", with_icon)
+    asks = {"headers": {"accept": "text/html"}, "follow_redirects": False}
+    texts = {}
+    browser = TestClient(api.app)
+    texts["folders"] = browser.get("/folders").text
+    texts["only here"] = browser.post("/api/browse").json()["error"]
+    monkeypatch.setattr(first_start, "finished", lambda: False)
+    texts["not set up"] = browser.get("/", **asks).text
+    monkeypatch.setattr(first_start, "finished", lambda: True)
+    users.add("Anna", "correct horse")
+    texts["login"] = browser.get("/login").text
+    browser.post("/login", data={"name": "Anna", "password": "correct horse"})
+    texts["settings"] = browser.get("/settings").text
+    for place, text in texts.items():
+        assert named in text and not_named not in text, place
+
+
 LISTENS = """
     import os, sys, threading, time
     sys.path.insert(0, {repo!r})

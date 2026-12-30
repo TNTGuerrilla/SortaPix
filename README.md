@@ -90,6 +90,7 @@ SortaPix/ # contains main files (main_web.py, main.py, config.py, requirements.t
 ├── utils/ # Image handling, OCR, color features, tag policy, logging
 ├── main_web.py # Entrypoint that starts the web server
 ├── launcher.py # Runs the server and puts updates in place
+├── tray.py # The same without a window, with an icon next to the clock (Windows)
 ├── main.py # Command line scanner
 ├── config.py # Configuration loader and defaults
 ```
@@ -160,18 +161,17 @@ The `data/media` and `data/people` folders are created automatically on first st
 
 ### 10. Launch the Application
 
-- In the terminal, run: `python main_web.py`
-
-- You should see output like: `Uvicorn running on http://0.0.0.0:8000`
+- **On Windows,** run `python main_web.py --tray` in the terminal, which you can close afterwards. SortaPix then runs without a window, with an [icon next to the clock](#the-icon-next-to-the-clock).
+- **On macOS or Linux,** or to see in the terminal what SortaPix does, run `python main_web.py`. You should see output like `Uvicorn running on http://0.0.0.0:8000`. SortaPix stops when you close the terminal.
 
 ### 11. Open the Web Interface
 
-- SortaPix opens in your web browser by itself when you start it in a terminal. To open it again later, run `python main_web.py --open` in the project folder.
+- SortaPix opens in your web browser by itself when you start it. To open it again later, click its icon, or run `python main_web.py --open` in the project folder.
 - From another device on your network, visit `http://<this computer's IP address>:8000`.
 
 You should see the SortaPix homepage. To open it when you are away from home, see [Opening SortaPix from other places](#opening-sortapix-from-other-places).
 
-"Show in Folder" and the window for choosing a folder open on the computer that runs SortaPix, so they are only offered there, in the browser that SortaPix opened itself. If they are missing on that computer, run `python main_web.py --open`. Other devices offer "Copy Address" and a text field instead.
+"Show in Folder" and the window for choosing a folder open on the computer that runs SortaPix, so they are only offered there, in the browser that SortaPix opened itself. If they are missing on that computer, click the icon, or run `python main_web.py --open`. Other devices offer "Copy Address" and a text field instead.
 
 ### 12. Set It Up
 
@@ -193,6 +193,21 @@ Until you finish these steps, SortaPix opens on no other device, so that nobody 
 - Use Search, Albums, People, Custom Tags, and Map to browse your media.
 - Use the options menu (three dots) on each photo or video to rename, view similar, hide, etc.
 
+## The Icon Next to the Clock
+
+On Windows, `python main_web.py --tray` starts SortaPix without a window. Its icon is next to the clock. Windows may hide it behind the small arrow there, and you can drag it out.
+
+Click the icon to open SortaPix in your browser. Right-click it for the rest:
+
+- **Map, Albums, Places** and the other pages open directly.
+- **Detect New Media** looks through your folders now.
+- **Install update** appears when there is a newer version. See [Updating](#updating).
+- **Users and passwords** opens a window for what only this computer may do: reset a forgotten password, let someone delete files, remove a user or bring them back, sign someone in by itself on this computer, and turn the [login](#users) off or on. It also erases what SortaPix has stored about photos that are gone, and shows the log.
+- **Start with Windows** starts SortaPix whenever you sign in to Windows. The browser stays closed then.
+- **Restart** and **Quit**. Your other devices can only open SortaPix while it runs.
+
+What the terminal would show is in `data/logs/sortapix.log`, without the list of opened pages. It is at most 1 MB large, and one older file is kept.
+
 ## Folders
 
 SortaPix does not move, rename, change or delete the photos and videos in your folders. It only remembers where they are, and what it found out about them. There are two exceptions: it adds the files you upload, and a user you allow it can [delete files](#deleting-files).
@@ -211,11 +226,11 @@ SortaPix does not move, rename, change or delete the photos and videos in your f
 
 **Hiding:** "Hide" in the options menu takes a photo out of view, and "Hide" on a person's page takes them off the People page. When you are signed in, both are only for you, and nobody else can tell. "Hide for everyone" is there too. The Hidden page brings both back. It also lists photos whose files are missing.
 
-**Erasing:** SortaPix keeps what it knows about the photos of folders you remove or untick, so that they can come back. To erase that for good, stop SortaPix and run `python main_web.py --erase` in the project folder. It shows what would go, asks first, and never touches the photos.
+**Erasing:** SortaPix keeps what it knows about the photos of folders you remove or untick, so that they can come back. To erase that for good, use "Users and passwords" in the menu of the [icon](#the-icon-next-to-the-clock), or stop SortaPix and run `python main_web.py --erase` in the project folder. Both show what would go, ask first, and never touch the photos.
 
 ### Deleting files
 
-Nobody can delete files until you allow it. Turn on the [users](#users), run `python main_web.py --users` on the computer that runs SortaPix, and choose who may. They then find "Delete file" in the options menu, and "Delete files" when several photos are selected.
+Nobody can delete files until you allow it. Turn on the [users](#users). On the computer that runs SortaPix, right-click its icon, choose "Users and passwords" (or run `python main_web.py --users`), and choose who may. They then find "Delete file" in the options menu, and "Delete files" when several photos are selected.
 
 A deleted file moves to a folder named `.sortapix-trash` at the top of its folder, so it stays on the same drive. For 30 days, "Restore" on the Hidden page puts it back where it was, with its tags, people and albums. After that, SortaPix erases the file and everything it knows about it. Only days on which SortaPix runs count, and nothing is erased while the folder is off your list or its drive is not connected.
 
@@ -250,7 +265,7 @@ Each person can have a name and password of their own. Everyone shares the same 
 
 With "Remember this device", a device stays signed in for 30 days, and otherwise for 8 hours.
 
-**On the computer that runs SortaPix,** `python main_web.py --users` in the project folder does what no user can do from another device: reset a forgotten password, remove a user or bring them back, let someone delete files, sign someone in by itself on this computer, and turn the login off or on.
+**On the computer that runs SortaPix,** "Users and passwords" in the menu of the [icon](#the-icon-next-to-the-clock), or `python main_web.py --users` in the project folder, does what no user can do from another device: reset a forgotten password, remove a user or bring them back, let someone delete files, sign someone in by itself on this computer, and turn the login off or on.
 
 After five wrong passwords, SortaPix makes that visitor wait, longer each time.
 
@@ -260,7 +275,7 @@ After five wrong passwords, SortaPix makes that visitor wait, longer each time.
 
 "Settings" shows which version you have, and whether there is a newer one. SortaPix asks GitHub once a week, which sends nothing about you or your photos, and you can turn that off there. All versions are listed on the [releases page](https://github.com/TNTGuerrilla/SortaPix/releases).
 
-**To install a new version,** open "Settings" and press "Install". While the [login](#users) is off, this works only on the computer that runs SortaPix, in the browser that SortaPix opened there, since anyone on your network could press the button otherwise. SortaPix then:
+**To install a new version,** choose "Install update" in the menu of the [icon](#the-icon-next-to-the-clock), or open "Settings" and press "Install". While the [login](#users) is off, this works only on the computer that runs SortaPix, in the browser that SortaPix opened there, since anyone on your network could press the button otherwise. SortaPix then:
 
 1. Downloads the new version and compares it with the checksum that GitHub publishes for it.
 2. Installs changed Python packages beside the current ones. This needs free space, about 3 GB, or 10 GB with graphics card support, and keeps whichever of the two you have.
@@ -268,7 +283,7 @@ After five wrong passwords, SortaPix makes that visitor wait, longer each time.
 
 Your photos, settings, and people are not touched. SortaPix is not available for a few minutes while it restarts.
 
-**With git,** SortaPix only tells you about new versions. Stop it with `Ctrl+C`, run `git pull`, activate the virtual environment (step 7 above), run the command from step 8 again, and start SortaPix.
+**With git,** SortaPix only tells you about new versions. Stop it with `Ctrl+C`, or "Quit" in the menu of its icon, run `git pull`, activate the virtual environment (step 7 above), run the command from step 8 again, and start SortaPix.
 
 **By hand,** for example without a virtual environment: stop SortaPix, copy the `data` folder somewhere safe, and extract `sortapix-<version>.zip` from the releases page over the old folder. Then run the command from step 8 again and start SortaPix. Do not use GitHub's "Source code" files for this, because their `data/config.json` and `data/blacklist.json` would replace yours.
 

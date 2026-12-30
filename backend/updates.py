@@ -292,7 +292,7 @@ def _obstacle(request):
         return hindrance
     if not users.is_on() and not host_link.is_host(request):
         return ("The login is off, so updates can only be installed on the computer that runs SortaPix, in the browser that SortaPix opened "
-                "there. If that one is closed, run there: python main_web.py --open")
+                f"there. If that one is closed, {launcher.how_to('open')}")
     return None
 
 

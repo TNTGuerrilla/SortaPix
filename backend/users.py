@@ -15,6 +15,8 @@ import unicodedata
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+import launcher
+
 FILE = "./data/auth.json"
 
 MAX_NAME = 50
@@ -225,8 +227,8 @@ def _changing():
         forget_cached()
         state = _load()
         if state is None:
-            raise Problem("The file with the users cannot be read. On the computer that runs SortaPix, run: "
-                          "python main_web.py --users")
+            raise Problem("The file with the users cannot be read. On the computer that runs SortaPix, "
+                          f"{launcher.how_to('users')}")
         state = json.loads(json.dumps(state))  # others may be reading this one
         yield state
         state["sessions"] = {key: session for key, session in state["sessions"].items() if session["until"] > _now()}
