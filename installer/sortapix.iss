@@ -215,7 +215,7 @@ function InstallPackages: String;
 var
   Progress: TOutputProgressWizardPage;
   Box: TNewMemo;
-  Status, Lines, Cancel, Ended, Chosen, Text, Previous: String;
+  Status, Lines, Cancel, Ended, Chosen, Text, Detail, Previous: String;
   Line: AnsiString;
   Code, Split, Seen: Integer;
 begin
@@ -258,10 +258,13 @@ begin
         Split := Pos('|', String(Line));
         if Split > 0 then begin
           Progress.SetProgress(StrToIntDef(Copy(String(Line), 1, Split - 1), 0), 100);
+          Line := Copy(Line, Split + 1, Length(Line));
+          Split := Pos('|', String(Line));
+          Detail := Copy(String(Line), 1, Split - 1);
           Text := UTF8Decode(Copy(Line, Split + 1, Length(Line)));
-          if Text <> Previous then
-            Progress.SetText(Text, '');
-          Previous := Text;
+          if Text + Detail <> Previous then
+            Progress.SetText(Text, Detail);
+          Previous := Text + Detail;
         end;
       end;
       ShowLines(Box, Lines, Seen);
@@ -273,8 +276,10 @@ begin
       Sleep(100);
     end;
     Sleep(100);
-    if LoadStringFromFile(Status, Line) then
+    if LoadStringFromFile(Status, Line) then begin
+      Line := Copy(Line, Pos('|', String(Line)) + 1, Length(Line));
       Text := UTF8Decode(Copy(Line, Pos('|', String(Line)) + 1, Length(Line)));
+    end;
     LoadStringFromFile(Ended, Line);
     if Trim(String(Line)) = '0' then
       Result := ''

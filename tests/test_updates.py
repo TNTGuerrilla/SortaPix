@@ -11,12 +11,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import launcher
-from backend import releases, updates
+from backend import releases, signatures, updates
 from database import folders
+
+KEY = Ed25519PrivateKey.generate()
 
 
 class Server:
@@ -61,8 +64,9 @@ def package(files, version="1.2.0", python="3.11", folder="SortaPix/", listed=No
 def release(address, body, version="1.2.0", **changes):
     asset = {"name": f"sortapix-{version}.zip", "browser_download_url": f"{address}/file",
              "digest": "sha256:" + hashlib.sha256(body).hexdigest(), "size": len(body)}
+    signature = {"name": f"sortapix-{version}.zip.sig", "browser_download_url": f"{address}/signature"}
     return {"tag_name": f"v{version}", "html_url": f"https://github.com/TNTGuerrilla/SortaPix/releases/tag/v{version}",
-            "draft": False, "prerelease": False, "assets": [asset], **changes}
+            "draft": False, "prerelease": False, "assets": [asset, signature], **changes}
 
 
 @pytest.fixture
@@ -93,13 +97,15 @@ def app(tmp_path, monkeypatch, server, login_files):
     monkeypatch.setattr(updates, "settings", {})
     monkeypatch.setattr(updates, "_progress", {})
     users.add("Anna", "a password")
+    monkeypatch.setattr(signatures, "public_keys", lambda: [signatures.written(KEY.public_key())])
     publish(server, {"backend/api.py": "new", "requirements.txt": "torch==1\n",
                      "requirements-gpu.txt": "torch==1+cu126\n-r requirements.txt\n"})
     return type("App", (), {"folder": tmp_path, "restarts": restarts, "server": server})
 
 
-def publish(server, files, body=None, **options):
+def publish(server, files, body=None, key=KEY, signed_version="1.2.0", **options):
     body = package(files, **options) if body is None else body
+    server.answers["/signature"] = signatures.sign(key, signed_version, hashlib.sha256(body).hexdigest()).encode()
     server.answers["/file"] = body
     server.answers["/releases"] = json.dumps([release(server.address, body)]).encode()
 
@@ -232,6 +238,34 @@ def test_a_file_that_does_not_match_its_checksum_is_refused(app):
     app.server.answers["/file"] += b"x"
     app.server.answers["/releases"] = json.dumps(found).encode()
     refused(app, "checksum")
+
+
+@pytest.mark.parametrize("options", [
+    {"key": Ed25519PrivateKey.generate()},
+    {"signed_version": "1.0.0"},  # an old version that was signed, offered as a new one
+])
+def test_an_update_that_the_maker_did_not_sign_is_refused(app, options):
+    publish(app.server, {"backend/api.py": "evil"}, **options)
+    refused(app, "not signed by the maker of SortaPix")
+    assert not (app.folder / "data/updates/new").exists()
+
+
+@pytest.mark.parametrize("signature", [b"", b"not a signature", b"\xff\x00", b"A" * 88, b"A" * 5_000_000],
+                         ids=["empty", "text", "bytes", "wrong", "endless"])
+def test_a_strange_signature_is_refused(app, signature):
+    app.server.answers["/signature"] = signature
+    refused(app, "not signed by the maker of SortaPix")
+
+
+def test_a_copy_without_a_key_installs_nothing(app, monkeypatch):
+    monkeypatch.setattr(signatures, "public_keys", lambda: [])
+    refused(app, "not signed by the maker of SortaPix")
+
+
+def test_a_release_without_a_signature_is_passed_over(server):
+    published = release(server.address, b"x")
+    published["assets"].pop()
+    assert newest(published) is None
 
 
 def test_a_download_that_breaks_off_is_refused(app):

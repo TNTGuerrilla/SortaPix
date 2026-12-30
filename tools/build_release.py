@@ -4,8 +4,10 @@
 
 It is made from a commit, never from the working folder, so nothing private can
 end up in it. To publish a version, raise VERSION in config.py, commit, run
-this, and attach the file to a GitHub release with the tag v<version>. The
-updater ignores releases without it.
+this, sign the file with tools/sign_release.py, and attach both files to a
+GitHub release with the tag v<version>. The updater ignores releases without
+them. New users also need the setup program from tools/build_installer.py, and
+installer/install.sh, attached under these names.
 """
 import argparse
 import json

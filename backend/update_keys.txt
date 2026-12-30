@@ -1,0 +1,2 @@
+# Updates are only installed when one of these keys has signed them.
+# tools/sign_release.py adds a key and signs releases.

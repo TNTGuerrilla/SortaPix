@@ -9,12 +9,14 @@ import urllib.request
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from backend import signatures
 from utils.download import https_context
 
 PAGE = "https://github.com/TNTGuerrilla/SortaPix/releases"
 API_URL = "https://api.github.com/repos/TNTGuerrilla/SortaPix/releases?per_page=30"
 URL_ENV = "SORTAPIX_UPDATE_URL"  # a test server on this PC
 MAX_LIST_BYTES = 8_000_000
+MAX_SIGNATURE_BYTES = 1000
 MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
 CHUNK_BYTES = 1 << 16
 TIMEOUT = 30
@@ -30,6 +32,7 @@ class Release:
     url: str
     sha256: str
     page: str
+    signature: str  # its address
 
 
 def version_numbers(text):
@@ -56,13 +59,13 @@ def _is_download_link(url):
     return parts.scheme == "https" and host == "github.com"
 
 
-def read_release(version, url, sha256, page):
+def read_release(version, url, sha256, page, signature):
     """A Release, or None when any part of it is not as it should be."""
-    if (version_numbers(version) is None or not _is_download_link(url)
+    if (version_numbers(version) is None or not _is_download_link(url) or not _is_download_link(signature)
             or not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256)
             or not isinstance(page, str) or not page.startswith(PAGE)):
         return None
-    return Release(version, url, sha256, page)
+    return Release(version, url, sha256, page, signature)
 
 
 def newest(published, current):
@@ -75,11 +78,13 @@ def newest(published, current):
         tag, assets = release.get("tag_name"), release.get("assets")
         if not isinstance(tag, str) or not tag.startswith("v") or not isinstance(assets, list):
             continue
-        for asset in assets:
-            if isinstance(asset, dict) and asset.get("name") == f"sortapix-{tag[1:]}.zip":
-                digest = asset.get("digest")
-                sha256 = digest.removeprefix("sha256:") if isinstance(digest, str) else None
-                found.append(read_release(tag[1:], asset.get("browser_download_url"), sha256, release.get("html_url")))
+        files = {asset["name"]: asset for asset in assets
+                 if isinstance(asset, dict) and isinstance(asset.get("name"), str)}
+        file, signature = (files.get(f"sortapix-{tag[1:]}.zip{end}", {}) for end in ("", ".sig"))
+        digest = file.get("digest")
+        sha256 = digest.removeprefix("sha256:") if isinstance(digest, str) else None
+        found.append(read_release(tag[1:], file.get("browser_download_url"), sha256, release.get("html_url"),
+                                  signature.get("browser_download_url")))
     found = [release for release in found if release and is_newer(release.version, current)]
     return max(found, key=lambda release: version_numbers(release.version), default=None)
 
@@ -108,6 +113,17 @@ def fetch():
             return json.loads(response.read(MAX_LIST_BYTES))
         except (OSError, http.client.HTTPException, ValueError, RecursionError) as e:
             raise UpdateError("GitHub's list of releases could not be read. Try again later.") from e
+
+
+def check_signature(release):
+    """Raises unless the maker of SortaPix has signed this very file as this version."""
+    with _open(release.signature, "application/octet-stream") as response:
+        try:
+            signature = response.read(MAX_SIGNATURE_BYTES).decode("ascii", "replace")
+        except (OSError, http.client.HTTPException) as e:
+            raise UpdateError("The download was interrupted. Try again.") from e
+    if not signatures.is_valid(release.version, release.sha256, signature):
+        raise UpdateError("This update is not signed by the maker of SortaPix, so it was not used.")
 
 
 def download(release, target, on_progress):

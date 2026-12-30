@@ -77,7 +77,7 @@ def available():
     found = _state().get("found")
     if not isinstance(found, dict):
         return None
-    release = releases.read_release(*(found.get(key) for key in ("version", "url", "sha256", "page")))
+    release = releases.read_release(*(found.get(key) for key in ("version", "url", "sha256", "page", "signature")))
     return release if release and releases.is_newer(release.version, VERSION) else None
 
 
@@ -250,6 +250,8 @@ def prepare(release):
         new, file = folder / "new", folder / "download.zip"
         if new.exists():
             shutil.rmtree(new)
+        # Of the checksum, which the download is then compared with.
+        releases.check_signature(release)
         _say("Downloading.")
         releases.download(release, file, lambda percent: _say(f"Downloading: {percent}%"))
         _say("Checking the download.")

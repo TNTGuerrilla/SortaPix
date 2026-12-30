@@ -9,6 +9,8 @@ pydantic==2.11.7
 httpx==0.28.1
 # Root certificates, so newer is always better.
 certifi>=2026.7.22
+# Checks who made an update.
+cryptography==51.0.1
 opencv-contrib-python==4.13.0.92
 # Other packages can pull in the plain and headless OpenCV builds, which
 # install the same cv2 module. Pinned to the contrib version so all three

@@ -304,7 +304,7 @@ After five wrong passwords, SortaPix makes that visitor wait, longer each time.
 
 **To install a new version,** choose "Install update" in the menu of the [icon](#the-icon-next-to-the-clock), or open "Settings" and press "Install". While the [login](#users) is off, this works only on the computer that runs SortaPix, in the browser that SortaPix opened there, since anyone on your network could press the button otherwise. SortaPix then:
 
-1. Downloads the new version and compares it with the checksum that GitHub publishes for it.
+1. Downloads the new version, and checks that the maker of SortaPix has signed it. A changed or fake version is not installed, even if someone managed to put it on the releases page.
 2. Installs changed Python packages beside the current ones. This needs free space, about 3 GB, or 10 GB with graphics card support, and keeps whichever of the two you have.
 3. Restarts, backs up the program and the database to `data/updates/backup`, and tries the new version. If it does not start, or the power fails, the previous version and database are put back.
 

@@ -36,11 +36,11 @@ def test_without_the_program_of_nvidia_there_is_no_card(monkeypatch):
 def pip(tmp_path):
     """With what it shows above the bar, and the lines in the box below it."""
     progress = install.Progress()
-    progress.shown, progress.notes = [], []
-    progress.show = lambda text, percent: progress.shown.append((text, percent))
+    progress.shown, progress.notes, details = [], [], []
+    progress.show = lambda text, percent, detail="": progress.shown.append((text, percent)) or details.append(detail)
     progress.note = progress.notes.append
     pip = install.Pip(progress, 1000, tmp_path)
-    pip.shown, pip.notes = progress.shown, progress.notes
+    pip.shown, pip.notes, pip.details = progress.shown, progress.notes, details
     return pip
 
 
@@ -57,6 +57,27 @@ def test_downloads_are_shown_with_their_size_and_move_the_bar(pip):
                          "The connection is interrupted. Trying again."]
     assert ("Downloading torch: 125 of 500 MB", 8) in pip.shown and ("Downloading torch: 500 of 500 MB", 26) in pip.shown
     assert [percent for _text, percent in pip.shown] == sorted(percent for _text, percent in pip.shown)
+
+
+def test_the_time_left_follows_the_speed_of_the_connection(pip, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(install.time, "monotonic", lambda: now[0])
+    pip.read("Using cached numpy-2.3.5-cp311-win_amd64.whl (100.0 MB)\n")  # says nothing about the connection
+    pip.read("Downloading torch-2.9.1-cp311-win_amd64.whl (600.0 MB)\n")
+    for second in range(1, 31):
+        now[0] += 1
+        pip.read(f"Progress {second * 2_000_000} of 600000000\n")
+    assert pip.details[1] == "" and pip.details[-1] == "About 7 minutes left for the downloads"  # 840 MB at 2 MB/s
+    for second in range(1, 31):
+        now[0] += 1
+        pip.read(f"Progress {60_000_000 + second * 10_000_000} of 600000000\n")
+    assert pip.details[-1] == "About a minute left for the downloads", "now it is 10 MB/s"
+
+
+@pytest.mark.parametrize("seconds, text", [(20, "Less than a minute"), (70, "About a minute"), (130, "About 2 minutes"),
+                                           (3300, "About 55 minutes"), (3700, "About an hour"), (9500, "About 3 hours")])
+def test_the_time_left_in_words(seconds, text):
+    assert install.in_words(seconds) == text
 
 
 def test_more_than_expected_does_not_run_past_the_downloads(pip):
@@ -90,14 +111,14 @@ def test_the_bar_never_goes_back(tmp_path):
     progress = install.Progress(tmp_path / "status")
     progress.show("a", 40)
     progress.show("b", 10)
-    assert (tmp_path / "status").read_text(encoding="utf-8") == "40|b"
+    assert (tmp_path / "status").read_text(encoding="utf-8") == "40||b"
 
 
 def test_an_installation_ends_with_an_environment(app):
     status, box = app / "status", app / "box"
     assert install.main(["--card", "none", "--status", str(status), "--lines", str(box)]) == 0
     assert install.python_in(app / ".venv").exists() and not (app / ".venv-unfinished").exists()
-    assert status.read_text(encoding="utf-8") == "100|Done"
+    assert status.read_text(encoding="utf-8") == "100||Done"
     lines = box.read_text(encoding="utf-8").splitlines()
     assert lines[0] == "Preparing Python" and lines[-1] == "Done" and "Looking for the packages" in lines
 

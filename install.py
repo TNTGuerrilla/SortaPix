@@ -4,8 +4,8 @@
 
 It makes the virtual environment .venv beside this file, installs what the
 requirements files ask for, and tries whether SortaPix works with it. The status
-file always holds one line for whoever shows the progress: a percentage, a bar,
-and what is being done. The other one gets a line for everything that was done.
+file always holds one line for whoever shows the progress, with bars between: a
+percentage, how long it still takes, and what is being done. The other one gets a line for everything that was done.
 As soon as the cancel file exists, it stops. Until everything has worked, the
 environment has another name, so that half of one is never used. An environment
 that has the right packages already is kept.
@@ -21,6 +21,8 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
+from collections import deque
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -104,14 +106,14 @@ class Progress:
     def note(self, text):
         print(text, file=self._lines or sys.stdout, flush=True)
 
-    def show(self, text, percent):
+    def show(self, text, percent, detail=""):
         percent = self._percent = max(self._percent, percent)
-        if self._status is None or (text, percent) == self._last:
+        if self._status is None or (text, percent, detail) == self._last:
             return
-        self._last = text, percent
+        self._last = text, percent, detail
         partial = self._status.with_name(self._status.name + ".part")
         try:
-            partial.write_text(f"{percent}|{text}", encoding="utf-8")
+            partial.write_text(f"{percent}|{detail}|{text}", encoding="utf-8")
             os.replace(partial, self._status)
         except PermissionError:
             self._last = None  # it is being read, and the next line comes soon
@@ -119,6 +121,16 @@ class Progress:
     def close(self):
         if self._lines:
             self._lines.close()
+
+
+def in_words(seconds):
+    if seconds < 45:
+        return "Less than a minute"
+    if seconds < 90:
+        return "About a minute"
+    if seconds < 57.5 * 60:
+        return f"About {seconds / 60:.0f} minutes"
+    return "About an hour" if seconds < 5400 else f"About {seconds / 3600:.0f} hours"
 
 
 UNITS = {"bytes": 1e-6, "kB": 1e-3, "MB": 1, "GB": 1e3}
@@ -135,7 +147,9 @@ class Pip:
     def __init__(self, progress, expected, folder):
         self._progress, self._expected, self._folder = progress, expected, folder
         self._found, self._sizes = set(), {}
+        self._comes = False  # rather than being there from earlier
         self._package, self._size, self._done = None, 0, 0  # what is downloaded now, and MB before it
+        self._loaded, self._speed = 0, deque()  # MB that really came, and when, for the last seconds
         self._waiting, self._there, self._all = [], set(), 0  # while unpacking
         self._lock = threading.Lock()
 
@@ -153,7 +167,7 @@ class Pip:
                 self._note_once(f"Found {name}")
             else:
                 size = float(file[5]) * UNITS.get(file[6], 0) if file[4] else 0
-                self._begin(package[1].replace("_", "-"), size)
+                self._begin(package[1].replace("_", "-"), size, file[1] == "Downloading")
                 size = f" ({file[4]})" if file[4] else ""
                 self._progress.note(f"Downloading {name}{size}" if file[1] == "Downloading" else
                                     f"{name} was downloaded earlier{size}")
@@ -175,15 +189,35 @@ class Pip:
             self._found.add(text)
             self._progress.note(text)
 
-    def _begin(self, name, size):
+    def _begin(self, name, size, comes):
         self._done += self._size
+        if self._comes:
+            self._loaded += self._size
+        if comes:
+            self._speed.append((time.monotonic(), self._loaded))
+        self._comes = comes
         self._package, self._size = name, size
         self._sizes[_same(name)] = size
 
     def _show_download(self, part):
         amount = f": {self._size * part:.0f} of {self._size:.0f} MB" if self._size >= 5 else ""
         done = min(1, (self._done + self._size * part) / self._expected)
-        self._progress.show(f"Downloading {self._package}{amount}", LOOKING + int((UNPACKING - LOOKING) * done))
+        self._progress.show(f"Downloading {self._package}{amount}", LOOKING + int((UNPACKING - LOOKING) * done),
+                            self._time_left(part))
+
+    def _time_left(self, part):
+        if self._comes:
+            now = time.monotonic()
+            self._speed.append((now, self._loaded + self._size * part))
+            while now - self._speed[0][0] > 20:
+                self._speed.popleft()
+        if len(self._speed) < 2:
+            return ""
+        (began, before), (now, after) = self._speed[0], self._speed[-1]
+        if now - began < 3 or after <= before:
+            return ""
+        left = max(self._size * (1 - part), self._expected - self._done - self._size * part)
+        return f"{in_words(left * (now - began) / (after - before))} left for the downloads"
 
     def look(self):
         """Pip says nothing while it unpacks, so this looks what is there."""
