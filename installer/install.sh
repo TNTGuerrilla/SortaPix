@@ -87,12 +87,15 @@ say "SortaPix will be installed in $APP."
 say "It downloads about 0.5 GB, or 3.5 GB if you have an NVIDIA graphics card, and later about 1.6 GB of AI models."
 ask "Go on?" y || exit 0
 
-OTHERS=no START=no
-ask "Let phones and computers in your home network open SortaPix?" y && OTHERS=yes
+# What was chosen before is the default, so it also stays when nobody is asked.
+OTHERS=no START=no OTHERS_BEFORE=y START_BEFORE=y
+grep -Eqs '"OTHER_DEVICES": *false' "$APP/data/config.json" && OTHERS_BEFORE=n
+ask "Let phones and computers in your home network open SortaPix?" "$OTHERS_BEFORE" && OTHERS=yes
 HAS_SYSTEMD=""
 if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
     HAS_SYSTEMD=1
-    ask "Start SortaPix by itself when this computer starts?" y && START=yes
+    [ -f "$SERVICE" ] && ! systemctl --user is-enabled --quiet sortapix.service && START_BEFORE=n
+    ask "Start SortaPix by itself when this computer starts?" "$START_BEFORE" && START=yes
 fi
 if ! command -v tesseract >/dev/null && command -v apt-get >/dev/null && [ -z "$YES" ] &&
         ask "Install Tesseract, which reads the text in photos? This asks for your password." y; then
@@ -118,10 +121,7 @@ if ! "$PYTHON" "$APP/install.py" --card "$CARD"; then
     fi
     stop "SortaPix was not installed."
 fi
-# With --yes, nobody was asked, so what was chosen before stays.
-if [ -z "$WAS_THERE" ] || [ -z "$YES" ]; then
-    "$APP/.venv/bin/python" "$APP/main_web.py" --other-devices "$OTHERS"
-fi
+"$APP/.venv/bin/python" "$APP/main_web.py" --other-devices "$OTHERS"
 
 mkdir -p "$(dirname "$COMMAND")"
 cat >"$COMMAND" <<COMMAND
