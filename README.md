@@ -287,8 +287,7 @@ These addresses work without any setup:
 
 - Your phone has to be in the same network as the computer that runs SortaPix, and not in the guest network of your router.
 - On the computer, "Settings" must say that other devices can open SortaPix.
-- **Windows may treat your home network as a public one,** and then lets no other device in. In the Windows settings, open "Network & internet", then the properties of your Wi-Fi or Ethernet, and choose "Private network". Do this only at home, not in a cafe or hotel.
-- If you did not give Windows permission during the installation, start the setup program again and leave "Let phones and computers in my home network open SortaPix" ticked.
+- Windows has to let other devices in. If you did not allow that during the installation, or it treats your home network as a public one, start the setup program again. Leave "Let phones and computers in my home network open SortaPix" ticked, and answer "Yes" when it asks whether this is your home network. That only concerns SortaPix, and does not change your network settings.
 
 ## Users
 

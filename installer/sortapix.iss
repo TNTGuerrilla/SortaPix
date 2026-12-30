@@ -314,29 +314,22 @@ begin
   Result := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
 end;
 
-{ The number and the name of the network that leads to the internet, if Windows
-  treats it as a public one. Windows 11 does that with every new network. }
-function FindPublicNetwork(var Name: String): Integer;
+{ The name of the network that leads to the internet, if Windows treats it as a
+  public one. Windows 11 does that with every new network. }
+function FindPublicNetwork: String;
 var
   Output: TExecOutput;
-  Code, I, Split: Integer;
+  Code, I: Integer;
 begin
-  Result := 0;
+  Result := '';
   try
-    if not ExecAndCaptureOutput(PowerShell, '-NoProfile -NonInteractive -Command "Get-NetConnectionProfile | ' +
+    if ExecAndCaptureOutput(PowerShell, '-NoProfile -NonInteractive -Command "Get-NetConnectionProfile | ' +
         'Where-Object { $_.NetworkCategory -eq ''Public'' -and $_.IPv4Connectivity -eq ''Internet'' } | ' +
-        'Select-Object -First 1 | ForEach-Object { ''{0}|{1}'' -f $_.InterfaceIndex, $_.Name }"',
-        '', SW_HIDE, ewWaitUntilTerminated, Code, Output) then
-      Exit;
+        'Select-Object -First 1 -ExpandProperty Name"', '', SW_HIDE, ewWaitUntilTerminated, Code, Output) then
+      for I := 0 to GetArrayLength(Output.StdOut) - 1 do
+        if Result = '' then
+          Result := Trim(Output.StdOut[I]);
   except
-    Exit;
-  end;
-  for I := 0 to GetArrayLength(Output.StdOut) - 1 do begin
-    Split := Pos('|', Output.StdOut[I]);
-    if (Result = 0) and (Split > 0) then begin
-      Result := StrToIntDef(Copy(Output.StdOut[I], 1, Split - 1), 0);
-      Name := Copy(Output.StdOut[I], Split + 1, Length(Output.StdOut[I]));
-    end;
   end;
 end;
 
@@ -354,26 +347,27 @@ begin
   Result := #39 + Result + #39;
 end;
 
-{ Lets the home network in, all with one question from Windows. }
+{ Lets the home network in, all with one question from Windows. Whether Windows
+  treats it as a public one stays as it is, because other programs may be
+  allowed only there. }
 procedure AllowOthers;
 var
-  Network, Code: Integer;
-  Name, Command: String;
+  Code: Integer;
+  Name, Netsh, Add, Command: String;
 begin
-  Network := FindPublicNetwork(Name);
-  if (Network > 0) and (MsgBox('Is "' + Name + '" your home network?' + #13#10#13#10 +
-      'Windows treats it as a public network, like one in a cafe, and lets no other device open SortaPix there.' + #13#10#13#10 +
-      'Yes: Windows treats it as a private network from now on, so your phone can open SortaPix.' + #13#10 +
-      'No: Nothing changes, and only this computer can open SortaPix there.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES) then
-    Network := 0;
-  Command := '& ' + Quoted(ExpandConstant('{sys}\netsh.exe')) + ' advfirewall firewall ';
-  Command := Command + 'delete rule name=' + Rule + '; ' + Command + 'add rule name=' + Rule +
-    ' dir=in action=allow protocol=TCP localport=8000 profile=private ' +
+  Netsh := '& ' + Quoted(ExpandConstant('{sys}\netsh.exe')) + ' advfirewall firewall ';
+  Add := '; ' + Netsh + 'add rule name=' + Rule + ' dir=in action=allow protocol=TCP localport=8000 ' +
     Quoted('program=' + ExpandConstant('{app}\python\python.exe'));
-  if Network > 0 then
-    Command := Command + '; Set-NetConnectionProfile -InterfaceIndex ' + IntToStr(Network) + ' -NetworkCategory Private';
+  Command := Netsh + 'delete rule name=' + Rule + Add + ' profile=private';
+  Name := FindPublicNetwork;
+  if (Name <> '') and (MsgBox('Is "' + Name + '" your home network?' + #13#10#13#10 +
+      'Windows treats it as a public network, like one in a cafe, and lets no other device open SortaPix there.' + #13#10#13#10 +
+      'Yes: Other devices in the same network can open SortaPix. This also counts for other public networks, so if you take ' +
+      'this computer along, add a login in SortaPix.' + #13#10#13#10 +
+      'No: Only this computer can open SortaPix there.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES) then
+    Command := Command + Add + ' profile=public remoteip=localsubnet';
   ShellExec('runas', PowerShell, '-NoProfile -NonInteractive -Command "' + Command + '"', '', SW_HIDE, ewWaitUntilTerminated, Code);
-  if not HasRule or ((Network > 0) and (FindPublicNetwork(Name) = Network)) then
+  if not HasRule then
     MsgBox('Windows does not let other devices in yet, so only this computer can open SortaPix. ' +
            'The README says how to change that later, under "If your phone cannot open SortaPix".', mbInformation, MB_OK);
 end;
