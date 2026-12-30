@@ -95,9 +95,36 @@ SortaPix/ # contains main files (main_web.py, main.py, config.py, requirements.t
 ├── config.py # Configuration loader and defaults
 ```
 
-## Setup Instructions
+## Installing
 
-These steps are written for Windows. On macOS or Linux, activate the virtual environment with `source .venv/bin/activate` in step 7.
+### On Windows
+
+1. Download `SortaPix-<version>-setup.exe` from the [releases page](https://github.com/TNTGuerrilla/SortaPix/releases/latest) and open it.
+2. Windows may say that it protected your PC, because the setup program is not signed by a publisher that it knows. If you downloaded it from the page above, choose "More info" and "Run anyway".
+3. Follow the steps. SortaPix opens in your browser at the end, and asks [where your photos are and who uses it](#12-set-it-up).
+
+You need no administrator rights, except for two optional things that Windows asks about: letting other devices in your home network open SortaPix, and Tesseract, which reads the text in photos. To uninstall SortaPix, use "Installed apps" in the Windows settings.
+
+### On Linux
+
+Run this in a terminal, as the user who will use SortaPix:
+
+```bash
+curl -fLO https://github.com/TNTGuerrilla/SortaPix/releases/latest/download/install.sh && bash install.sh
+```
+
+It asks a few questions, and then SortaPix runs in the background, also on a computer without a screen. There, it shows a link for doing the setup on another device. It needs Python 3.11, 3.12 or 3.13, and systemd for running in the background. Afterwards, `sortapix` in a terminal lists what you can do, such as `sortapix open`, `sortapix restart`, `sortapix users` and `sortapix uninstall`.
+
+### Good to know
+
+- Installing needs an internet connection and 4 GB of free space, or 11 GB with an NVIDIA graphics card. The AI models are downloaded at the first start, about 1.6 GB more.
+- Uninstalling never touches your photos. It asks whether to keep what SortaPix knows about them, such as tags, names, albums and users.
+- SortaPix is made for your home network. Do not make it reachable from the internet, for example with port forwarding: connections are not encrypted, and SortaPix can do whatever the user who installed it can do. See [Opening SortaPix from other places](#opening-sortapix-from-other-places).
+- **What was tried:** Windows 11, with the processor and with an RTX 3090, and Ubuntu 24.04 inside Windows (WSL), with the processor. It should also work on Windows 10, other Linux systems, and a Raspberry Pi with a 64-bit system, but nobody has tried those yet.
+
+## Setup by Hand
+
+You only need these steps to change the code of SortaPix, or to run it on macOS. They are written for Windows. On macOS or Linux, activate the virtual environment with `source .venv/bin/activate` in step 7.
 
 ### 1. Install Python (3.11 or newer, tested on 3.11.9)
 
