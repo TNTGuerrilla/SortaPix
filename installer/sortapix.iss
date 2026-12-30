@@ -137,8 +137,8 @@ begin
   CardPage := CreateInputOptionPage(wpSelectDir, 'Processor or graphics card',
     'What should SortaPix use to look through your photos?',
     'Both find the same things. An NVIDIA graphics card is about twice as fast, but needs a larger download.', True, False);
-  CardPage.Add('Processor (downloads about 0.6 GB, uses about 2 GB)');
-  CardPage.Add('NVIDIA graphics card (downloads about 3.5 GB, uses about 5 GB)');
+  CardPage.Add('Processor (downloads about 0.4 GB, uses about 2 GB)');
+  CardPage.Add('NVIDIA graphics card (downloads about 3 GB, uses about 5 GB)');
   if CardPackages = 'none' then begin
     CardPage.CheckListBox.ItemEnabled[Card] := False;
     CardPage.CheckListBox.ItemCaption[Card] := 'NVIDIA graphics card (none was found that SortaPix can use)';
