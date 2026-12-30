@@ -42,6 +42,16 @@ trying = False
 with_icon = False
 
 
+def how_to(what):
+    """What someone at this computer does to "open" SortaPix in a browser that
+    counts as being here, or to change the "users"."""
+    if with_icon:
+        return {"open": "right-click the SortaPix icon next to the clock, and choose Open SortaPix",
+                "users": "right-click the SortaPix icon next to the clock, and choose Users and passwords"}[what]
+    return {"open": "run this in the SortaPix folder: python main_web.py --open",
+            "users": "run this in the SortaPix folder: python main_web.py --users"}[what]
+
+
 # Files
 
 def _again_while_in_use(change, *args):
@@ -376,7 +386,7 @@ def serve(open_browser=False, for_icon=False):
 
     threading.Thread(target=when_ready, name="when-ready", daemon=True).start()
     updates.restart_to_install = stop_for_update
-    when_launcher_ends(stop, obey)
+    when_launcher_ends(lambda: stop_soon(0), obey)
     try:
         server.run()
     except KeyboardInterrupt:
@@ -452,6 +462,17 @@ def main(arguments):
         from backend.first_start import link_from_terminal
 
         link_from_terminal()
+        return 0
+    if "--tray" in arguments:
+        if sys.platform == "win32":
+            import tray
+
+            return tray.main(arguments)
+        print("The icon next to the clock is only made for Windows. SortaPix runs in this terminal instead.")
+    if "--users-window" in arguments:
+        from backend import host_window
+
+        host_window.run()
         return 0
     if "--serve" in arguments:
         return serve(open_browser="--open-browser" in arguments, for_icon="--for-icon" in arguments)

@@ -22,3 +22,5 @@ data/setup-unfinished
 data/updates/
 .venv-update/
 dist/
+data/logs/
+data/icon-introduced
