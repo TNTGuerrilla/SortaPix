@@ -4,7 +4,7 @@
 
 It contains the same files as the release for the updater, and a Python of its
 own. --python is a standalone build of it, as uv installs them. Without it, the
-one that runs this is used. Needs Inno Setup 6.6 or newer.
+one that runs this is used. Needs Inno Setup 6.6 or newer, and Pillow.
 """
 import argparse
 import os
@@ -41,6 +41,20 @@ def check_python(folder):
         sys.exit(f"This Python has packages of its own: {', '.join(extra)}")
 
 
+def draw_pictures(icon, folder):
+    """The logo, for the first and last page and for the corner of the others."""
+    from PIL import Image
+
+    with Image.open(icon) as file:
+        file.size = max(file.info.get("sizes", {file.size}))
+        logo = file.convert("RGBA")
+    side = Image.new("RGB", (328, 604), "#060F1F")
+    large = logo.resize((200, 200), Image.Resampling.LANCZOS)
+    side.paste(large, (64, 202), large)
+    side.save(folder / "side.png")
+    logo.resize((116, 116), Image.Resampling.LANCZOS).save(folder / "corner.png")
+
+
 def build(out, commit="HEAD", python=sys.base_prefix):
     python, out = Path(python).resolve(), Path(out).resolve()
     check_python(python)
@@ -48,9 +62,10 @@ def build(out, commit="HEAD", python=sys.base_prefix):
     with tempfile.TemporaryDirectory() as unpacked:
         with zipfile.ZipFile(release) as archive:
             archive.extractall(unpacked)
+        draw_pictures(Path(unpacked) / "SortaPix/static/favicon.ico", Path(unpacked))
         version = release.stem.removeprefix("sortapix-")
         subprocess.run([str(compiler()), "/Qp", f"/DVersion={version}", f"/DProgram={Path(unpacked) / 'SortaPix'}",
-                        f"/DPython={python}", f"/DOutput={out}", str(SCRIPT)], check=True)
+                        f"/DPython={python}", f"/DPictures={unpacked}", f"/DOutput={out}", str(SCRIPT)], check=True)
     return out / f"SortaPix-{version}-setup.exe"
 
 

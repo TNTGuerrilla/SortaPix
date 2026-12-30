@@ -1,5 +1,5 @@
 ; The setup wizard for Windows. Built by tools/build_installer.py, which passes
-; Version, Program (the unpacked release), Python and Output.
+; Version, Program (the unpacked release), Python, Pictures and Output.
 #define Name "SortaPix"
 #define Page "https://github.com/TNTGuerrilla/SortaPix"
 
@@ -21,6 +21,8 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 WizardStyle=modern dynamic
+WizardImageFile={#Pictures}\side.png
+WizardSmallImageFile={#Pictures}\corner.png
 SetupIconFile={#Program}\static\favicon.ico
 UninstallDisplayIcon={app}\static\favicon.ico
 UninstallDisplayName={#Name}
@@ -29,8 +31,11 @@ OutputBaseFilename=SortaPix-{#Version}-setup
 Compression=lzma2/max
 SolidCompression=yes
 CloseApplications=no
-; Packages and models come on top of the files in here.
-ExtraDiskSpaceRequired=3500000000
+
+[Messages]
+WizardSelectTasks=How should SortaPix run?
+SelectTasksDesc=You can change all of this later.
+SelectTasksLabel2=Choose what you want, then click Next.
 
 [Tasks]
 Name: lan; Description: "Let phones and computers in my home network open SortaPix (Windows asks for permission once)"
@@ -124,6 +129,8 @@ end;
 
 procedure InitializeWizard;
 begin
+  { It only knows the files in here, and not the packages. }
+  WizardForm.DiskSpaceLabel.Visible := False;
   CardPackages := FindCard;
   CardPage := CreateInputOptionPage(wpSelectDir, 'Processor or graphics card',
     'What should SortaPix use to look through your photos?',
@@ -138,6 +145,26 @@ begin
     CardPage.SelectedValueIndex := Card;
   if ExpandConstant('{param:CARD|}') = 'none' then
     CardPage.SelectedValueIndex := Processor;
+end;
+
+{ The same numbers as NEEDED in install.py. }
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  Free, Total: Int64;
+  Needed: Integer;
+begin
+  Result := True;
+  if CurPageID <> CardPage.ID then
+    Exit;
+  Needed := 4;
+  if CardPage.SelectedValueIndex = Card then
+    Needed := 11;
+  if GetSpaceOnDisk64(ExtractFileDrive(WizardDirValue), Free, Total) and (Free div 1073741824 < Needed) then begin
+    SuppressibleMsgBox(Format('SortaPix needs %d GB on drive %s while it is being installed, and %d GB are free. ' +
+      'Make some room, or go back and choose a folder on another drive.',
+      [Needed, ExtractFileDrive(WizardDirValue), Integer(Free div 1073741824)]), mbError, MB_OK, IDOK);
+    Result := False;
+  end;
 end;
 
 function RunPython(Python, Parameters: String): Integer;
