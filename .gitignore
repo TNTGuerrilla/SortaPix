@@ -21,6 +21,7 @@ data/host-browsers.json*
 data/setup-unfinished
 data/updates/
 .venv-update/
+.venv-unfinished/
 dist/
 data/logs/
 data/icon-introduced

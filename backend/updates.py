@@ -27,6 +27,7 @@ from backend import host_link, releases, users
 from backend.releases import UpdateError
 from config import VERSION, save_settings, settings
 from database import folders
+from install import requirements
 
 APP = launcher.ROOT
 WEEK, DAY = 7 * 24 * 3600, 24 * 3600
@@ -199,27 +200,13 @@ def _run(*command):
         raise UpdateError(f"The new packages could not be installed. {reason}")
 
 
-def _requirements(folder, cuda):
-    """What the requirements files in this folder ask for. An older CUDA
-    version than the installed one is raised to it, because the RTX 50 series
-    needs a newer one than the others."""
-    def text(name):
-        file = folder / name
-        return file.read_text(encoding="utf-8") if file.is_file() else ""
-
-    if cuda is None:
-        return "requirements.txt", text("requirements.txt"), ""
-    card = re.sub(r"(?<=[/+])cu(\d+)\b", lambda match: f"cu{max(cuda, int(match[1]))}", text("requirements-gpu.txt"))
-    return "requirements-gpu.txt", text("requirements.txt"), card
-
-
 def _prepare_packages(new):
     """Install changed packages beside the current ones, without touching
     those. Returns what the launcher has to exchange, or None."""
     match = re.search(r"\+cu(\d+)$", _installed_torch())
     cuda = int(match[1]) if match else None
-    file, base, card = _requirements(new, cuda)
-    if (file, base, card) == _requirements(APP, cuda):
+    file, base, card = requirements(new, cuda)
+    if (file, base, card) == requirements(APP, cuda):
         return None
     environment = _environment()
     if environment is None:
