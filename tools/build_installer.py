@@ -42,6 +42,22 @@ def check_python(folder):
         sys.exit(f"This Python has packages of its own: {', '.join(extra)}")
 
 
+def number_of(word, font):
+    """Which character of the font is shown for this word."""
+    from fontTools.ttLib import TTFont
+
+    with TTFont(font) as file:
+        names = file.getBestCmap()
+        first, *others = [names[ord(letter)] for letter in word]
+        for lookup in file["GSUB"].table.LookupList.Lookup:
+            for table in lookup.SubTable:
+                table = getattr(table, "ExtSubTable", table)
+                for ligature in getattr(table, "ligatures", {}).get(first, []):
+                    if ligature.Component == others:
+                        return file.getGlyphID(ligature.LigGlyph)
+    sys.exit(f"The font has nothing for {word!r}.")
+
+
 def draw_logo(size, font):
     """The logo of the pages, which is a character of the font with the icons."""
     from matplotlib.ft2font import FT2Font
@@ -50,7 +66,7 @@ def draw_logo(size, font):
 
     character = FT2Font(str(font))
     character.set_size(size * 4, 72)
-    character.load_glyph(character.get_name_index("hub"))
+    character.load_glyph(number_of("hub", font))
     outline = Outline(*character.get_path())
     (left, bottom), (right, top) = outline.get_extents().get_points()
     scale = size * 4 / max(right - left, top - bottom)
