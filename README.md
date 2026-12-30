@@ -252,7 +252,7 @@ These addresses work without any setup:
 
 **Away from home,** a VPN app is the simplest and safest way: install it on both devices, then open the IP address it gives the computer that runs SortaPix.
 
-**With your own domain name,** for example through Cloudflare, open `http://localhost:8000/settings` on the computer that runs SortaPix, type the name (such as `photos.example.com`) under "Your Own Web Addresses", and save. It works right away. SortaPix refuses names it does not know, because a harmful website could otherwise pose as SortaPix and reach your photos. Entering `*` accepts every name and turns this protection off. The setting is stored as `ALLOWED_HOSTS` in `data/config.json`.
+**With your own domain name,** for example through Cloudflare, open the Settings page on the computer that runs SortaPix, in the browser that SortaPix opened itself (click its icon, or run `python main_web.py --open`), type the name (such as `photos.example.com`) under "Your Own Web Addresses", and save. It works right away. SortaPix refuses names it does not know, because a harmful website could otherwise pose as SortaPix and reach your photos. Entering `*` accepts every name and turns this protection off. The setting is stored as `ALLOWED_HOSTS` in `data/config.json`.
 
 **Warning:** The login is off if you skipped it during the setup. Without it, anyone who can open SortaPix's address can see your photos and change their tags, people, and albums, so add one before you use a public address.
 

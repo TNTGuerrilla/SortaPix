@@ -46,6 +46,7 @@ def test_saving_settings_preserves_keys_the_form_does_not_post(tmp_path, monkeyp
     fresh = config.load_settings()
     monkeypatch.setattr(config, "settings", fresh)
     monkeypatch.setattr(api, "settings", fresh)
+    monkeypatch.setattr(api.host_link, "is_host", lambda request: True)
 
     api.update_settings(
         request=None,
