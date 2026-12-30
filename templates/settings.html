@@ -57,7 +57,7 @@
                 <option value="yes"{% if other_devices %} selected{% endif %}>Phones and computers in the home network can open SortaPix</option>
                 <option value="no"{% if not other_devices %} selected{% endif %}>Only the computer that runs SortaPix</option>
             </select>
-            <p style="margin-top: 8px; font-size: 13px; color: var(--text-muted);">Takes effect after restarting SortaPix. If other devices still cannot open it, the firewall of the computer that runs SortaPix has to allow it.{% if not on_host %} This and Tesseract can only be changed in the browser of the computer that runs SortaPix.{% endif %}</p>
+            <p style="margin-top: 8px; font-size: 13px; color: var(--text-muted);">Takes effect after restarting SortaPix. If other devices still cannot open it, the firewall of the computer that runs SortaPix has to allow it.{% if not on_host %} This and Tesseract can only be changed in the browser that SortaPix opened on its own computer.{% endif %}</p>
         </div>
 
         <div class="form-group">
@@ -72,10 +72,10 @@
 
         <div class="form-group">
             <label for="allowed_hosts" style="display: block; margin-bottom: 8px; font-weight: 500; color: var(--text-secondary);">Your Own Web Addresses</label>
-            <input type="text" id="allowed_hosts" name="allowed_hosts" value="{{ allowed_hosts }}"
+            <input type="text" id="allowed_hosts" name="allowed_hosts"{% if not on_host %} disabled{% endif %} value="{{ allowed_hosts }}"
                 placeholder="e.g. photos.example.com"
                 style="width: 100%; box-sizing: border-box; background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px; padding: 12px; color: var(--text-primary);">
-            <p style="margin-top: 8px; font-size: 13px; color: var(--text-muted);">Most people can leave this empty. Fill it in only if you open SortaPix through a domain name you own, for example with Cloudflare. Separate several with commas.{% if not login_on %} Add a user below first: without one, anyone who can open that address can see and change your library.{% endif %}</p>
+            <p style="margin-top: 8px; font-size: 13px; color: var(--text-muted);">Most people can leave this empty. Fill it in only if you open SortaPix through a domain name you own, for example with Cloudflare. Separate several with commas.{% if not on_host %} It can only be changed in the browser of the computer that runs SortaPix.{% endif %}{% if not login_on %} Add a user below first: without one, anyone who can open that address can see and change your library.{% endif %}</p>
         </div>
 
         <div style="margin-top: 12px; display: flex; justify-content: flex-end;">

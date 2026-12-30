@@ -121,9 +121,10 @@ def save(client, **extra):
     return client.post("/settings", data=extra)
 
 
-def test_the_settings_page_adds_and_removes_names_at_once(client):
+def test_the_settings_page_adds_and_removes_names_at_once(client, monkeypatch):
     import config
 
+    monkeypatch.setattr("backend.host_link.is_host", lambda request: True)
     assert save(client, allowed_hosts=" https://photos.example.com/ , Album.example, ,").status_code == 303
     assert json.load(open(config.CONFIG_FILE))["ALLOWED_HOSTS"] == ["photos.example.com", "album.example"]
     assert get(client, "photos.example.com").status_code == 200
