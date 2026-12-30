@@ -148,7 +148,7 @@ def test_nothing_a_user_does_changes_a_photo(app, photo_library, untouched, prot
         assert photo_library.row(a)["Path"] == str(new / "renamed.jpg") and "Another name.jpg" in tiles(client)
 
         post(f"/api/folders/{folder.id}/remove")
-        chosen, _lines = erase._find()
+        chosen, _lines = erase.find()
         assert len(chosen) == 5
         erase.erase(chosen)
         assert [os.path.basename(path) for _id, path in _paths()] == ["up.jpg"]

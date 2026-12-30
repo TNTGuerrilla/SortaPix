@@ -192,7 +192,7 @@ def test_nothing_counts_or_lists_it(photo_library, folder):
     trash.delete(media_id)
     assert folders.counts([folder.path]) == {folder.path: (0, 0, 0)}
     assert folders.known_subfolders(folder.path) == []
-    assert erase._find() == ({}, [])
+    assert erase.find() == ({}, [])
     conn = db._connect()
     sql, values = folders.reachable()
     assert conn.execute(f"SELECT COUNT(*) FROM Media WHERE {sql}", values).fetchone() == (0,)
@@ -803,7 +803,7 @@ def test_erase_also_forgets_what_was_deleted_in_a_folder_that_is_left_out(photo_
     else:
         folders.remove(folder.id)
     before = files(photo_library)
-    chosen, lines = erase._find()
+    chosen, lines = erase.find()
     assert set(chosen) == {media_id, kept}
     assert any("2 deleted ones" in line and "stay" in line and ".sortapix-trash" in line for line in lines), lines
     erase.erase(chosen)

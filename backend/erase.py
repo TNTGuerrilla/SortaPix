@@ -11,7 +11,11 @@ from database import db, folders, stack_store
 from utils import face_sources, previews
 
 
-def _find():
+MEANING = ("Erasing them deletes their tags, names, places in albums, previews and learned faces, for good. The photos "
+           "themselves are not touched. If you add their folder again, they are analyzed like new ones.")
+
+
+def find():
     """({number: fingerprint} of what would be erased, lines that describe it)."""
     conn = db._connect()
     try:
@@ -144,20 +148,24 @@ def forget(chosen):
     return faces
 
 
+def outcome(chosen, faces):
+    return (f"Done. What was stored about {len(chosen)} {'photo' if len(chosen) == 1 else 'photos'} is gone, "
+            f"with {faces} saved {'face' if faces == 1 else 'faces'}.")
+
+
 def run_from_terminal():
     if launcher.is_running():
         print("Stop SortaPix first, then run this again.")
         return
     db.init_db()
-    chosen, lines = _find()
+    chosen, lines = find()
     if not chosen:
         print("There is nothing to erase.")
         return
     print("SortaPix still knows these photos, so that they can come back:")
     for line in lines:
         print(f"  {line}")
-    print("Erasing them deletes their tags, names, places in albums, previews and learned faces, for good.")
-    print("The photos themselves are not touched. If you add their folder again, they are analyzed like new ones.")
+    print(MEANING)
     try:
         word = input('Type "erase" to do this, or press Enter to stop: ')
     except (EOFError, KeyboardInterrupt):
@@ -166,6 +174,4 @@ def run_from_terminal():
     if word.strip().casefold() != "erase":
         print("Nothing was erased.")
         return
-    faces = erase(chosen)
-    print(f"Done. What was stored about {len(chosen)} {'photo' if len(chosen) == 1 else 'photos'} is gone, "
-          f"with {faces} saved {'face' if faces == 1 else 'faces'}.")
+    print(outcome(chosen, erase(chosen)))
