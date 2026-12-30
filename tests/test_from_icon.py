@@ -32,6 +32,16 @@ def test_until_the_setup_is_done_every_page_is_the_setup(opened, monkeypatch):
     assert opened == ["/", "/"]
 
 
+def test_with_a_login_pages_open_even_without_a_folder(opened, monkeypatch):
+    """After its only folder was removed and erased, for example."""
+    from backend import users
+
+    users.add("Anna", "correct horse")
+    monkeypatch.setattr(first_start, "finished", lambda: False)
+    from_icon.obey("open /settings")
+    assert opened == ["/settings"]
+
+
 def test_a_scan_starts_in_the_servers_own_thread(monkeypatch):
     """asyncio only lets a task start there."""
     async def run():

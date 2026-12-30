@@ -1,15 +1,15 @@
 """What the icon next to the clock asks for, see tray.py. Its lines come through
 a pipe that only the program that started this server has, so whoever sent them
 is at this computer."""
-from backend import first_start, host_link, scanner, updates
+from backend import first_start, host_link, scanner, updates, users
 
 # The server's event loop, once it runs.
 loop = None
 
 
 def _open(page):
-    # Every other page would only say that the setup comes first.
-    host_link.open_browser(page if first_start.finished() else "/")
+    # Without a login, every other page would only say that the setup comes first.
+    host_link.open_browser(page if first_start.finished() or users.is_on() else "/")
 
 
 def _scan():
