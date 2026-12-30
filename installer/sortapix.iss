@@ -292,14 +292,90 @@ begin
   end;
 end;
 
+function HasRule: Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall show rule name="' + Rule + '"', '', SW_HIDE,
+                 ewWaitUntilTerminated, Code) and (Code = 0);
+end;
+
 procedure RemoveRule;
 var
   Code: Integer;
 begin
-  if Exec('netsh.exe', 'advfirewall firewall show rule name="' + Rule + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) and
-     (Code = 0) then
-    ShellExec('runas', 'netsh.exe', 'advfirewall firewall delete rule name="' + Rule + '"', '', SW_HIDE,
+  if HasRule then
+    ShellExec('runas', ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall delete rule name="' + Rule + '"', '', SW_HIDE,
               ewWaitUntilTerminated, Code);
+end;
+
+function PowerShell: String;
+begin
+  Result := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
+end;
+
+{ The number and the name of the network that leads to the internet, if Windows
+  treats it as a public one. Windows 11 does that with every new network. }
+function FindPublicNetwork(var Name: String): Integer;
+var
+  Output: TExecOutput;
+  Code, I, Split: Integer;
+begin
+  Result := 0;
+  try
+    if not ExecAndCaptureOutput(PowerShell, '-NoProfile -NonInteractive -Command "Get-NetConnectionProfile | ' +
+        'Where-Object { $_.NetworkCategory -eq ''Public'' -and $_.IPv4Connectivity -eq ''Internet'' } | ' +
+        'Select-Object -First 1 | ForEach-Object { ''{0}|{1}'' -f $_.InterfaceIndex, $_.Name }"',
+        '', SW_HIDE, ewWaitUntilTerminated, Code, Output) then
+      Exit;
+  except
+    Exit;
+  end;
+  for I := 0 to GetArrayLength(Output.StdOut) - 1 do begin
+    Split := Pos('|', Output.StdOut[I]);
+    if (Result = 0) and (Split > 0) then begin
+      Result := StrToIntDef(Copy(Output.StdOut[I], 1, Split - 1), 0);
+      Name := Copy(Output.StdOut[I], Split + 1, Length(Output.StdOut[I]));
+    end;
+  end;
+end;
+
+{ For a text in single quotes. PowerShell takes all of these for one. }
+function Quoted(Text: String): String;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 1 to Length(Text) do begin
+    Result := Result + Text[I];
+    if (Text[I] = #39) or (Text[I] = #$2018) or (Text[I] = #$2019) or (Text[I] = #$201A) or (Text[I] = #$201B) then
+      Result := Result + Text[I];
+  end;
+  Result := #39 + Result + #39;
+end;
+
+{ Lets the home network in, all with one question from Windows. }
+procedure AllowOthers;
+var
+  Network, Code: Integer;
+  Name, Command: String;
+begin
+  Network := FindPublicNetwork(Name);
+  if (Network > 0) and (MsgBox('Is "' + Name + '" your home network?' + #13#10#13#10 +
+      'Windows treats it as a public network, like one in a cafe, and lets no other device open SortaPix there.' + #13#10#13#10 +
+      'Yes: Windows treats it as a private network from now on, so your phone can open SortaPix.' + #13#10 +
+      'No: Nothing changes, and only this computer can open SortaPix there.', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES) then
+    Network := 0;
+  Command := '& ' + Quoted(ExpandConstant('{sys}\netsh.exe')) + ' advfirewall firewall ';
+  Command := Command + 'delete rule name=' + Rule + '; ' + Command + 'add rule name=' + Rule +
+    ' dir=in action=allow protocol=TCP localport=8000 profile=private ' +
+    Quoted('program=' + ExpandConstant('{app}\python\python.exe'));
+  if Network > 0 then
+    Command := Command + '; Set-NetConnectionProfile -InterfaceIndex ' + IntToStr(Network) + ' -NetworkCategory Private';
+  ShellExec('runas', PowerShell, '-NoProfile -NonInteractive -Command "' + Command + '"', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if not HasRule or ((Network > 0) and (FindPublicNetwork(Name) = Network)) then
+    MsgBox('Windows does not let other devices in yet, so only this computer can open SortaPix. ' +
+           'The README says how to change that later, under "If your phone cannot open SortaPix".', mbInformation, MB_OK);
 end;
 
 procedure SetUp;
@@ -316,12 +392,10 @@ begin
   if WizardIsTaskSelected('startup') then
     RunPython('.venv\Scripts\python.exe', '"' + ExpandConstant('{app}\main_web.py') + '" --start-with-windows');
   if not WizardSilent then
-    RemoveRule;
-  if WizardIsTaskSelected('lan') and not WizardSilent then
-    { Declining is fine. SortaPix then works on this computer. }
-    ShellExec('runas', 'netsh.exe', 'advfirewall firewall add rule name="' + Rule + '" dir=in action=allow protocol=TCP ' +
-              'localport=8000 profile=private program="' + ExpandConstant('{app}\python\python.exe') + '"', '', SW_HIDE,
-              ewWaitUntilTerminated, Code);
+    if WizardIsTaskSelected('lan') then
+      AllowOthers
+    else
+      RemoveRule;
   if WizardIsTaskSelected('tesseract') and not WizardSilent then
     if not Exec('winget.exe', 'install --id UB-Mannheim.TesseractOCR -e --accept-source-agreements --accept-package-agreements',
                 '', SW_SHOW, ewWaitUntilTerminated, Code) or not HasTesseract then

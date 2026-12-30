@@ -283,6 +283,13 @@ These addresses work without any setup:
 
 **Warning:** The login is off if you skipped it during the setup. Without it, anyone who can open SortaPix's address can see your photos and change their tags, people, and albums, so add one before you use a public address.
 
+### If your phone cannot open SortaPix
+
+- Your phone has to be in the same network as the computer that runs SortaPix, and not in the guest network of your router.
+- On the computer, "Settings" must say that other devices can open SortaPix.
+- **Windows may treat your home network as a public one,** and then lets no other device in. In the Windows settings, open "Network & internet", then the properties of your Wi-Fi or Ethernet, and choose "Private network". Do this only at home, not in a cafe or hotel.
+- If you did not give Windows permission during the installation, start the setup program again and leave "Let phones and computers in my home network open SortaPix" ticked.
+
 ## Users
 
 Each person can have a name and password of their own. Everyone shares the same photos, tags, people and albums, and may change all of them. You can add them during the [setup](#12-set-it-up), or later:
