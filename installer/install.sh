@@ -118,7 +118,10 @@ if ! "$PYTHON" "$APP/install.py" --card "$CARD"; then
     fi
     stop "SortaPix was not installed."
 fi
-"$APP/.venv/bin/python" "$APP/main_web.py" --other-devices "$OTHERS"
+# With --yes, nobody was asked, so what was chosen before stays.
+if [ -z "$WAS_THERE" ] || [ -z "$YES" ]; then
+    "$APP/.venv/bin/python" "$APP/main_web.py" --other-devices "$OTHERS"
+fi
 
 mkdir -p "$(dirname "$COMMAND")"
 cat >"$COMMAND" <<COMMAND
