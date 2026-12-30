@@ -1,0 +1,6 @@
+# For Linux without an NVIDIA graphics card. The usual packages for Linux bring
+# several GB for such cards along. Everything else is as in requirements.txt.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.9.1+cpu
+torchvision==0.24.1+cpu
+-r requirements.txt

@@ -14,6 +14,7 @@ there.
 """
 import argparse
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -49,7 +50,10 @@ def requirements(folder, cuda):
         return file.read_text(encoding="utf-8") if file.is_file() else ""
 
     if cuda is None:
-        return "requirements.txt", text("requirements.txt"), ""
+        file = "requirements.txt"
+        if sys.platform == "linux" and platform.machine() == "x86_64" and (folder / "requirements-cpu.txt").is_file():
+            file = "requirements-cpu.txt"
+        return file, text("requirements.txt"), text(file) if file != "requirements.txt" else ""
     card = re.sub(r"(?<=[/+])cu(\d+)\b", lambda match: f"cu{max(cuda, int(match[1]))}", text("requirements-gpu.txt"))
     return "requirements-gpu.txt", text("requirements.txt"), card
 

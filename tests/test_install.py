@@ -99,6 +99,25 @@ def test_the_card_of_the_rtx_50_series_stays_in_the_file_that_updates_compare(ap
     assert (app / "requirements-gpu.txt").read_text(encoding="utf-8") == "# torch==2.9.1+cu128\n"
 
 
+@pytest.mark.parametrize("system, machine, file", [("linux", "x86_64", "requirements-cpu.txt"),
+                                                   ("linux", "aarch64", "requirements.txt"),
+                                                   ("win32", "AMD64", "requirements.txt")])
+def test_linux_without_a_card_does_not_download_packages_for_one(app, monkeypatch, system, machine, file):
+    (app / "requirements-cpu.txt").write_text("for the processor", encoding="utf-8")
+    monkeypatch.setattr(install.sys, "platform", system)
+    monkeypatch.setattr(install.platform, "machine", lambda: machine)
+    name, _base, special = install.requirements(app, None)
+    assert (name, special) == (file, "for the processor" if "cpu" in file else "")
+
+
+def test_the_versions_in_all_lists_agree():
+    folder = install.Path(install.__file__).parent
+    versions = {name: dict(line.split("+")[0].split("==") for line in (folder / name).read_text(encoding="utf-8").splitlines()
+                           if line.startswith(("torch==", "torchvision=="))) for name in
+                ("requirements.txt", "requirements-cpu.txt", "requirements-gpu.txt")}
+    assert versions["requirements.txt"] == versions["requirements-cpu.txt"] == versions["requirements-gpu.txt"]
+
+
 def test_it_needs_no_package():
     import subprocess
 
