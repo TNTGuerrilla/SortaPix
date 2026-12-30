@@ -436,3 +436,13 @@ def test_trying_a_version_starts_no_work_on_the_library(monkeypatch):
                                             ({"OTHER_DEVICES": False}, "127.0.0.1")])
 def test_other_devices_can_be_kept_out(settings, host):
     assert launcher.host_for(settings) == host
+
+
+@pytest.mark.parametrize("installed, chosen, own", [(True, None, True), (False, None, False), (True, "HF_HOME", False),
+                                                    (True, "HF_HUB_CACHE", False)])
+def test_an_installed_copy_keeps_its_models_unless_a_place_was_chosen(tmp_path, monkeypatch, installed, chosen, own):
+    monkeypatch.setattr(launcher.os, "environ", {chosen: "elsewhere"} if chosen else {})
+    if installed:
+        (tmp_path / "release.json").touch()
+    launcher._choose_place_for_models(tmp_path)
+    assert (launcher.os.environ.get("HF_HUB_CACHE") == str(tmp_path / "models")) == own

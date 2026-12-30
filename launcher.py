@@ -501,14 +501,19 @@ def use_utf8_output():
             stream.reconfigure(encoding="utf-8", errors="replace")
 
 
+def _choose_place_for_models(root):
+    """An installed copy keeps its models with it, so that they go with it,
+    unless this computer has a place that all programs share."""
+    if (root / "release.json").exists() and not {"HF_HOME", "HF_HUB_CACHE"} & set(os.environ):
+        os.environ["HF_HUB_CACHE"] = str(root / MODELS)
+
+
 def main(arguments):
     """What main_web.py does. Returns the exit code."""
     use_utf8_output()
     # Everything is found relative to this folder, wherever the terminal is.
     os.chdir(ROOT)
-    if (ROOT / "release.json").exists():
-        # An installed copy keeps its models with it, so that they go with it.
-        os.environ.setdefault("HF_HUB_CACHE", str(ROOT / MODELS))
+    _choose_place_for_models(ROOT)
     if "--users" in arguments:
         from backend import users_terminal
 
