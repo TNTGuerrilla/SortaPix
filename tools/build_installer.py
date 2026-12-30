@@ -4,7 +4,8 @@
 
 It contains the same files as the release for the updater, and a Python of its
 own. --python is a standalone build of it, as uv installs them. Without it, the
-one that runs this is used. Needs Inno Setup 6.6 or newer, and Pillow.
+one that runs this is used. Needs Inno Setup 6.6 or newer, and the packages of
+SortaPix.
 """
 import argparse
 import os
@@ -41,18 +42,36 @@ def check_python(folder):
         sys.exit(f"This Python has packages of its own: {', '.join(extra)}")
 
 
-def draw_pictures(icon, folder):
-    """The logo, for the first and last page and for the corner of the others."""
+def draw_logo(size, font):
+    """The logo of the pages, which is a character of the font with the icons."""
+    from matplotlib.ft2font import FT2Font
+    from matplotlib.path import Path as Outline
+    from PIL import Image, ImageChops, ImageDraw
+
+    character = FT2Font(str(font))
+    character.set_size(size * 4, 72)
+    character.load_glyph(character.get_name_index("hub"))
+    outline = Outline(*character.get_path())
+    (left, bottom), (right, top) = outline.get_extents().get_points()
+    scale = size * 4 / max(right - left, top - bottom)
+    shape = Image.new("1", (size * 4, size * 4))
+    for polygon in outline.to_polygons():
+        part = Image.new("1", shape.size)
+        ImageDraw.Draw(part).polygon([((x - left) * scale, (top - y) * scale) for x, y in polygon], fill=1)
+        shape = ImageChops.logical_xor(shape, part)  # one inside another is a hole
+    logo = Image.new("RGBA", (size, size), "#19CFFF")
+    logo.putalpha(shape.convert("L").resize((size, size), Image.Resampling.LANCZOS))
+    return logo
+
+
+def draw_pictures(font, folder):
+    """For the first and last page, and for the corner of the others."""
     from PIL import Image
 
-    with Image.open(icon) as file:
-        file.size = max(file.info.get("sizes", {file.size}))
-        logo = file.convert("RGBA")
-    side = Image.new("RGB", (328, 604), "#060F1F")
-    large = logo.resize((200, 200), Image.Resampling.LANCZOS)
-    side.paste(large, (64, 202), large)
+    side, logo = Image.new("RGB", (328, 604), "#060F1F"), draw_logo(190, font)
+    side.paste(logo, (69, 207), logo)
     side.save(folder / "side.png")
-    logo.resize((116, 116), Image.Resampling.LANCZOS).save(folder / "corner.png")
+    draw_logo(116, font).save(folder / "corner.png")
 
 
 def build(out, commit="HEAD", python=sys.base_prefix):
@@ -62,7 +81,7 @@ def build(out, commit="HEAD", python=sys.base_prefix):
     with tempfile.TemporaryDirectory() as unpacked:
         with zipfile.ZipFile(release) as archive:
             archive.extractall(unpacked)
-        draw_pictures(Path(unpacked) / "SortaPix/static/favicon.ico", Path(unpacked))
+        draw_pictures(Path(unpacked) / "SortaPix/static/fonts/material-symbols-outlined.ttf", Path(unpacked))
         version = release.stem.removeprefix("sortapix-")
         subprocess.run([str(compiler()), "/Qp", f"/DVersion={version}", f"/DProgram={Path(unpacked) / 'SortaPix'}",
                         f"/DPython={python}", f"/DPictures={unpacked}", f"/DOutput={out}", str(SCRIPT)], check=True)

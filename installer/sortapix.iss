@@ -161,8 +161,7 @@ begin
     Needed := 11;
   if GetSpaceOnDisk64(ExtractFileDrive(WizardDirValue), Free, Total) and (Free div 1073741824 < Needed) then begin
     SuppressibleMsgBox(Format('SortaPix needs %d GB on drive %s while it is being installed, and %d GB are free. ' +
-      'Make some room, or go back and choose a folder on another drive.',
-      [Needed, ExtractFileDrive(WizardDirValue), Integer(Free div 1073741824)]), mbError, MB_OK, IDOK);
+      'Make some room, or go back and choose a folder on another drive.', [Needed, ExtractFileDrive(WizardDirValue), Integer(Free div 1073741824)]), mbError, MB_OK, IDOK);
     Result := False;
   end;
 end;
