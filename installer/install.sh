@@ -20,7 +20,7 @@ stop() { printf '\n%s\n' "$*" >&2; exit 1; }
 ask() { # question, default (y or n)
     local answer hint="[Y/n]"
     [ "$2" = n ] && hint="[y/N]"
-    if [ -n "$YES" ] || ! { : </dev/tty; } 2>/dev/null; then
+    if [ -n "$YES" ]; then
         [ "$2" = y ]
         return
     fi
@@ -77,6 +77,7 @@ while [ $# -gt 0 ]; do
     shift
 done
 
+{ : </dev/tty; } 2>/dev/null || YES=1  # there is nobody to ask
 [ "$(uname -s)" = Linux ] || stop "This installs SortaPix on Linux. For Windows, there is a setup program on the releases page."
 case "$(uname -m)" in x86_64 | aarch64) ;; *) stop "SortaPix needs a 64-bit system. This one is $(uname -m)." ;; esac
 PYTHON="$(find_python)" || stop "SortaPix needs Python 3.11, 3.12 or 3.13, with its venv part. On Debian, Ubuntu and Raspberry Pi OS:
