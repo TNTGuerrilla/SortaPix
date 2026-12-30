@@ -40,10 +40,12 @@ def test_the_shown_text_follows_pip():
     for line in ("Collecting torch==2.9.1+cu126\n", "Progress 5 of 10\n",
                  "  Downloading https://download.pytorch.org/whl/torch-2.9.1%2Bcu126-cp311-win_amd64.whl (2.6 GB)\n",
                  "Progress 1 of 4\n", "Progress 4 of 4\n", "Using cached open_clip_torch-3.3.0-py3-none-any.whl (1 MB)\n",
+                 "WARNING: Retrying (Retry(total=5, connect=None)) after connection broken by 'NewConnectionError'\n",
                  "Installing collected packages: a, b\n"):
         pip.read(line)
     assert shown == [("Downloading torch", -1), ("Downloading torch", 25), ("Downloading torch", 100),
                      ("Downloading open-clip-torch", -1),
+                     ("The connection is interrupted. Trying again.", -1),
                      ("Unpacking everything. This can take several minutes.", -1)]
 
 

@@ -117,6 +117,8 @@ class Pip:
         elif package_in(line):
             self._package = package_in(line)
             self._progress.say(f"Downloading {self._package}")
+        elif line.startswith("WARNING: Retrying"):
+            self._progress.say("The connection is interrupted. Trying again.")
         elif line.startswith("Installing collected packages"):
             self._progress.say("Unpacking everything. This can take several minutes.")
 
