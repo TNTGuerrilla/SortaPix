@@ -5,6 +5,7 @@ import os
 import re
 import socket
 import threading
+from urllib.parse import quote
 
 import pytest
 
@@ -246,6 +247,30 @@ def test_the_link_that_is_opened_works(visitor, monkeypatch):
     browser = visitor()
     browser.get(address[len(start):])
     assert is_on_host(browser)
+
+
+def test_a_link_can_lead_to_a_page(visitor, monkeypatch):
+    opened = []
+    monkeypatch.setattr(host_link.webbrowser, "open", lambda address: opened.append(address) or True)
+    host_link.open_browser("/albums")
+    [address] = opened
+    response = visitor().get(address[len(f"http://localhost:{launcher.PORT}"):])
+    assert response.headers["location"] == "/albums"
+
+
+@pytest.mark.parametrize("page", ["https://example.com/", "//example.com/", "/login/out", "albums", "/albums?x=1", "/open"])
+def test_a_link_leads_nowhere_else(visitor, page):
+    """The link is in the browser's list of visited pages, where anyone could
+    change it and send it on."""
+    browser = visitor()
+    response = browser.get(f"{host_link.create()}&next={quote(page)}")
+    assert is_on_host(browser)
+    assert response.headers["location"] == "/"
+
+
+def test_every_page_a_link_can_lead_to_is_there(visitor):
+    browser = visitor()
+    assert {page: browser.get(page).status_code for page in host_link.PAGES} == dict.fromkeys(host_link.PAGES, 200)
 
 
 @pytest.fixture

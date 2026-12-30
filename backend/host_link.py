@@ -23,6 +23,8 @@ FILE = "./data/host-browsers.json"
 COOKIE = "sortapix_host"
 LINK_SECONDS = 15 * 60
 BROWSER_SECONDS = 30 * 24 * 60 * 60
+# Where a link may lead. Nowhere else, as anyone can change an address.
+PAGES = ("/", "/albums", "/places", "/people", "/map", "/custom_tags", "/hidden", "/folders", "/settings")
 # "browsers" are on this computer. "guests" opened a link that was printed here,
 # and may set SortaPix up from another device. Each has links of its own.
 LINKS = {"browsers": "links", "guests": "guest links"}
@@ -132,15 +134,15 @@ def refuse(_request, error):
 
 
 @router.get("/open")
-def open_link(request: Request, key: str = ""):
+def open_link(request: Request, key: str = "", next: str = "/"):
     if _hash(key) in _load()[LINKS["guests"]]:
         return HTMLResponse(BUTTON_PAGE.format(key=html.escape(key)), headers={"cache-control": "no-store"})
-    return use_link(request, key)
+    return use_link(request, key, next)
 
 
 @router.post("/open")
-def use_link(request: Request, key: str = Form("")):
-    response = RedirectResponse("/", status_code=303, headers={"cache-control": "no-store"})
+def use_link(request: Request, key: str = Form(""), next: str = Form("/")):
+    response = RedirectResponse(next if next in PAGES else "/", status_code=303, headers={"cache-control": "no-store"})
     kind, cookie = _use(key, request.cookies.get(COOKIE, ""))
     if cookie is not None:
         response.set_cookie(COOKIE, cookie, max_age=BROWSER_SECONDS, httponly=True, samesite="strict",
@@ -166,11 +168,11 @@ def pick(kind):
         root.destroy()
 
 
-def open_browser():
-    """Open SortaPix in this computer's browser."""
+def open_browser(page="/"):
+    """Open SortaPix in this computer's browser, at one of PAGES."""
     address = f"http://localhost:{launcher.PORT}"
     try:
-        opened = webbrowser.open(address + create())
+        opened = webbrowser.open(address + create() + (f"&next={page}" if page != "/" and page in PAGES else ""))
     except Exception as e:
         print(f"[HOST] {e}")
         opened = False

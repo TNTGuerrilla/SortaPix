@@ -276,12 +276,20 @@ def clean_up():
 
 # The Settings page
 
-def _obstacle(request):
-    """Why this browser cannot install an update from the Settings page, or None."""
+def _hindrance():
+    """Why this copy cannot install updates itself, or None."""
     if (APP / ".git").exists():
         return "This copy of SortaPix came from git, so update it with: git pull"
     if restart_to_install is None:
         return "To install updates from here, start SortaPix with: python main_web.py"
+    return None
+
+
+def _obstacle(request):
+    """Why this browser cannot install an update from the Settings page, or None."""
+    hindrance = _hindrance()
+    if hindrance:
+        return hindrance
     if not users.is_on() and not host_link.is_host(request):
         return ("The login is off, so updates can only be installed on the computer that runs SortaPix, in the browser that SortaPix opened "
                 "there. If that one is closed, run there: python main_web.py --open")
@@ -326,16 +334,25 @@ def _install(release):
         _progress.update(error=str(e), working=None)
 
 
-@router.post("/updates/install")
-def install(request: Request):
-    obstacle = _obstacle(request)
-    if obstacle:
-        return JSONResponse({"error": obstacle}, status_code=403)
+def begin():
+    """Install the release that the last check found, unless that is not
+    possible or has begun already. For whoever is at this computer, or passed
+    _obstacle()."""
+    if _hindrance():
+        return
     with _starting:
         release = available()
         if release and not _progress.get("working"):
             _progress.update(error=None, working="Starting.")
             threading.Thread(target=_install, args=(release,), name="update", daemon=True).start()
+
+
+@router.post("/updates/install")
+def install(request: Request):
+    obstacle = _obstacle(request)
+    if obstacle:
+        return JSONResponse({"error": obstacle}, status_code=403)
+    begin()
     return status(request)
 
 

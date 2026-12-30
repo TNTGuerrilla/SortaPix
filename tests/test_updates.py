@@ -493,6 +493,27 @@ def test_without_a_login_only_this_computer_installs_updates(client, app):
     assert app.restarts == [1]
 
 
+def test_the_icon_installs_an_update_without_a_login(app):
+    """Whoever can press it is at the computer that runs SortaPix."""
+    from backend import users
+
+    users.turn(False)
+    updates.check()
+    updates.begin()
+    for _ in range(200):
+        if app.restarts:
+            break
+        time.sleep(0.02)
+    assert app.restarts == [1]
+
+
+def test_the_icon_installs_nothing_over_a_copy_from_git(app):
+    (app.folder / ".git").mkdir()
+    updates.check()
+    updates.begin()
+    assert ready(app) is None and not updates._progress.get("working")
+
+
 def test_visitors_who_are_not_signed_in_see_and_start_nothing(client):
     client.cookies.clear()
     assert client.get("/updates/status").status_code == 401

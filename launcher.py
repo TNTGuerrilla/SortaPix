@@ -13,6 +13,7 @@ to undo what an old one began.
 """
 import json
 import os
+import queue
 import shutil
 import signal
 import socket
@@ -37,6 +38,8 @@ STOP_SECONDS = 15
 # True in the process that only tries out a new version. The library must then
 # stay as it is, because the update may still be undone.
 trying = False
+# True in a server that was started by the icon next to the clock, see tray.py.
+with_icon = False
 
 
 # Files
@@ -295,9 +298,10 @@ def supervise(root=ROOT):
         subprocess.call([sys.executable, "-S", str(root / "main_web.py"), "--install-update"], cwd=root)
 
 
-def when_launcher_ends(stop):
+def when_launcher_ends(stop, obey=None):
     """Call stop() when the launcher is gone, however it ended: the server's
-    input is a pipe that closes with it."""
+    input is a pipe that closes with it. Until then, obey() gets each line that
+    the launcher sends."""
     # Moved away from standard input. On Windows, libraries such as numpy look at
     # that while they load, and would wait for the read below forever.
     pipe = os.dup(0)
@@ -307,8 +311,10 @@ def when_launcher_ends(stop):
 
     def watch():
         try:
-            while os.read(pipe, 1):
-                pass
+            with os.fdopen(pipe, "rb") as lines:
+                for line in lines:
+                    if obey is not None:
+                        obey(line.decode("utf-8", "replace").strip())
         except OSError:
             pass
         stop()
@@ -316,44 +322,61 @@ def when_launcher_ends(stop):
     threading.Thread(target=watch, name="launcher-watch", daemon=True).start()
 
 
-def serve(open_browser=False):
+def serve(open_browser=False, for_icon=False):
     """The server itself. Returns its exit code."""
+    global with_icon
+    with_icon = for_icon
+
     import uvicorn
 
-    from backend import host_link, updates
+    from backend import from_icon, host_link, updates
 
-    server = uvicorn.Server(uvicorn.Config("backend.api:app", host=HOST, port=PORT))
+    # The icon keeps a log. A line for each picture would push out the rest, and
+    # addresses have in them what people searched for.
+    server = uvicorn.Server(uvicorn.Config("backend.api:app", host=HOST, port=PORT, access_log=not for_icon))
     updating = threading.Event()
+    asked = queue.SimpleQueue()
 
     def stop():
         server.should_exit = True
 
-    def stop_for_update():
-        updating.set()
+    def stop_soon(code):
         stop()
-        late = threading.Timer(STOP_SECONDS, stop_now)
+        late = threading.Timer(STOP_SECONDS, stop_now, (code,))
         late.daemon = True
         late.start()
 
-    def stop_now():
+    def stop_for_update():
+        updating.set()
+        stop_soon(UPDATE_EXIT)
+
+    def stop_now(code):
         """A video being analyzed could hold it up for minutes. The next scan
         simply starts it again, but one being saved has to be finished."""
         analyzer = sys.modules.get("analyzer.categorize")
         if analyzer is not None:
             analyzer._saving.acquire(timeout=STOP_SECONDS)
-        os._exit(UPDATE_EXIT)
+        os._exit(code)
 
-    def open_when_ready():
+    def when_ready():
         while not server.started:
             if server.should_exit:
                 return
             time.sleep(0.1)
-        host_link.open_browser()
+        if open_browser:
+            host_link.open_browser()
+        while True:
+            from_icon.obey(asked.get())
 
-    if open_browser:
-        threading.Thread(target=open_when_ready, name="open-browser", daemon=True).start()
+    def obey(line):
+        if line == "stop":
+            stop_soon(0)
+        else:
+            asked.put(line)
+
+    threading.Thread(target=when_ready, name="when-ready", daemon=True).start()
     updates.restart_to_install = stop_for_update
-    when_launcher_ends(stop)
+    when_launcher_ends(stop, obey)
     try:
         server.run()
     except KeyboardInterrupt:
@@ -431,7 +454,7 @@ def main(arguments):
         link_from_terminal()
         return 0
     if "--serve" in arguments:
-        return serve(open_browser="--open-browser" in arguments)
+        return serve(open_browser="--open-browser" in arguments, for_icon="--for-icon" in arguments)
     if "--trial" in arguments:
         return trial()
     if "--install-update" in arguments:

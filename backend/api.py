@@ -28,7 +28,7 @@ from utils.fingerprint import fingerprint
 from utils.image import (UNSTORABLE_CHARACTERS, bare_label, ensure_people_folder, path_inside,
                          read_identity_embedding, read_photo, safe_label, write_crop)
 import launcher
-from backend import (auth, first_start, folders as folders_page, gallery, host_link, login, places, profile, progress, setup,
+from backend import (auth, first_start, folders as folders_page, from_icon, gallery, host_link, login, places, profile, progress, setup,
                      updates, users)
 from backend.hosts import KnownHostsOnly, parse_hosts
 from backend.pages import templates
@@ -48,6 +48,7 @@ async def lifespan(app: FastAPI):
         return
     if not first_start.finished() and not launcher.has_screen():
         print("[SETUP] SortaPix is not set up yet. For a link to do that from another device, run: python main_web.py --link")
+    from_icon.loop = asyncio.get_running_loop()
     threading.Thread(target=updates.clean_up, name="update-leftovers", daemon=True).start()
 
     # Warming happens on a background thread. Importing analyzer.categorize
