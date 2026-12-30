@@ -31,7 +31,7 @@ ask() { # question, default (y or n)
 find_python() {
     local name
     for name in python3 python3.13 python3.12 python3.11; do
-        if command -v "$name" >/dev/null && "$name" -c 'import sys, venv, ensurepip
+        if command -v "$name" >/dev/null && "$name" -I -c 'import sys, venv, ensurepip
 sys.exit(not (3, 11) <= sys.version_info[:2] <= (3, 13))' 2>/dev/null; then
             command -v "$name"
             return
@@ -42,7 +42,7 @@ sys.exit(not (3, 11) <= sys.version_info[:2] <= (3, 13))' 2>/dev/null; then
 
 # Prints the folder with the unpacked release. The checksum comes from GitHub.
 unpack() {
-    "$PYTHON" - "$RELEASES" "$ZIP" "$1" <<'PYTHON'
+    "$PYTHON" -I - "$RELEASES" "$ZIP" "$1" <<'PYTHON'
 import hashlib, json, sys, urllib.request, zipfile
 address, file, folder = sys.argv[1:]
 try:
@@ -140,13 +140,19 @@ case "${1:-help}" in
         read -r -p "Uninstall SortaPix? Your photos stay. [y/N] " answer
         case "$answer" in [Yy]*) ;; *) exit 0 ;; esac
         read -r -p "Keep what SortaPix knows about them (tags, names, albums, users)? [Y/n] " answer
-        cp "$APP/uninstall.py" "${TMPDIR:-/tmp}/sortapix-uninstall.$$" || exit 1
+        # A copy, as the original goes with the rest. In a folder that only this
+        # user can write to, and with -I, so that nobody else's code can run.
+        python="$(readlink -f "$APP/.venv/bin/python")"
+        [ -x "$python" ] || python=python3
+        copy="$(mktemp -d)" || exit 1
+        trap 'rm -rf "$copy"' EXIT
+        cp "$APP/uninstall.py" "$copy/uninstall.py" || exit 1
         service disable --now 2>/dev/null
         rm -f "$HOME/.config/systemd/user/sortapix.service"
         systemctl --user daemon-reload 2>/dev/null
-        case "$answer" in [Nn]*) python3 "${TMPDIR:-/tmp}/sortapix-uninstall.$$" --data --folder "$APP" ;; esac
-        python3 "${TMPDIR:-/tmp}/sortapix-uninstall.$$" --program --folder "$APP"
-        rm -f "${TMPDIR:-/tmp}/sortapix-uninstall.$$" "$0"
+        case "$answer" in [Nn]*) "$python" -I "$copy/uninstall.py" --data --folder "$APP" ;; esac
+        "$python" -I "$copy/uninstall.py" --program --folder "$APP"
+        rm -f "$0"
         echo "SortaPix was uninstalled."
         [ -d "$APP" ] && echo "What was kept is in $APP."
         exit 0 ;;
