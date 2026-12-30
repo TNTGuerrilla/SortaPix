@@ -17,7 +17,7 @@ FILES = ("data/media/metadata.db*", "data/auth.json*", "data/host-browsers.json*
 # Nothing but what SortaPix makes is ever in these.
 FOLDERS = ("data/users", "data/logs", "data/updates")
 # SortaPix makes only these kinds of files here.
-PICTURES = {"data/people": (".jpg", ".npy", ".json"), "static/thumbs": (".jpg", ".webp", ".mp4")}
+PICTURES = {"data/people": (".jpg", ".npy", ".source"), "static/thumbs": (".jpg", ".webm")}
 
 
 def delete_data(root=ROOT):

@@ -3,7 +3,7 @@ import uninstall
 
 MADE = ("data/media/metadata.db", "data/media/metadata.db-wal", "data/auth.json", "data/config.json", "data/users/1.jpg",
         "data/logs/sortapix.log", "data/updates/backup/files/x.py", "data/people/Ben/face_1.jpg",
-        "data/people/Ben/refs/1.npy", "static/thumbs/ab/1.webp", "data/host-browsers.json")
+        "data/people/Ben/refs/1.npy", "data/people/Ben/refs/1.source", "static/thumbs/ab/1.jpg", "static/thumbs/ab/1.webm", "data/host-browsers.json")
 NOT_MADE = ("data/media/photos/holiday.jpg", "data/uploads_temp/half.jpg", "data/clip_vocabulary.json",
             "data/people/Ben/notes.txt", "main_web.py")
 
