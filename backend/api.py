@@ -486,18 +486,18 @@ def update_settings(
     allowed_hosts: str = Form(None),
     other_devices: str = Form(None),
 ):
-    new_settings = dict(settings)
-    new_settings.update({
-        "TESSERACT_PATH": tesseract_path.strip() if tesseract_path and tesseract_path.strip() else None,
-        "ALLOWED_HOSTS": parse_hosts(allowed_hosts),
-    })
+    new_settings = {**settings, "ALLOWED_HOSTS": parse_hosts(allowed_hosts)}
+    if host_link.is_host(request):
+        # SortaPix starts this program, and anyone who could choose it from
+        # another device could have it start theirs.
+        new_settings["TESSERACT_PATH"] = tesseract_path.strip() if tesseract_path and tesseract_path.strip() else None
+        if other_devices in ("yes", "no"):
+            new_settings["OTHER_DEVICES"] = other_devices == "yes"
     from analyzer.embeddings import MODEL_SPECS
     if embedding_search in ({"off"} | set(MODEL_SPECS)):
         new_settings["EMBEDDING_SEARCH"] = embedding_search
     if use_gpu in ("yes", "no"):
         new_settings["USE_GPU"] = use_gpu == "yes"
-    if other_devices in ("yes", "no"):
-        new_settings["OTHER_DEVICES"] = other_devices == "yes"
     if map_heat in map(str, range(10, 101)):
         new_settings["MAP_HEAT"] = int(map_heat)
     save_settings(new_settings)

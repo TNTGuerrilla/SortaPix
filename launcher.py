@@ -527,6 +527,14 @@ def main(arguments):
 
         link_from_terminal()
         return 0
+    if "--other-devices" in arguments:
+        from config import save_settings, settings
+
+        answer = arguments[arguments.index("--other-devices") + 1:][:1]
+        if answer not in (["yes"], ["no"]):
+            return 1
+        save_settings({**settings, "OTHER_DEVICES": answer == ["yes"]})
+        return 0
     if "--quit" in arguments or "--start-with-windows" in arguments:
         if sys.platform != "win32":
             return 1

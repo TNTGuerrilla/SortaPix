@@ -228,14 +228,31 @@ begin
   end;
 end;
 
-procedure SetUp;
+procedure RemoveRule;
 var
   Code: Integer;
 begin
+  if Exec('netsh.exe', 'advfirewall firewall show rule name="' + Rule + '"', '', SW_HIDE, ewWaitUntilTerminated, Code) and
+     (Code = 0) then
+    ShellExec('runas', 'netsh.exe', 'advfirewall firewall delete rule name="' + Rule + '"', '', SW_HIDE,
+              ewWaitUntilTerminated, Code);
+end;
+
+procedure SetUp;
+var
+  Code: Integer;
+  Others: String;
+begin
+  Others := 'no';
+  if WizardIsTaskSelected('lan') then
+    Others := 'yes';
+  if RunPython('.venv\Scripts\python.exe', '"' + ExpandConstant('{app}\main_web.py') + '" --other-devices ' + Others) <> 0 then
+    SuppressibleMsgBox('Whether other devices can open SortaPix could not be saved. Please check it on the Settings page.',
+                       mbError, MB_OK, IDOK);
   if WizardIsTaskSelected('startup') then
     RunPython('.venv\Scripts\python.exe', '"' + ExpandConstant('{app}\main_web.py') + '" --start-with-windows');
-  if not FileExists(ExpandConstant('{app}\data\config.json')) and not WizardIsTaskSelected('lan') then
-    SaveStringToFile(ExpandConstant('{app}\data\config.json'), '{"OTHER_DEVICES": false}', False);
+  if not WizardSilent then
+    RemoveRule;
   if WizardIsTaskSelected('lan') and not WizardSilent then
     { Declining is fine. SortaPix then works on this computer. }
     ShellExec('runas', 'netsh.exe', 'advfirewall firewall add rule name="' + Rule + '" dir=in action=allow protocol=TCP ' +
@@ -298,8 +315,6 @@ begin
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
-var
-  Code: Integer;
 begin
   if CurUninstallStep <> usUninstall then
     Exit;
@@ -309,8 +324,6 @@ begin
         'Your photos stay in any case.', mbConfirmation, MB_YESNO, IDYES) = IDNO) then
     RunPython('python\python.exe', '"' + ExpandConstant('{app}\uninstall.py') + '" --data');
   RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'SortaPix');
-  if not UninstallSilent and Exec('netsh.exe', 'advfirewall firewall show rule name="' + Rule + '"', '', SW_HIDE,
-                                  ewWaitUntilTerminated, Code) and (Code = 0) then
-    ShellExec('runas', 'netsh.exe', 'advfirewall firewall delete rule name="' + Rule + '"', '', SW_HIDE,
-              ewWaitUntilTerminated, Code);
+  if not UninstallSilent then
+    RemoveRule;
 end;
