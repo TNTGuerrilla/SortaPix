@@ -389,6 +389,26 @@ def test_two_copies_have_names_of_their_own(tmp_path):
     assert len(names) == 2 and tray._name_for(str(tmp_path).upper()) in names
 
 
+# Messages
+
+@pytest.mark.parametrize("code, answer", [(10, True), (11, False), (1, "from Windows")])
+def test_a_question_is_asked_even_when_its_program_fails(monkeypatch, tmp_path, code, answer):
+    (tmp_path / "main_web.py").write_text("import sys, json\n"
+                                          "assert json.loads(sys.argv[2])['text'] == 'A \u732b?' and '--watched' in sys.argv\n"
+                                          f"raise SystemExit({code})", encoding="utf-8")
+    monkeypatch.setattr(launcher, "ROOT", tmp_path)
+    shown = []
+    monkeypatch.setattr(tray, "_message", lambda text, kind: shown.append(text) or 6)
+    assert tray.ask("A \u732b?", "Do it", "Cancel", safe="no") is (answer if answer != "from Windows" else True)
+    assert shown == (["A \u732b?\n\nDo it?"] if answer == "from Windows" else [])
+
+
+def test_the_answers_mean_the_same_on_both_sides():
+    from backend import look
+
+    assert (look.YES, look.NO) == (10, 11)
+
+
 # All of it
 
 PREPARES = f"""print({launcher.PREPARING!r}, flush=True)
@@ -441,7 +461,7 @@ def whole(tmp_path, monkeypatch):
     said, made = [], []
     monkeypatch.setattr(tray.shell32, "Shell_NotifyIconW", lambda what, data: True)
     monkeypatch.setattr(tray, "say", said.append)
-    monkeypatch.setattr(tray, "ask", lambda text, safe="yes": said.append(text) or whole.answers.pop(0))
+    monkeypatch.setattr(tray, "ask", lambda text, yes, no, safe="yes": said.append(text) or whole.answers.pop(0))
 
     def is_running():
         server = made[0].app.runner._server
@@ -525,7 +545,7 @@ def test_a_server_that_fails_is_started_again_after_a_question(whole):
     it = whole("sys.exit(3)")
     assert it.end() is None
     assert [note.split()[0] for note in it.notes()] == ["serve", "serve"] and len(it.said) == 2
-    assert "Start it again?" in it.said[0] and "sortapix.log" in it.said[0]
+    assert "because of an error" in it.said[0] and "sortapix.log" in it.said[0]
 
 
 def test_a_port_that_is_taken_later_is_named_as_the_reason(whole, monkeypatch):

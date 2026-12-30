@@ -11,6 +11,7 @@ never stays beside a new server.
 """
 import contextlib
 import ctypes
+import json
 import os
 import queue
 import subprocess
@@ -36,12 +37,13 @@ PATIENCE_SEC = 3 * launcher.STOP_SECONDS
 STARTING, RUNNING, STOPPING = "SortaPix is starting", "SortaPix", "SortaPix is stopping"
 UPDATING = "SortaPix is being updated. This takes a few minutes."
 ERASING = "SortaPix is stopped while stored data is erased"
-PORT_TAKEN = (f"SortaPix cannot start, because another program on this computer uses port {launcher.PORT}. "
-              "Close that program, and start SortaPix again.")
-STOPPED = "SortaPix has stopped because of an error. Start it again?\n\nWhat happened is in this file:\n{log}"
-CANCELS_UPDATE = ("SortaPix is preparing an update. Stopping it now cancels that, and you can install the update again "
-                  "later. Stop it anyway?")
-STILL_ENDING = "SortaPix was closed a moment ago and is still ending. Wait a minute, and start it again."
+# The first paragraph of a message is its title.
+PORT_TAKEN = (f"SortaPix cannot start\n\nAnother program on this computer uses port {launcher.PORT}. Close that program, "
+              "and start SortaPix again.")
+STOPPED = "SortaPix has stopped because of an error\n\nWhat happened is in this file:\n{log}"
+CANCELS_UPDATE = ("SortaPix is preparing an update\n\nStopping SortaPix now cancels that. You can install the update "
+                  "again later.")
+STILL_ENDING = "SortaPix is still ending\n\nIt was closed a moment ago. Wait a minute, and start it again."
 
 
 # The log
@@ -409,13 +411,29 @@ def _message(text, kind):
     return user32.MessageBoxW(None, text, "SortaPix", kind | TOPMOST | IN_FRONT)
 
 
+def _in_our_look(text, **options):
+    """Shown by a program of its own, see backend/look.py. True or False is the
+    answer, and None means that it could not be shown."""
+    try:
+        program = _start(launcher.ROOT, "-S", "main_web.py", "--message", json.dumps({"text": text, **options}),
+                         "--watched", stdin=subprocess.PIPE)
+        print(program.stdout.read().decode("utf-8", "replace"), end="")
+        return {10: True, 11: False}.get(program.wait())
+    except OSError:
+        return None
+
+
 def say(text):
-    _message(text, 0x30)
+    if _in_our_look(text) is None:
+        _message(text, 0x30)
 
 
-def ask(text, safe="yes"):
+def ask(text, yes, no, safe="yes"):
     """`safe` is what Enter answers."""
-    return _message(text, 0x24 if safe == "yes" else 0x124) == 6
+    answer = _in_our_look(text, yes=yes, no=no, safe=safe)
+    if answer is None:
+        return _message(f"{text}\n\n{yes}?", 0x24 if safe == "yes" else 0x124) == 6
+    return answer
 
 
 def _name_for(root):
@@ -590,7 +608,7 @@ class UsersWindow:
         self.log.follow(program.stdout, self._obey)
         self.finished.set()
         if program.wait() != 0 and not self._closed:
-            say(f"The window for users and passwords has ended because of an error.\n\nWhat happened is in this file:\n"
+            say(f"The window for users and passwords has ended because of an error\n\nWhat happened is in this file:\n"
                 f"{self.log.path}")
 
     def _obey(self, line):
@@ -621,6 +639,7 @@ class App:
         self.runner = Runner(root, self.log, self.tell, before_update=self.users.close)
         self.again = None  # with which options to start anew after this one has ended
         self._wanted_again = False
+        self._asking = None
 
     def tell(self, state):
         self.icon.call(self._tell, state)
@@ -655,7 +674,9 @@ class App:
     def choose(self, what):
         """Something in the menu was chosen."""
         if what in ("restart", "quit"):
-            if not self.runner.preparing or ask(CANCELS_UPDATE, safe="no"):
+            if self.runner.preparing:
+                self._beside(self._stop_after_asking, what)
+            else:
                 self.stop(what)
         elif what == "users":
             self.users.show()
@@ -663,10 +684,20 @@ class App:
             try:
                 set_start_with_windows(self.root, not starts_with_windows(self.root))
             except OSError as error:
-                say(f"This could not be changed. {error}")
+                self._beside(say, f"This could not be changed\n\n{error}")
         else:
             if self.runner.send(what) and what == "scan":
                 self.icon.notify("Looking for new photos and videos", "SortaPix shows how far it is at the bottom of its menu.")
+
+    def _beside(self, function, *arguments):
+        """The icon's own thread must not wait for an answer. One at a time."""
+        if self._asking is None or not self._asking.is_alive():
+            self._asking = threading.Thread(target=function, args=arguments, daemon=True)
+            self._asking.start()
+
+    def _stop_after_asking(self, what):
+        if ask(CANCELS_UPDATE, "Stop anyway", "Cancel", safe="no"):
+            self.stop(what)
 
     def end_with_windows(self):
         self.runner.stop("quit")
@@ -677,7 +708,7 @@ class App:
             self._work()
         except Exception as error:
             traceback.print_exc()
-            say(f"SortaPix had to stop. {type(error).__name__}: {error}")
+            say(f"SortaPix had to stop\n\n{type(error).__name__}: {error}")
         finally:
             self.runner.stop("quit")
             self.users.close()
@@ -719,7 +750,7 @@ class App:
                 self.users.finished.wait()
             elif ended == "failed":
                 self.tell(STOPPING)
-                if self._is_port_taken() or not ask(STOPPED.format(log=self.log.path)):
+                if self._is_port_taken() or not ask(STOPPED.format(log=self.log.path), "Start again", "Quit"):
                     return
             else:
                 self.again = {"restart": ["--quiet"], "updated": ["--updated"]}.get(ended)

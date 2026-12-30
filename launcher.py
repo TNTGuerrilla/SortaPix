@@ -534,6 +534,10 @@ def main(arguments):
         return serve(open_browser="--open-browser" in arguments, for_icon="--for-icon" in arguments)
     if "--watched" in arguments:
         when_launcher_ends(lambda: os._exit(1))
+    if "--message" in arguments:
+        from backend import look
+
+        return look.message(arguments[arguments.index("--message") + 1])
     if "--trial" in arguments:
         return trial()
     if "--install-update" in arguments:

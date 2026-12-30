@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 import launcher
-from backend import erase, host_window, users
+from backend import erase, host_window, look, profile, users
 
 PASSWORD = "correct horse"
 REAL_TELL = host_window._tell_the_icon
@@ -41,15 +41,13 @@ def window(monkeypatch, tk_root):
     root = tk.Toplevel(tk_root)
     root.withdraw()
     said, answers = [], []
-    for kind in ("showinfo", "showwarning"):
-        monkeypatch.setattr(host_window.messagebox, kind, lambda _title, text, **_options: said.append(text))
+    monkeypatch.setattr(look, "tell", lambda _parent, text: said.append(text))
 
-    def ask(_title, text, default, **_options):
-        assert default == "no", "Enter must not do something that is hard to take back"
+    def ask(_parent, text, yes, danger=False):
         said.append(text)
         return answers.pop(0)
 
-    monkeypatch.setattr(host_window.messagebox, "askyesno", ask)
+    monkeypatch.setattr(look, "ask", ask)
     told = []
     monkeypatch.setattr(host_window, "_tell_the_icon", told.append)
     window = host_window.Window(root)
@@ -360,6 +358,50 @@ def test_a_full_disk_is_said_in_the_form(window, monkeypatch):
 def test_an_unexpected_error_is_shown(window, monkeypatch):
     window.root.report_callback_exception(ValueError, ValueError("something odd"), None)
     assert "something odd" in window.said[-1]
+
+
+# How it looks
+
+def test_a_question_has_its_answers_on_the_buttons_and_enter_does_no_harm(tk_root):
+    for button, answer in (("yes", True), ("no", False)):
+        box = look.Box(tk_root, "Remove Ben?\n\nThey are signed out.", "Remove", "Cancel", safe="no", danger=True)
+        assert box.first is box.no and (box.yes["text"], box.no["text"]) == ("Remove", "Cancel")
+        getattr(box, button).invoke()
+        assert box.answer is answer and not box.winfo_exists()
+
+
+def test_a_message_has_one_button(tk_root):
+    box = look.Box(tk_root, "Nothing was erased")
+    assert not box.no and box.first is box.yes
+    box.yes.invoke()
+
+
+def test_a_message_can_be_shown_without_any_package():
+    """They may be exchanged while it is open."""
+    script = ("import sys; sys.path.insert(0, sys.argv[1]); from backend import look\n"
+              "print([name for name, module in sys.modules.items() if 'site-packages' in (getattr(module, '__file__', None) or '')])")
+    done = subprocess.run([sys.executable, "-S", "-c", script, str(Path(launcher.__file__).parent)], capture_output=True,
+                          text=True, timeout=60)
+    assert done.stdout.strip() == "[]", done.stderr
+
+
+@pytest.mark.parametrize("name", ["Anna", "\u732b", "?!", "\U0001f431"])
+def test_everyone_has_a_round_picture(name):
+    import io
+
+    from PIL import Image
+
+    user = users.add(name, PASSWORD)
+    for faded in (False, True):
+        face = Image.open(io.BytesIO(host_window._face(user, 32, 8, faded)))
+        assert face.size == (40, 32) and face.getpixel((8, 0))[3] == 0 and face.getpixel((24, 2))[3] == (100 if faded else 255)
+
+
+def test_a_new_picture_appears_in_the_list(ben, window, monkeypatch):
+    before = window.table.item(str(ben.id), "image")
+    monkeypatch.setattr(profile, "picture_version", lambda user_id: 5)
+    window.refresh()
+    assert window.table.item(str(ben.id), "image") != before
 
 
 def test_the_window_closes_when_the_icon_is_gone(window):
