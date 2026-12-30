@@ -64,11 +64,25 @@
         strip.hidden = short.quiet || short.part === undefined && !short.stopped;
     }
 
+    // Every name in one line. The Folders page has them in full.
+    const pen = document.createElement("canvas").getContext("2d");
+    function shortenNames() {
+        const names = [...list.querySelectorAll(".status-name")];
+        const widths = names.map(name => name.clientWidth);
+        names.forEach((name, at) => {
+            if (!widths[at]) return; // not on the screen
+            pen.font = getComputedStyle(name).font;
+            name.textContent = shortAddress(name.title, text => pen.measureText(text).width <= widths[at]);
+        });
+    }
+
     // One folder, or a part of it: a name and what is known about it.
     function row(name, right, part, below, className) {
         const made = element("li", className);
         const line = element("div", "status-row");
-        line.append(element("span", "status-name", name), element("span", "status-right", right));
+        const called = element("span", "status-name", name);
+        called.title = name;
+        line.append(called, element("span", "status-right", right));
         made.append(line);
         if (part !== undefined) made.append(newBar(part));
         const last = element("div", "status-below");
@@ -117,6 +131,7 @@
         total.textContent = parts.join(", ");
         total.hidden = !parts.length;
         list.replaceChildren(...rows);
+        shortenNames();
     }
 
     // Above the photos, for what stops them from appearing.
@@ -164,6 +179,7 @@
     }
 
     setUpMenu(buttons, panel, ask);
+    new ResizeObserver(shortenNames).observe(list);
     document.addEventListener("visibilitychange", () => document.hidden ? clearTimeout(timer) : ask());
     document.querySelectorAll("[data-scan]").forEach(button => button.addEventListener("click", () => setTimeout(ask, 1000)));
     ask();

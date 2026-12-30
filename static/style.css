@@ -82,7 +82,8 @@ body {
 #status-list .status-folder { padding-top: 12px; border-top: 1px solid var(--wireframe); }
 .status-part, .status-more { padding-left: 20px; }
 .status-row { display: flex; align-items: baseline; gap: 12px; }
-.status-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.status-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; }
+.status-row .status-right { flex: none; }
 .status-folder > .status-row .status-name { font-weight: 500; }
 .status-below { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
 .status-right, .status-below, .status-more { font-size: 13px; color: var(--text-secondary); }
