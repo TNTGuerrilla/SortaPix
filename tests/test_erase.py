@@ -4,6 +4,7 @@ import os
 import shutil
 import socket
 import sqlite3
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -202,5 +203,5 @@ def test_sortapix_has_to_be_stopped(library, monkeypatch, capsys):
 def test_the_command(monkeypatch):
     done = []
     monkeypatch.setattr(erase, "run_from_terminal", lambda: done.append(1))
-    monkeypatch.setattr(launcher, "ROOT", os.getcwd())
+    monkeypatch.setattr(launcher, "ROOT", Path.cwd())
     assert launcher.main(["--erase"]) == 0 and done == [1]

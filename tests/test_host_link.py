@@ -5,6 +5,7 @@ import os
 import re
 import socket
 import threading
+from pathlib import Path
 from urllib.parse import quote
 
 import pytest
@@ -285,7 +286,7 @@ def running(monkeypatch):
 def test_the_open_command(terminal, running, monkeypatch):
     opened = []
     monkeypatch.setattr(host_link.webbrowser, "open", lambda address: opened.append(address) or True)
-    monkeypatch.setattr(launcher, "ROOT", os.getcwd())
+    monkeypatch.setattr(launcher, "ROOT", Path.cwd())
     assert launcher.main(["--open"]) == 0 and len(opened) == 1
 
 
