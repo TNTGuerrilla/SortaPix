@@ -68,9 +68,12 @@ def test_updates_can_be_found_on_a_new_pc(tmp_path, monkeypatch, new_pc):
         raise OSError
 
     monkeypatch.setattr(urllib.request.HTTPSHandler, "do_open", refuse)
+    release = releases.Release("1.0.0", "https://github.com/x", "", "", "https://github.com/x.sig")
     with pytest.raises(releases.UpdateError):
-        releases.download(releases.Release("1.0.0", "https://github.com/x", "", ""), tmp_path / "x", None)
-    assert knows_the_usual_roots(contexts[0])
+        releases.download(release, tmp_path / "x", None)
+    with pytest.raises(releases.UpdateError):
+        releases.check_signature(release)
+    assert len(contexts) == 2 and all(knows_the_usual_roots(context) for context in contexts)
 
 
 def test_an_existing_file_is_not_downloaded_again(tmp_path):
