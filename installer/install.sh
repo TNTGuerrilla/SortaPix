@@ -190,7 +190,14 @@ SERVICE
     done
     say ""
     say "SortaPix is installed and runs."
-    "$COMMAND" link || true
+    if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ -z "${SSH_CONNECTION:-}" ]; then
+        say "To open it, run: sortapix open"
+        "$COMMAND" open || true
+    elif [ "$OTHERS" = yes ]; then
+        "$COMMAND" link || true
+    else
+        say "Only this computer can open it, in a browser at http://localhost:8000"
+    fi
 else
     say ""
     say "SortaPix is installed. To start it, run: sortapix start"
