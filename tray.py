@@ -39,6 +39,9 @@ ERASING = "SortaPix is stopped while stored data is erased"
 PORT_TAKEN = (f"SortaPix cannot start, because another program on this computer uses port {launcher.PORT}. "
               "Close that program, and start SortaPix again.")
 STOPPED = "SortaPix has stopped because of an error. Start it again?\n\nWhat happened is in this file:\n{log}"
+CANCELS_UPDATE = ("SortaPix is preparing an update. Stopping it now cancels that, and you can install the update again "
+                  "later. Stop it anyway?")
+STILL_ENDING = "SortaPix was closed a moment ago and is still ending. Wait a minute, and start it again."
 
 
 # The log
@@ -121,18 +124,27 @@ class Runner:
     def __init__(self, root, log, tell, before_update=lambda: None):
         self.root, self.log, self.tell, self.before_update = root, log, tell, before_update
         self._lock, self._server, self._wanted = threading.Lock(), None, None
+        self._early = []  # asked for before there was a server
+        self.preparing = False  # whether the server is getting an update ready
 
     def send(self, line):
         """Ask the server for something. What comes before it is ready waits."""
         with self._lock:
-            if self._server is None or self._server.poll() is not None:
+            if self._wanted is not None:
                 return False
-            try:
-                self._server.stdin.write(f"{line}\n".encode())
-                self._server.stdin.flush()
+            if self._server is None:
+                if line not in self._early:
+                    self._early.append(line)
                 return True
-            except OSError:
-                return False
+            return self._write(line)
+
+    def _write(self, line):
+        try:
+            self._server.stdin.write(f"{line}\n".encode())
+            self._server.stdin.flush()
+            return True
+        except OSError:
+            return False
 
     def stop(self, wanted):
         """End the server. run() then returns what was wanted. The first wish
@@ -141,8 +153,9 @@ class Runner:
             if self._wanted is None or wanted == "quit":
                 self._wanted = wanted
             server = self._server
+            if server is not None:
+                self._write("stop")
         if server is not None:
-            self.send("stop")
             late = threading.Timer(PATIENCE_SEC, server.kill)
             late.daemon = True
             late.start()
@@ -156,19 +169,26 @@ class Runner:
 
     def run(self, *options):
         """Returns "updated", what stop() was called with, or "failed"."""
+        with self._lock:
+            self._server, self.preparing = None, False
         launcher.recover(self.root)
         with self._lock:
+            early, self._early = self._early, []
             if self._wanted is not None:
                 return self._taken()
             self._server = _start(self.root, "main_web.py", "--serve", "--for-icon", *options, stdin=subprocess.PIPE)
+            for line in early:
+                if line != "open /" or "--open-browser" not in options:  # or it would open twice
+                    self._write(line)
         server = self._server
         threading.Thread(target=self._notice_when_ready, args=(server,), daemon=True).start()
-        code = self._follow(server)
+        code = self._follow(server, self._notice_update)
+        self.preparing = False
         if code == launcher.UPDATE_EXIT:
             self.tell(UPDATING)
             self.before_update()
             # -S leaves the packages alone, which are about to be exchanged.
-            self._follow(_start(self.root, "-S", "main_web.py", "--install-update", stdin=subprocess.DEVNULL))
+            self._follow(_start(self.root, "-S", "main_web.py", "--install-update", "--watched", stdin=subprocess.PIPE))
             return "quit" if self._wanted == "quit" else "updated"
         with self._lock:
             if self._wanted is not None:
@@ -180,9 +200,15 @@ class Runner:
         wanted, self._wanted = self._wanted, None
         return wanted
 
-    def _follow(self, program):
+    def _notice_update(self, line):
+        for text, preparing in ((launcher.PREPARING, True), (launcher.NOT_PREPARING, False)):
+            if line.endswith(text):
+                self.preparing = preparing
+        return False
+
+    def _follow(self, program, notice=lambda line: False):
         # In a thread, because something it started could keep the output open.
-        reader = threading.Thread(target=self.log.follow, args=(program.stdout,), daemon=True)
+        reader = threading.Thread(target=self.log.follow, args=(program.stdout, notice), daemon=True)
         reader.start()
         code = program.wait()
         reader.join(5)
@@ -310,7 +336,7 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 LRESULT = ctypes.c_ssize_t
 WindowProcedure = ctypes.WINFUNCTYPE(LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 
-WM_NULL, WM_DESTROY, WM_ENDSESSION, WM_CONTEXTMENU = 0x0000, 0x0002, 0x0016, 0x007B
+WM_NULL, WM_DESTROY, WM_CLOSE, WM_ENDSESSION, WM_CONTEXTMENU = 0x0000, 0x0002, 0x0010, 0x0016, 0x007B
 WM_APP = 0x8000
 FROM_ICON, FROM_THREAD, FROM_SECOND_START = WM_APP + 1, WM_APP + 2, WM_APP + 3
 SELECTED, SELECTED_WITH_KEY = 0x0400, 0x0401
@@ -352,6 +378,8 @@ for _entry in (
     (user32, "GetMessageW", wintypes.BOOL, ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT),
     (user32, "DispatchMessageW", LRESULT, ctypes.POINTER(wintypes.MSG)),
     (user32, "PostMessageW", wintypes.BOOL, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM),
+    (user32, "SendMessageTimeoutW", LRESULT, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+     wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)),
     (user32, "FindWindowW", wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR),
     (user32, "RegisterWindowMessageW", wintypes.UINT, wintypes.LPCWSTR),
     (user32, "SetForegroundWindow", wintypes.BOOL, wintypes.HWND),
@@ -385,8 +413,9 @@ def say(text):
     _message(text, 0x30)
 
 
-def ask(text):
-    return _message(text, 0x24) == 6
+def ask(text, safe="yes"):
+    """`safe` is what Enter answers."""
+    return _message(text, 0x24 if safe == "yes" else 0x124) == 6
 
 
 def _name_for(root):
@@ -398,8 +427,9 @@ class Icon:
     """The icon, its hidden window, and the menu. Everything here belongs to
     the thread that made it, except call()."""
 
-    def __init__(self, root, choose, ending=lambda: None):
-        self.root, self.choose, self.ending = root, choose, ending
+    def __init__(self, root, choose, ending=lambda: None, closing=lambda: None, started_again=lambda state: None):
+        self.root, self.choose = root, choose
+        self.ending, self.closing, self.started_again = ending, closing, started_again
         self.state, self.shown = STARTING, False
         self._waiting, self._last_open = queue.SimpleQueue(), 0.0
         self._procedure = WindowProcedure(self._received)  # kept, as Windows only has its address
@@ -423,14 +453,21 @@ class Icon:
     def _show(self):
         """Fails while there is no taskbar yet. It says so once there is."""
         data = self._data(HAS_MESSAGE | HAS_ICON | HAS_TIP | SHOWS_TIP, message=FROM_ICON, icon=self._small, tip=self.state)
-        self.shown = bool(shell32.Shell_NotifyIconW(ADD, ctypes.byref(data)))
-        if self.shown:
-            shell32.Shell_NotifyIconW(SET_VERSION, ctypes.byref(self._data(version=4)))
+        self.shown = False
+        if shell32.Shell_NotifyIconW(ADD, ctypes.byref(data)):
+            self._is_shown()
+
+    def _is_shown(self):
+        """Without this, Windows would send other messages for a click."""
+        self.shown = True
+        shell32.Shell_NotifyIconW(SET_VERSION, ctypes.byref(self._data(version=4)))
 
     def set_state(self, state):
         self.state = state
         if not shell32.Shell_NotifyIconW(MODIFY, ctypes.byref(self._data(HAS_TIP | SHOWS_TIP, tip=state[:127]))):
             self._show()  # Windows was too busy the first time
+        elif not self.shown:
+            self._is_shown()  # it was added, although Windows had said no
 
     def notify(self, title, text):
         OWN_LARGE_ICON = 0x24
@@ -478,7 +515,13 @@ class Icon:
                 function(*arguments)
                 return 0
             if message == FROM_SECOND_START:
-                self._choose("open /")
+                if self.state in (STARTING, RUNNING):
+                    self._choose("open /")
+                else:
+                    self.started_again(self.state)
+                return 1
+            if message == WM_CLOSE:
+                self.closing()  # which closes the window at last
                 return 0
             if message == self._taskbar_made:
                 self._show()  # Explorer has started, or started again
@@ -525,7 +568,7 @@ class UsersWindow:
     def __init__(self, root, log, stop):
         self.root, self.log, self.stop = root, log, stop
         self.finished = threading.Event()  # SortaPix may start again
-        self._program = None
+        self._program, self._closed = None, False
 
     def _is_open(self):
         return self._program is not None and self._program.poll() is None
@@ -539,12 +582,16 @@ class UsersWindow:
         if self._is_open():
             self.send("show")
             return
+        self._closed = False
         self._program = _start(self.root, "main_web.py", "--users-window", stdin=subprocess.PIPE)
         threading.Thread(target=self._listen, args=(self._program,), daemon=True).start()
 
     def _listen(self, program):
         self.log.follow(program.stdout, self._obey)
         self.finished.set()
+        if program.wait() != 0 and not self._closed:
+            say(f"The window for users and passwords has ended because of an error.\n\nWhat happened is in this file:\n"
+                f"{self.log.path}")
 
     def _obey(self, line):
         if line == "stop":
@@ -556,6 +603,7 @@ class UsersWindow:
 
     def close(self):
         if self._is_open():
+            self._closed = True
             self._program.terminate()
             with contextlib.suppress(subprocess.TimeoutExpired):
                 self._program.wait(5)
@@ -567,11 +615,12 @@ class App:
     def __init__(self, root, quiet=False, updated=False):
         self.root, self.quiet, self.updated = root, quiet, updated
         self.log = Log(root / LOG)
-        self.icon = Icon(root, self.choose, self.end_with_windows)
-        self.users = UsersWindow(root, self.log, lambda: self.stop("pause", ERASING))
+        self.icon = Icon(root, self.choose, self.end_with_windows, lambda: self.stop("quit"), self.started_again)
+        self.users = UsersWindow(root, self.log, self.pause)
         # That window may have packages open which the update exchanges.
         self.runner = Runner(root, self.log, self.tell, before_update=self.users.close)
-        self.again = False  # start anew after this one has ended
+        self.again = None  # with which options to start anew after this one has ended
+        self._wanted_again = False
 
     def tell(self, state):
         self.icon.call(self._tell, state)
@@ -588,10 +637,26 @@ class App:
         self.tell(state)
         self.runner.stop(wanted)
 
+    def pause(self):
+        """For erasing. The users window has asked for it."""
+        if self.runner.preparing:
+            self.users.finished.set()
+            self.users.send("updating")
+        else:
+            self.stop("pause", ERASING)
+
+    def started_again(self, state):
+        """Someone has started SortaPix while it could not open a page."""
+        if state == STOPPING:
+            self._wanted_again = True
+        else:
+            self.icon.notify("SortaPix", state)
+
     def choose(self, what):
         """Something in the menu was chosen."""
         if what in ("restart", "quit"):
-            self.stop(what)
+            if not self.runner.preparing or ask(CANCELS_UPDATE, safe="no"):
+                self.stop(what)
         elif what == "users":
             self.users.show()
         elif what == "startup":
@@ -600,8 +665,7 @@ class App:
             except OSError as error:
                 say(f"This could not be changed. {error}")
         else:
-            self.runner.send(what)
-            if what == "scan":
+            if self.runner.send(what) and what == "scan":
                 self.icon.notify("Looking for new photos and videos", "SortaPix shows how far it is at the bottom of its menu.")
 
     def end_with_windows(self):
@@ -619,13 +683,31 @@ class App:
             self.users.close()
             self.icon.call(self.icon.close)
 
+    def run(self):
+        """Until SortaPix has ended. Returns with which options to start it anew,
+        or None."""
+        worker = threading.Thread(target=self.work, name="server")
+        worker.start()
+        self.icon.run()
+        self.runner.stop("quit")  # should the window have been closed by something else
+        worker.join()
+        self.log.close()
+        if self._wanted_again:
+            return [option for option in self.again or [] if option != "--quiet"]
+        return self.again
+
+    def _is_port_taken(self):
+        if not launcher.is_running():
+            return False
+        if not _is_sortapix():
+            say(PORT_TAKEN)
+        elif not self.quiet:
+            # It was started in a terminal.
+            self.log.follow(_start(self.root, "main_web.py", "--open", stdin=subprocess.DEVNULL).stdout)
+        return True
+
     def _work(self):
-        if launcher.is_running():
-            if not _is_sortapix():
-                say(PORT_TAKEN)
-            elif not self.quiet:
-                # It was started in a terminal.
-                self.log.follow(_start(self.root, "main_web.py", "--open", stdin=subprocess.DEVNULL).stdout)
+        if self._is_port_taken():
             return
         self._introduce()
         options = [] if self.quiet else ["--open-browser"]
@@ -637,10 +719,10 @@ class App:
                 self.users.finished.wait()
             elif ended == "failed":
                 self.tell(STOPPING)
-                if not ask(STOPPED.format(log=self.log.path)):
+                if self._is_port_taken() or not ask(STOPPED.format(log=self.log.path)):
                     return
             else:
-                self.again = {"restart": "--quiet", "updated": "--updated"}.get(ended)
+                self.again = {"restart": ["--quiet"], "updated": ["--updated"]}.get(ended)
                 return
             self.tell(STARTING)
 
@@ -660,45 +742,56 @@ class App:
 
 def _start_without_window(root, *options):
     """A new one of this program, which does not end with this one."""
-    subprocess.Popen([_python("pythonw.exe"), str(root / "main_web.py"), "--tray", *options], cwd=root,
+    subprocess.Popen([_python("pythonw.exe"), str(root / "main_web.py"), "--tray", "--unseen", *options], cwd=root,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW)
 
 
 def _tell_the_first(name):
-    """Have the one that runs already open the browser."""
-    for _ in range(50):
-        window = user32.FindWindowW(name, None)
-        if window:
-            user32.AllowSetForegroundWindow(ANYONE)
-            user32.PostMessageW(window, FROM_SECOND_START, 0, 0)
-            return
-        time.sleep(0.1)
+    """Have the one that runs already open the browser. Whether it will."""
+    window, answer = user32.FindWindowW(name, None), ctypes.c_size_t()
+    if not window:
+        return False
+    user32.AllowSetForegroundWindow(ANYONE)
+    # Not posted, as it would be lost if that window is just being closed.
+    NOT_IF_IT_HANGS = 0x2
+    user32.SendMessageTimeoutW(window, FROM_SECOND_START, 0, 0, NOT_IF_IT_HANGS, 5000, ctypes.byref(answer))
+    return bool(answer.value)
+
+
+def _become_the_only_one(name, quiet, seconds=20):
+    """Something to close at the end, or None if another one runs already."""
+    until = time.monotonic() + seconds
+    while True:
+        ctypes.set_last_error(0)
+        only_one = kernel32.CreateMutexW(None, False, f"Local\\{name}")
+        if ctypes.get_last_error() != ALREADY_EXISTS:
+            return only_one
+        kernel32.CloseHandle(only_one)
+        if quiet or _tell_the_first(name):
+            return None
+        if time.monotonic() > until:
+            say(STILL_ENDING)
+            return None
+        time.sleep(0.1)  # it is starting or ending just now
 
 
 def main(arguments, root=launcher.ROOT):
     quiet, updated = "--quiet" in arguments, "--updated" in arguments
-    if Path(sys.executable).stem.lower() != "pythonw":
+    if Path(sys.executable).stem.lower() != "pythonw" and "--unseen" not in arguments:
         _start_without_window(root, *(option for option in ("--quiet", "--updated") if option in arguments))
         print("SortaPix runs without a window. Its icon is next to the clock, maybe behind the arrow there.")
         return 0
     name = _name_for(root)
-    ctypes.set_last_error(0)
-    only_one = kernel32.CreateMutexW(None, False, f"Local\\{name}")
-    if ctypes.get_last_error() == ALREADY_EXISTS:
-        if not quiet:
-            _tell_the_first(name)
+    only_one = _become_the_only_one(name, quiet)
+    if only_one is None:
         return 0
     PER_MONITOR = -4
     user32.SetProcessDpiAwarenessContext(PER_MONITOR)  # or the menu would be blurred
     app = App(root, quiet=quiet or updated, updated=updated)
     sys.stdout = sys.stderr = _Printed(app.log)
-    worker = threading.Thread(target=app.work, name="server")
-    worker.start()
-    app.icon.run()
-    worker.join()
-    app.log.close()
+    again = app.run()
     kernel32.CloseHandle(only_one)
-    if app.again:
-        _start_without_window(root, app.again)
+    if again is not None:
+        _start_without_window(root, *again)
     return 0

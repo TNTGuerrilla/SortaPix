@@ -5,11 +5,13 @@ and like there, no page can do it.
 It is a program of its own, started by tray.py. A line it prints tells the icon
 to stop or start SortaPix, and "stopped" comes back.
 """
+import contextlib
 import os
 import queue
 import sys
 import threading
 import tkinter as tk
+import traceback
 from tkinter import messagebox, ttk
 
 import launcher
@@ -18,10 +20,12 @@ from backend import users
 LOG = "data/logs/sortapix.log"
 NOBODY = "Nobody"
 LOOK_AGAIN_MS = 2000
+MOST_LINES = 15  # of a question, whose buttons must stay on the screen
 
 
 def _tell_the_icon(line):
-    print(line, flush=True)
+    with contextlib.suppress(OSError):  # it may be gone
+        print(line, flush=True)
 
 
 class Form(tk.Toplevel):
@@ -64,6 +68,8 @@ class Form(tk.Toplevel):
                 self._save(name, typed["password"])
             except users.Problem as error:
                 problem = str(error)
+            except OSError as error:
+                problem = f"This could not be saved. {error}"
         if problem:
             self.problem["text"] = problem
         else:
@@ -86,6 +92,8 @@ class Window:
         self.lines = queue.SimpleQueue()  # from the icon
         self._busy = None
         self._after_stop = None
+        self._alone = False  # the icon is gone
+        root.report_callback_exception = self._report
         root.title("SortaPix - Users and passwords")
         root.minsize(520, 420)
         root.protocol("WM_DELETE_WINDOW", self.close)
@@ -184,6 +192,11 @@ class Window:
 
     # What the buttons do
 
+    def _report(self, kind, error, trace):
+        """For what nobody expected. Otherwise a button would just do nothing."""
+        traceback.print_exception(kind, error, trace)
+        messagebox.showwarning("SortaPix", f"This did not work. {kind.__name__}: {error}", parent=self.root)
+
     def _do(self, action, *arguments):
         try:
             action(*arguments)
@@ -274,6 +287,8 @@ class Window:
                                             "are gone when you remove or untick a folder, or when files are missing.",
                                 parent=self.root)
             return
+        if len(lines) > MOST_LINES:
+            lines = [*lines[:MOST_LINES - 1], f"and {len(lines) - MOST_LINES + 1} more lines like these"]
         listed = "\n".join(f"    {line}" for line in lines)
         if not self._is_sure(f"Erase what SortaPix has stored about these photos?\n\n{listed}\n\n{erase.MEANING}\n\n"
                              "SortaPix stops for this, and starts again by itself."):
@@ -307,7 +322,11 @@ class Window:
             _tell_the_icon("start")
             self._end_busy()
             kind, text = done[0]
+            if self._alone:
+                text += "\n\nSortaPix is not running any more. Start it again to use it."
             getattr(messagebox, kind)("SortaPix", text, parent=self.root)
+            if self._alone:
+                self.close()
 
         look()
 
@@ -350,8 +369,15 @@ class Window:
             elif line == "stopped" and self._after_stop is not None:
                 after, self._after_stop = self._after_stop, None
                 after()
+            elif line == "updating" and self._after_stop is not None:
+                self._after_stop = None
+                self._end_busy()
+                messagebox.showinfo("SortaPix", "Nothing was erased, because SortaPix is preparing an update. Try it again "
+                                                "after the update.", parent=self.root)
             elif line is None:
                 # The icon is gone, and with it whoever could start SortaPix.
+                # What is being erased is finished first.
+                self._alone = True
                 if self._after_stop is not None:
                     self._end_busy()
                     self._after_stop = None

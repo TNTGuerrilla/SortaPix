@@ -322,6 +322,73 @@ def test_the_server_stops_when_the_launcher_is_killed(tmp_path):
         running.kill()
 
 
+def test_an_update_ends_with_the_program_that_installs_it(tmp_path):
+    """At every step down to the trial of the new version. The next start puts
+    everything back, and nothing may be changing it at the same time."""
+    root = make_app(tmp_path / "app", packages=False)
+    old = without_leftovers(tree(root))
+    pids = root / "data/updates/pids.txt"
+    program = f"""
+        import os, sys, time
+        sys.path.insert(0, {str(Path(launcher.__file__).parent)!r})
+        import launcher
+        from pathlib import Path
+        root = Path({str(root)!r})
+        with open({str(pids)!r}, "a") as file:
+            file.write(f"{{os.getpid()}}\\n")
+        if "--watched" in sys.argv:
+            launcher.when_launcher_ends(lambda: os._exit(1))
+        if "--trial" in sys.argv:
+            time.sleep(60)
+        elif "--install-update" in sys.argv:
+            launcher.install(root)
+        else:
+            launcher._run_watched(root, {str(tmp_path / "start.py")!r}, "--install-update")
+    """
+    write(tmp_path / "start.py", textwrap.dedent(program))
+    write(root / "data/updates/new/main_web.py", textwrap.dedent(program))
+    running = subprocess.Popen([sys.executable, str(tmp_path / "start.py")])
+    try:
+        for _ in range(400):
+            if pids.exists() and len(pids.read_text().split()) == 3:
+                break
+            time.sleep(0.05)
+        import psutil
+
+        first, *others = [psutil.Process(int(pid)) for pid in pids.read_text().split()]
+        assert len(others) == 2
+        if sys.platform == "win32":
+            assert launcher._is_installing(root)
+        first.kill()
+        assert not psutil.wait_procs(others, 10)[1]
+    finally:
+        running.kill()
+    launcher.recover(root)
+    assert without_leftovers(tree(root)) == old
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the icon is only made for Windows")
+def test_half_an_update_of_the_icon_is_undone(tmp_path, monkeypatch):
+    """Its file has to fit launcher.py before anything else can be undone."""
+    root = make_app(tmp_path / "app")
+    old = without_leftovers(tree(root))
+    monkeypatch.setattr(launcher, "_try_new_version", lambda root: (_ for _ in ()).throw(PowerCut()))
+    with pytest.raises(PowerCut):
+        launcher.install(root)
+    monkeypatch.setitem(sys.modules, "tray", None)  # importing it fails
+    started = []
+    monkeypatch.setattr(launcher.subprocess, "Popen", lambda command, **options: started.append(command))
+    with open(root / "data/updates/installing", "w"):
+        with pytest.raises(ImportError):
+            launcher._run_icon(["--tray"], root)
+    assert started == [] and is_new(root), "it may still be at work"
+    assert launcher._run_icon(["--tray"], root) == 0
+    assert started == [[sys.executable, str(root / "main_web.py"), "--tray"]]
+    assert without_leftovers(tree(root)) == old
+    with pytest.raises(ImportError):
+        launcher._run_icon(["--tray"], root)
+
+
 def test_an_interrupted_update_is_undone_before_the_server_starts(tmp_path, monkeypatch):
     root = make_app(tmp_path / "app")
     old = without_leftovers(tree(root))

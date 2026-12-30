@@ -13,6 +13,7 @@ import launcher
 from backend import erase, host_window, users
 
 PASSWORD = "correct horse"
+REAL_TELL = host_window._tell_the_icon
 
 
 @pytest.fixture(scope="module")
@@ -56,7 +57,8 @@ def window(monkeypatch, tk_root):
     yield window
     for number in tk_root.tk.splitlist(tk_root.tk.call("after", "info")):
         tk_root.tk.call("after", "cancel", number)
-    root.destroy()
+    if root.winfo_exists():
+        root.destroy()
     assert answers == [], "something was not asked"
 
 
@@ -299,6 +301,65 @@ def test_erasing_can_load_packages_while_the_window_listens_to_the_icon(tk_root)
         assert lines.get(timeout=20) == "closed"
     finally:
         program.kill()
+
+
+def test_erasing_is_finished_when_the_icon_goes_away(window, forgotten, photo_library, monkeypatch, capsys):
+    """Then the window closes, as nobody could start SortaPix from it."""
+    go_on, really = threading.Event(), erase.erase
+    monkeypatch.setattr(erase, "erase", lambda chosen: go_on.wait(20) and really(chosen))
+    window.look_for_lines()
+    window.answers.append(True)
+    window.erase()
+    window.lines.put("stopped")
+    window.lines.put(None)
+    until(window, lambda: window._alone)
+    assert window.root.winfo_exists()
+    go_on.set()
+    until(window, lambda: len(window.said) == 2)
+    assert "is gone" in window.said[-1] and "Start it again" in window.said[-1]
+    assert not window.root.winfo_exists() and photo_library.row(forgotten[0]) is None
+
+
+def test_an_icon_that_is_gone_is_told_nothing(monkeypatch):
+    class Gone:
+        def write(self, text):
+            raise OSError(22, "Invalid argument")
+
+    monkeypatch.setattr(sys, "stdout", Gone())
+    REAL_TELL("start")
+
+
+def test_nothing_is_erased_while_an_update_is_prepared(window, forgotten, photo_library):
+    window.look_for_lines()
+    window.answers.append(True)
+    window.erase()
+    window.lines.put("updating")
+    until(window, lambda: len(window.said) == 2)
+    assert "preparing an update" in window.said[-1] and photo_library.row(forgotten[0])
+    window.close()
+    assert not window.root.winfo_exists()
+
+
+def test_a_long_list_leaves_room_for_the_buttons(window, monkeypatch):
+    monkeypatch.setattr(erase, "find", lambda: ({1: "x"}, [f"1 in folder {number}" for number in range(100)]))
+    window.answers.append(False)
+    window.erase()
+    assert "folder 13" in window.said[0] and "folder 14" not in window.said[0] and "and 86 more" in window.said[0]
+
+
+def test_a_full_disk_is_said_in_the_form(window, monkeypatch):
+    def full(*_arguments):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(users, "add", full)
+    form = window.add()
+    fill(form, name="Anna", password=PASSWORD, repeat=PASSWORD)
+    assert "No space left" in form.problem["text"] and form.winfo_exists()
+
+
+def test_an_unexpected_error_is_shown(window, monkeypatch):
+    window.root.report_callback_exception(ValueError, ValueError("something odd"), None)
+    assert "something odd" in window.said[-1]
 
 
 def test_the_window_closes_when_the_icon_is_gone(window):

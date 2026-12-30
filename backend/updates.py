@@ -46,6 +46,7 @@ router = APIRouter()
 _progress = {}  # "working": what is being done now, "error": why the last try failed
 _starting = threading.Lock()
 _folder_in_use = threading.Lock()
+_command, _stopped, _command_lock = None, False, threading.Lock()
 
 
 def _folder():
@@ -172,11 +173,26 @@ def _installed_torch():
     return importlib.metadata.version("torch")
 
 
+def stop_preparing():
+    """For when the server stops. What installs packages would go on without it,
+    and be in the way of the next try."""
+    global _stopped
+    with _command_lock:
+        _stopped = True
+        if _command is not None and _command.poll() is None:
+            _command.kill()
+
+
 def _run(*command):
+    global _command
     log = _folder() / "packages.log"
     with open(log, "ab") as output:
-        code = subprocess.run(command, cwd=APP, stdin=subprocess.DEVNULL, stdout=output,
-                              stderr=subprocess.STDOUT).returncode
+        with _command_lock:
+            if _stopped:
+                raise UpdateError("SortaPix was stopped.")
+            _command = subprocess.Popen(command, cwd=APP, stdin=subprocess.DEVNULL, stdout=output,
+                                        stderr=subprocess.STDOUT)
+        code = _command.wait()
     if code != 0:
         lines = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()
         reason = next((line for line in reversed(lines) if line.startswith("ERROR")), lines[-1] if lines else "")
@@ -326,12 +342,20 @@ def check_now(request: Request):
     return status(request)
 
 
+def _tell_the_icon(line):
+    if launcher.with_icon:
+        # In one piece, or what another thread prints could end up inside it.
+        print(f"{line}\n", end="", flush=True)
+
+
 def _install(release):
+    _tell_the_icon(launcher.PREPARING)
     try:
         prepare(release)
     except Exception as e:
         print(f"[UPDATE] The update to {release.version} could not be prepared: {type(e).__name__}: {e}")
         _progress.update(error=str(e), working=None)
+        _tell_the_icon(launcher.NOT_PREPARING)
 
 
 def begin():

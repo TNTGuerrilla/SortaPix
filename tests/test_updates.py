@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import subprocess
+import sys
 import threading
 import time
 import zipfile
@@ -13,6 +14,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+import launcher
 from backend import releases, updates
 from database import folders
 
@@ -360,6 +362,44 @@ def test_a_failing_pip_names_the_reason(tmp_path, monkeypatch):
     (tmp_path / "data/updates").mkdir(parents=True)
     with pytest.raises(releases.UpdateError, match="no such package"):
         updates._run(sys.executable, "-c", "print('ERROR: no such package'); print('notice'); raise SystemExit(1)")
+
+
+def test_installing_packages_ends_with_the_server(tmp_path, monkeypatch):
+    """It would hold on to files that the next try has to replace."""
+    monkeypatch.setattr(updates, "APP", tmp_path)
+    monkeypatch.setattr(updates, "_stopped", False)
+    monkeypatch.setattr(updates, "_command", None)
+    (tmp_path / "data/updates").mkdir(parents=True)
+    failed = []
+
+    def install():
+        try:
+            updates._run(sys.executable, "-c", "import time; time.sleep(60)")
+        except releases.UpdateError as error:
+            failed.append(error)
+
+    thread = threading.Thread(target=install)
+    thread.start()
+    for _ in range(1000):
+        if updates._command is not None:
+            break
+        time.sleep(0.01)
+    updates.stop_preparing()
+    thread.join(10)
+    assert failed and updates._command.poll() is not None
+    with pytest.raises(releases.UpdateError, match="stopped"):
+        updates._run(sys.executable, "-c", "")
+
+
+def test_the_icon_knows_while_an_update_is_prepared(app, monkeypatch, capsys):
+    release = updates.check()
+    monkeypatch.setattr(updates, "prepare", lambda release: 1 / 0)
+    updates._install(release)
+    assert launcher.PREPARING not in capsys.readouterr().out, "there is no icon"
+    monkeypatch.setattr(launcher, "with_icon", True)
+    updates._install(release)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == launcher.PREPARING and lines[-1] == launcher.NOT_PREPARING
 
 
 def test_leftovers_are_deleted_at_the_next_start(app, pip):

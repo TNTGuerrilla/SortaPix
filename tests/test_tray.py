@@ -67,6 +67,8 @@ STAND_IN = """
         {serve}
     elif "--install-update" in sys.argv:
         note("install")
+        if "--watched" in sys.argv:
+            note("watched")
         print("installing")
 """
 OBEYS = """for line in sys.stdin:
@@ -127,6 +129,25 @@ def test_the_server_gets_lines_and_stops_when_asked(trial, wanted):
     assert not it.runner.send("scan"), "there is nobody to send it to"
 
 
+def test_what_is_asked_before_the_server_runs_is_not_lost(trial):
+    it = trial()
+    for line in ("open /", "open /albums", "open /albums"):
+        assert it.runner.send(line)
+    it.start("--open-browser")
+    it.wait_for("open /albums")
+    it.runner.stop("quit")
+    it.end()
+    assert it.notes()[1:] == ["open /albums", "stop"], "the server opens the start page by itself"
+
+
+def test_the_installer_ends_with_the_program_that_started_it(trial):
+    """Otherwise the next start would undo an update that still goes on."""
+    it = trial(f"sys.exit({launcher.UPDATE_EXIT})")
+    it.start()
+    it.end()
+    assert "watched" in it.notes()
+
+
 def test_after_a_pause_the_server_runs_again(trial):
     it = trial()
     for wanted in ("pause", "quit"):
@@ -174,7 +195,7 @@ def test_an_update_is_installed_after_other_programs_were_closed(trial):
     it = trial(f"sys.exit({launcher.UPDATE_EXIT})")
     it.start()
     assert it.end() == "updated"
-    assert it.notes() == ["serve --for-icon", "install"]
+    assert it.notes() == ["serve --for-icon", "install", "watched"]
     states = [state for state in it.states if state != tray.RUNNING]
     assert states == [tray.UPDATING, "before the update"]
 
@@ -310,6 +331,21 @@ def test_a_double_click_opens_the_browser_once(icon):
     assert icon.chosen == ["open /"]
 
 
+def test_clicks_work_when_windows_added_the_icon_but_said_no(icon, monkeypatch):
+    asked = []
+
+    def slow(what, data):
+        asked.append(what)
+        return what != tray.ADD
+
+    monkeypatch.setattr(tray.shell32, "Shell_NotifyIconW", slow)
+    icon._show()
+    icon.set_state(tray.RUNNING)
+    assert asked == [tray.ADD, tray.MODIFY, tray.SET_VERSION]
+    icon.set_state(tray.STOPPING)
+    assert asked[3:] == [tray.MODIFY]
+
+
 def test_a_click_during_an_update_does_nothing(icon):
     icon.set_state(tray.UPDATING)
     tray.user32.PostMessageW(icon.window, tray.FROM_ICON, 0, tray.SELECTED)
@@ -351,6 +387,245 @@ def test_the_structures_have_the_sizes_that_windows_expects():
 def test_two_copies_have_names_of_their_own(tmp_path):
     names = {tray._name_for(path) for path in (tmp_path, tmp_path / "x")}
     assert len(names) == 2 and tray._name_for(str(tmp_path).upper()) in names
+
+
+# All of it
+
+PREPARES = f"""print({launcher.PREPARING!r}, flush=True)
+    {OBEYS}"""
+
+
+class Whole:
+    """The whole program with its real window, which starts a stand-in server."""
+
+    def __init__(self, root, serve, **options):
+        (root / "main_web.py").write_text(textwrap.dedent(STAND_IN).format(repo=str(REPO), serve=serve))
+        self.root, self.notices, self.again = root, [], "still running"
+        made = threading.Event()
+
+        def run():
+            self.app = tray.App(root, **options)
+            self.app.icon.notify = lambda title, text: self.notices.append((title, text))
+            made.set()
+            self.again = self.app.run()
+
+        self.thread = threading.Thread(target=run)
+        self.thread.start()
+        assert made.wait(10)
+
+    def choose(self, what):
+        self.app.icon.call(self.app.choose, what)
+
+    def end(self):
+        self.thread.join(30)
+        assert not self.thread.is_alive()
+        return self.again
+
+    notes, wait_for = Trial.notes, Trial.wait_for
+
+    def until(self, condition):
+        for _ in range(400):
+            if condition():
+                return
+            time.sleep(0.05)
+        raise AssertionError(f"it did not happen; {self.app.icon.state}, {self.notes()}")
+
+    def until_ready(self):
+        self.until(lambda: self.app.icon.state == tray.RUNNING)
+
+
+@pytest.fixture
+def whole(tmp_path, monkeypatch):
+    root = tmp_path / "app"
+    root.mkdir()
+    said, made = [], []
+    monkeypatch.setattr(tray.shell32, "Shell_NotifyIconW", lambda what, data: True)
+    monkeypatch.setattr(tray, "say", said.append)
+    monkeypatch.setattr(tray, "ask", lambda text, safe="yes": said.append(text) or whole.answers.pop(0))
+
+    def is_running():
+        server = made[0].app.runner._server
+        return server is not None and server.poll() is None
+
+    monkeypatch.setattr(launcher, "is_running", is_running)
+
+    def whole(serve=OBEYS, **options):
+        it = object.__new__(Whole)
+        made.append(it)
+        it.__init__(root, serve, **options)
+        it.said = said
+        return it
+
+    whole.answers = []
+    yield whole
+    for it in made:
+        it.app.runner.stop("quit")
+        it.app.users.finished.set()
+        it.end()
+    assert whole.answers == [], "something was not asked"
+
+
+def test_it_starts_opens_pages_and_quits(whole):
+    it = whole()
+    it.until_ready()
+    it.choose("open /albums")
+    it.wait_for("open /albums")
+    it.choose("quit")
+    assert it.end() is None
+    assert it.notes() == ["serve --for-icon --open-browser", "open /albums", "stop"]
+    assert it.notices[0][0] == "SortaPix is running" and it.said == []
+
+
+@pytest.mark.parametrize("options, introduced", [({"quiet": True}, "SortaPix is running"),
+                                                 ({"quiet": True, "updated": True}, "SortaPix was updated")])
+def test_a_quiet_start_opens_nothing(whole, tmp_path, options, introduced):
+    launcher.write_json(tmp_path / "app" / launcher.UPDATES / "result.json", {"ok": True, "message": "It is new."})
+    it = whole(**options)
+    it.until_ready()
+    it.choose("restart")
+    assert it.end() == ["--quiet"]
+    assert it.notes() == ["serve --for-icon", "stop"] and [title for title, _text in it.notices] == [introduced]
+
+
+def test_starting_it_while_it_stops_starts_it_again(whole):
+    it = whole(OBEYS + "\n    time.sleep(2)")
+    it.until_ready()
+    it.choose("quit")
+    it.until(lambda: it.app.icon.state == tray.STOPPING)
+    assert tray._tell_the_first(tray._name_for(it.root))
+    assert it.end() == [], "it starts anew, and opens the browser"
+
+
+def test_starting_it_while_it_is_updated_says_so(whole):
+    it = whole("time.sleep(1)")
+    it.app.icon.call(it.app.icon.set_state, tray.UPDATING)
+    it.until(lambda: it.app.icon.state == tray.UPDATING)
+    assert tray._tell_the_first(tray._name_for(it.root))
+    it.until(lambda: ("SortaPix", tray.UPDATING) in it.notices)
+
+
+def test_a_polite_request_to_close_ends_the_server_too(whole):
+    """Task Manager and installers send this."""
+    it = whole()
+    it.until_ready()
+    tray.user32.PostMessageW(it.app.icon.window, tray.WM_CLOSE, 0, 0)
+    assert it.end() is None and it.notes()[-1] == "stop"
+    assert it.app.icon.state == tray.STOPPING, "the icon stays until the server has ended, and says so"
+
+
+def test_the_server_ends_when_the_window_is_closed_by_force(whole):
+    it = whole()
+    it.until_ready()
+    it.app.icon.call(tray.user32.PostQuitMessage, 0)
+    assert it.end() is None and it.notes()[-1] == "stop"
+
+
+def test_a_server_that_fails_is_started_again_after_a_question(whole):
+    whole.answers += [True, False]
+    it = whole("sys.exit(3)")
+    assert it.end() is None
+    assert [note.split()[0] for note in it.notes()] == ["serve", "serve"] and len(it.said) == 2
+    assert "Start it again?" in it.said[0] and "sortapix.log" in it.said[0]
+
+
+def test_a_port_that_is_taken_later_is_named_as_the_reason(whole, monkeypatch):
+    monkeypatch.setattr(tray, "_is_sortapix", lambda: False)
+    it = whole("time.sleep(1); sys.exit(1)")
+    it.wait_for("serve --for-icon --open-browser")
+    monkeypatch.setattr(launcher, "is_running", lambda: True)
+    assert it.end() is None and it.said == [tray.PORT_TAKEN]
+
+
+@pytest.mark.parametrize("what", ["quit", "restart"])
+def test_stopping_asks_first_while_an_update_is_prepared(whole, what):
+    whole.answers += [False, True]
+    it = whole(PREPARES)
+    it.until(lambda: it.app.runner.preparing)
+    it.choose(what)
+    it.choose("open /albums")
+    it.wait_for("open /albums")
+    assert it.said == [tray.CANCELS_UPDATE] and "stop" not in it.notes()
+    it.choose(what)
+    it.end()
+    assert it.notes()[-1] == "stop"
+
+
+def test_erasing_stops_the_server_and_starts_it_again(whole):
+    it = whole()
+    it.until_ready()
+    lines = []
+    it.app.users.send = lines.append
+    assert it.app.users._obey("stop")
+    it.until(lambda: lines == ["stopped"])
+    assert it.app.icon.state == tray.ERASING and it.notes()[-1] == "stop"
+    assert it.app.users._obey("start")
+    it.until_ready()
+    it.until(lambda: len(it.notes()) == 3)
+    assert it.notes() == ["serve --for-icon --open-browser", "stop", "serve --for-icon"]
+
+
+def test_nothing_is_erased_while_an_update_is_prepared(whole):
+    it = whole(PREPARES)
+    it.until(lambda: it.app.runner.preparing)
+    lines = []
+    it.app.users.send = lines.append
+    it.app.users._obey("stop")
+    assert lines == ["updating"] and "stop" not in it.notes()
+
+
+def test_the_notice_about_a_scan_only_comes_when_there_is_one(whole):
+    it = whole()
+    it.until_ready()
+    it.choose("scan")
+    it.wait_for("scan")
+    it.until(lambda: len(it.notices) == 2)
+    it.app.runner.stop("quit")
+    it.choose("scan")
+    it.end()
+    assert len(it.notices) == 2
+
+
+def test_after_an_update_the_new_version_is_started(whole):
+    it = whole(f"sys.exit({launcher.UPDATE_EXIT})")
+    assert it.end() == ["--updated"] and it.notes()[1:] == ["install", "watched"]
+
+
+def test_a_users_window_that_cannot_open_says_so(whole):
+    it = whole()  # whose main_web.py does not know that window, and ends
+    main = it.root / "main_web.py"
+    it.until_ready()
+    main.write_text("raise SystemExit(1)")
+    it.choose("users")
+    it.until(lambda: it.said)
+    assert "users and passwords" in it.said[0]
+
+
+def test_only_one_runs_and_a_start_waits_for_the_one_that_ends(tmp_path, monkeypatch):
+    said = []
+    monkeypatch.setattr(tray, "say", said.append)
+    name = tray._name_for(tmp_path)
+    first = tray._become_the_only_one(name, quiet=False)
+    assert first and tray._become_the_only_one(name, quiet=True) is None and said == []
+    assert tray._become_the_only_one(name, quiet=False, seconds=0.3) is None and said == [tray.STILL_ENDING]
+    threading.Timer(0.5, tray.kernel32.CloseHandle, (first,)).start()
+    second = tray._become_the_only_one(name, quiet=False)
+    assert second
+    tray.kernel32.CloseHandle(second)
+
+
+@pytest.mark.parametrize("program", ["python.exe", "pythonw.exe"])
+def test_it_starts_itself_without_a_window_only_once(monkeypatch, tmp_path, program):
+    """Also where there is no pythonw.exe."""
+    started = []
+    monkeypatch.setattr(tray, "_python", lambda name: program)
+    monkeypatch.setattr(tray.subprocess, "Popen", lambda command, **options: started.append(command))
+    monkeypatch.setattr(tray, "_become_the_only_one", lambda name, quiet: started.append("it goes on"))
+    monkeypatch.setattr(sys, "executable", program)
+    tray.main(["--tray"], tmp_path)
+    if program == "python.exe":
+        assert len(started) == 1
+        tray.main(started.pop()[2:], tmp_path)
+    assert started == ["it goes on"]
 
 
 # Only Python's own library

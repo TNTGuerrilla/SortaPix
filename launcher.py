@@ -31,6 +31,7 @@ UPDATE_EXIT = 75
 HOST, PORT = "0.0.0.0", 8000
 
 PARTIAL = ".sortapix-part"
+INSTALLING = "installing"
 TRIAL_SECONDS = 600
 RETRIES, RETRY_SECONDS = 60, 0.5
 STOP_SECONDS = 15
@@ -40,6 +41,8 @@ STOP_SECONDS = 15
 trying = False
 # True in a server that was started by the icon next to the clock, see tray.py.
 with_icon = False
+# What a server prints for the icon, which asks before it stops one then.
+PREPARING, NOT_PREPARING = "[ICON] An update is being prepared.", "[ICON] No update is being prepared any more."
 
 
 def how_to(what):
@@ -193,13 +196,25 @@ class UpdateFailed(Exception):
     pass
 
 
+def _run_watched(root, *arguments, timeout=None, **options):
+    """Run another part of SortaPix, which ends when this one does. Otherwise it
+    could go on changing files while the next start puts them back."""
+    program = subprocess.Popen([sys.executable, *arguments, "--watched"], cwd=root, stdin=subprocess.PIPE, **options)
+    try:
+        return program.wait(timeout)
+    except BaseException:
+        program.kill()
+        program.wait()
+        raise
+
+
 def _try_new_version(root):
     """Start the new version where only this PC can reach it. See trial()."""
     log = root / UPDATES / "trial.log"
     try:
         with open(log, "wb") as output:
-            code = subprocess.run([sys.executable, str(root / "main_web.py"), "--trial"], cwd=root, timeout=TRIAL_SECONDS,
-                                  stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT).returncode
+            code = _run_watched(root, str(root / "main_web.py"), "--trial", timeout=TRIAL_SECONDS, stdout=output,
+                                stderr=subprocess.STDOUT)
     except subprocess.TimeoutExpired:
         raise UpdateFailed("It did not start in time.")
     if code != 0:
@@ -224,6 +239,21 @@ def _undo(root, journal, reason):
 
 def install(root=ROOT):
     """Put the prepared update in place. True if the new version works."""
+    (root / UPDATES).mkdir(parents=True, exist_ok=True)
+    with open(root / UPDATES / INSTALLING, "w"):
+        return _install(root)
+
+
+def _is_installing(root):
+    """Only on Windows, which does not delete a file that a program has open."""
+    try:
+        (root / UPDATES / INSTALLING).unlink(missing_ok=True)
+        return False
+    except PermissionError:
+        return True
+
+
+def _install(root):
     folder = root / UPDATES
     plan = read_json(folder / "ready.json")
     if plan is None:
@@ -305,7 +335,7 @@ def supervise(root=ROOT):
         options = []  # the page that asked for the update is still open
         # Read from disk again, so it is the version that prepared the update.
         # -S leaves the packages alone, which are about to be exchanged.
-        subprocess.call([sys.executable, "-S", str(root / "main_web.py"), "--install-update"], cwd=root)
+        _run_watched(root, "-S", str(root / "main_web.py"), "--install-update")
 
 
 def when_launcher_ends(stop, obey=None):
@@ -363,6 +393,7 @@ def serve(open_browser=False, for_icon=False):
     def stop_now(code):
         """A video being analyzed could hold it up for minutes. The next scan
         simply starts it again, but one being saved has to be finished."""
+        updates.stop_preparing()
         analyzer = sys.modules.get("analyzer.categorize")
         if analyzer is not None:
             analyzer._saving.acquire(timeout=STOP_SECONDS)
@@ -391,6 +422,7 @@ def serve(open_browser=False, for_icon=False):
         server.run()
     except KeyboardInterrupt:
         pass
+    updates.stop_preparing()
     if updating.is_set():
         return UPDATE_EXIT
     return 0 if server.started else 3
@@ -430,6 +462,27 @@ def trial():
     os._exit(0)
 
 
+def _run_icon(arguments, root=ROOT):
+    try:
+        import tray
+    except Exception:
+        # An update that was cut off can leave a tray.py that does not fit this
+        # file. It has to be undone here, as nothing else would get that far.
+        if read_json(root / UPDATES / "journal.json") is None or _is_installing(root):
+            raise
+        recover(root)
+        subprocess.Popen([sys.executable, str(root / "main_web.py"), *arguments], cwd=root)
+        return 0
+    return tray.main(arguments)
+
+
+def _say_in_a_box(text):
+    """For programs that have no window to print in."""
+    import ctypes
+
+    ctypes.windll.user32.MessageBoxW(None, text, "SortaPix", 0x50030)
+
+
 def use_utf8_output():
     """Let any file name be printed. Output that goes to a file otherwise uses
     this PC's own alphabet, and the first other name would stop the work."""
@@ -465,9 +518,12 @@ def main(arguments):
         return 0
     if "--tray" in arguments:
         if sys.platform == "win32":
-            import tray
-
-            return tray.main(arguments)
+            try:
+                return _run_icon(arguments)
+            except Exception as error:
+                traceback.print_exc()
+                _say_in_a_box(f"SortaPix cannot start. {type(error).__name__}: {error}")
+                return 1
         print("The icon next to the clock is only made for Windows. SortaPix runs in this terminal instead.")
     if "--users-window" in arguments:
         from backend import host_window
@@ -476,6 +532,8 @@ def main(arguments):
         return 0
     if "--serve" in arguments:
         return serve(open_browser="--open-browser" in arguments, for_icon="--for-icon" in arguments)
+    if "--watched" in arguments:
+        when_launcher_ends(lambda: os._exit(1))
     if "--trial" in arguments:
         return trial()
     if "--install-update" in arguments:
