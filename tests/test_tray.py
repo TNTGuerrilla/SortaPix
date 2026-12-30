@@ -614,6 +614,7 @@ def test_a_users_window_that_cannot_open_says_so(whole):
     it = whole()  # whose main_web.py does not know that window, and ends
     main = it.root / "main_web.py"
     it.until_ready()
+    it.wait_for("serve --for-icon --open-browser")  # until then, the server could still read what comes next
     main.write_text("raise SystemExit(1)")
     it.choose("users")
     it.until(lambda: it.said)
