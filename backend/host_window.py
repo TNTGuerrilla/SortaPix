@@ -188,7 +188,7 @@ class Window:
         style.button(last, "Show log", self.show_log, "Outside").pack(side="left", padx=px(4))
         style.button(last, "Close", self.close, "Outside").pack(side="right")
 
-        self._known, self._people, self._faces = None, {}, {}
+        self._known, self._people, self._faces, self._shown = None, {}, {}, []
         self.refresh()
         root.update_idletasks()
         root.minsize(root.winfo_reqwidth(), root.winfo_reqheight())
@@ -262,11 +262,13 @@ class Window:
         possible = {"add": self._known is not None, "reset": there, "deletes": there, "remove": there, "back": is_removed}
         for key, button in self.buttons.items():
             button.state(["!disabled" if possible[key] else "disabled"])
-            if key != "add":
-                button.pack_forget()
-        for key in ("reset", "deletes", "remove", "back"):
-            if possible[key]:
+        shown = [key for key in ("reset", "deletes", "remove", "back") if possible[key]]
+        if shown != self._shown:  # moving them draws the whole card again
+            for key in self._shown:
+                self.buttons[key].pack_forget()
+            for key in shown:
                 self.buttons[key].pack(side="left", padx=(0, self.look.px(4)))
+            self._shown = shown
         self.buttons["deletes"]["text"] = "Forbid deleting files" if there and user.may_delete else "Allow deleting files"
         self.here.state(["!disabled" if self._known and self._known[1] else "disabled"])
 

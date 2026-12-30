@@ -397,6 +397,28 @@ def test_everyone_has_a_round_picture(name):
         assert face.size == (40, 32) and face.getpixel((8, 0))[3] == 0 and face.getpixel((24, 2))[3] == (100 if faded else 255)
 
 
+def test_shapes_are_filled_with_large_pieces(tk_root):
+    """ttk repeats the middle of a picture to fill a shape. With one of a few
+    dots, each click on the window took a second."""
+    made = look.look_of(tk_root)
+    for name in ("Card.border", "Round.field", "Main.pill"):
+        assert made.middles[name] >= 100
+
+
+def test_buttons_stay_in_place_when_they_are_the_same(ben, window, monkeypatch):
+    moved = []
+    for button in window.buttons.values():
+        monkeypatch.setattr(button, "pack_forget", lambda: moved.append("away"))
+    others = [user for user in users.everyone() if user != ben]
+    choose(window, ben)
+    choose(window, others[0])
+    assert moved == []
+    users.remove(ben.id)
+    window.refresh()
+    choose(window, ben)
+    assert moved
+
+
 def test_a_new_picture_appears_in_the_list(ben, window, monkeypatch):
     before = window.table.item(str(ben.id), "image")
     monkeypatch.setattr(profile, "picture_version", lambda user_id: 5)

@@ -83,6 +83,7 @@ class Look:
 
     def __init__(self, root):
         self.root, self._pictures = root, []
+        self.middles = {}  # how large the part of each shape is that is repeated
         self.scale = root.winfo_fpixels("1i") / 96
         root.configure(background=BACKGROUND)
         style = self.style = ttk.Style(root)
@@ -134,18 +135,34 @@ class Look:
     def px(self, pixels):
         return round(pixels * self.scale)
 
-    def picture(self, png):
-        made = tk.PhotoImage(master=self.root, data=base64.b64encode(png))
+    def picture(self, png=None):
+        made = tk.PhotoImage(master=self.root, **({"data": base64.b64encode(png)} if png else {}))
         self._pictures.append(made)  # Tk itself does not keep it
         return made
 
     def _shape(self, name, size, radius, fill, edge, behind, states=(), gap=0, **options):
+        border, middle = size // 2 - 1, 200
+        self.middles[name] = middle
+
         def drawn(fill, edge, behind, ring=None):
-            return self.picture(_round(size, radius, fill, edge, max(1, self.scale), behind, ring, gap))
+            small = self.picture(_round(size, radius, fill, edge, max(1, self.scale), behind, ring, gap))
+            return self._widened(small, size, border, middle)
 
         self.style.element_create(name, "image", drawn(fill, edge, behind),
                                   *((*state.split(), drawn(**look)) for state, look in states),
-                                  border=size // 2 - 1, sticky="nsew", **options)
+                                  border=border, width=size, height=size, sticky="nsew", **options)
+
+    def _widened(self, small, size, border, middle):
+        """The same shape with a larger middle. ttk fills a shape by repeating
+        that, which takes a second for a whole card when it is only a few dots."""
+        large = self.picture()
+        parts = ((0, border, 0, border), (border, size - border, border, border + middle),
+                 (size - border, size, border + middle, 2 * border + middle))
+        for top, bottom, to_top, to_bottom in parts:
+            for left, right, to_left, to_right in parts:
+                self.root.tk.call(large, "copy", small, "-from", left, top, right, bottom,
+                                  "-to", to_left, to_top, to_right, to_bottom)
+        return large
 
     def _button(self, name, fill, text, edge, behind):
         """As on the pages: a pill, with a ring when the keyboard is on it."""
