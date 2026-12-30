@@ -52,6 +52,8 @@ def how_to(what):
     if with_icon:
         return {"open": "right-click the SortaPix icon next to the clock, and choose Open SortaPix",
                 "users": "right-click the SortaPix icon next to the clock, and choose Users and passwords"}[what]
+    if "SORTAPIX_COMMAND" in os.environ:  # installed on Linux
+        return f"run this in a terminal: sortapix {what}"
     return {"open": "run this in the SortaPix folder: python main_web.py --open",
             "users": "run this in the SortaPix folder: python main_web.py --users"}[what]
 
