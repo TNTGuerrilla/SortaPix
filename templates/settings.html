@@ -51,6 +51,16 @@
         </div>
 
         <div class="form-group">
+            <label for="other_devices" style="display: block; margin-bottom: 8px; font-weight: 500; color: var(--text-secondary);">Other Devices</label>
+            <select id="other_devices" name="other_devices"
+                style="width: 100%; background: var(--bg-primary); border: 1px solid var(--wireframe); border-radius: 8px; padding: 12px; color: var(--text-primary);">
+                <option value="yes"{% if other_devices %} selected{% endif %}>Phones and computers in the home network can open SortaPix</option>
+                <option value="no"{% if not other_devices %} selected{% endif %}>Only the computer that runs SortaPix</option>
+            </select>
+            <p style="margin-top: 8px; font-size: 13px; color: var(--text-muted);">Takes effect after restarting SortaPix. If other devices still cannot open it, the firewall of the computer that runs SortaPix has to allow it. If you choose "Only the computer" on another device, that device is shut out, too.</p>
+        </div>
+
+        <div class="form-group">
             <label for="map_heat" style="display: block; margin-bottom: 8px; font-weight: 500; color: var(--text-secondary);">Heat on the Map</label>
             <div style="display: flex; align-items: center; gap: 16px;">
                 <input type="range" id="map_heat" name="map_heat" min="10" max="100" step="5" value="{{ map_heat }}" oninput="this.nextElementSibling.textContent = `${this.value}%`"

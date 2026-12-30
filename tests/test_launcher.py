@@ -430,3 +430,9 @@ def test_trying_a_version_starts_no_work_on_the_library(monkeypatch):
     monkeypatch.setattr(api.updates, "clean_up", lambda: started.append("clean up"))
     asyncio.run(start_and_stop())
     assert started == ["database"]
+
+
+@pytest.mark.parametrize("settings, host", [({}, "0.0.0.0"), ({"OTHER_DEVICES": True}, "0.0.0.0"),
+                                            ({"OTHER_DEVICES": False}, "127.0.0.1")])
+def test_other_devices_can_be_kept_out(settings, host):
+    assert launcher.host_for(settings) == host

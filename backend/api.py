@@ -472,7 +472,7 @@ def get_settings(request: Request):
     return templates.TemplateResponse(request, "settings.html", {
         "request": request, "settings": settings, "embedding_size": current_setting(),
         "use_gpu": settings.get("USE_GPU", True) is not False, "gpu_status": graphics_card.status(),
-        "map_heat": _map_heat(),
+        "map_heat": _map_heat(), "other_devices": settings.get("OTHER_DEVICES", True) is not False,
         "allowed_hosts": ", ".join(parse_hosts(settings.get("ALLOWED_HOSTS"))), "login_on": users.is_on(),
         "users": users.everyone() if auth.user_of(request) else [], "has_users": bool(users.everyone())})
 
@@ -484,6 +484,7 @@ def update_settings(
     use_gpu: str = Form(None),
     map_heat: str = Form(None),
     allowed_hosts: str = Form(None),
+    other_devices: str = Form(None),
 ):
     new_settings = dict(settings)
     new_settings.update({
@@ -495,6 +496,8 @@ def update_settings(
         new_settings["EMBEDDING_SEARCH"] = embedding_search
     if use_gpu in ("yes", "no"):
         new_settings["USE_GPU"] = use_gpu == "yes"
+    if other_devices in ("yes", "no"):
+        new_settings["OTHER_DEVICES"] = other_devices == "yes"
     if map_heat in map(str, range(10, 101)):
         new_settings["MAP_HEAT"] = int(map_heat)
     save_settings(new_settings)

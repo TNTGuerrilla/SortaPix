@@ -37,7 +37,7 @@ MAX_UNPACKED_BYTES = 500 * 1024 * 1024
 # The rest of data/ is the user's.
 PROGRAM_DATA = ("data/tag_vectors/", "data/clip_vocabulary.json", "data/detector_labels.json",
                 "data/tag_thresholds.json")
-USERS_FOLDERS = (".git", ".venv", "venv", "media", "static/thumbs")
+USERS_FOLDERS = (".git", ".venv", "venv", "python", launcher.MODELS, "media", "static/thumbs")
 USERS_SETTINGS = ("THUMBNAIL_DIR",)
 
 # Set by the launcher. None when the server was started without it.

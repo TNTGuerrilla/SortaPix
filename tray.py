@@ -790,6 +790,23 @@ def _tell_the_first(name):
     return bool(answer.value)
 
 
+def quit_running(root, seconds=60):
+    """End the icon of this copy and its server, for the installer. Whether
+    none runs any more."""
+    name, until = _name_for(root), time.monotonic() + seconds
+    while True:
+        ctypes.set_last_error(0)
+        only_one = kernel32.CreateMutexW(None, False, f"Local\\{name}")
+        runs = ctypes.get_last_error() == ALREADY_EXISTS
+        kernel32.CloseHandle(only_one)
+        if not runs or time.monotonic() > until:
+            return not runs
+        window = user32.FindWindowW(name, None)
+        if window:
+            user32.PostMessageW(window, WM_CLOSE, 0, 0)
+        time.sleep(0.5)
+
+
 def _become_the_only_one(name, quiet, seconds=20):
     """Something to close at the end, or None if another one runs already."""
     until = time.monotonic() + seconds

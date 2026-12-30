@@ -71,6 +71,9 @@ def load_settings():
         # addresses and home network names. "*" accepts any. See
         # backend/hosts.py. Applies immediately.
         "ALLOWED_HOSTS": [],
+        # Whether other devices in the home network can open SortaPix, or only
+        # this computer. Takes effect on restart.
+        "OTHER_DEVICES": True,
         # Ask GitHub once a week whether there is a new version. See
         # backend/updates.py. Applies immediately.
         "CHECK_FOR_UPDATES": True,

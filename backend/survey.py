@@ -79,7 +79,7 @@ class Places:
 def _own_folders():
     """Where SortaPix keeps previews and faces, which are nobody's photos."""
     return {folders.key(os.path.abspath(os.path.join(PROGRAM, folder))) for folder in (
-        "data", "static", ".venv", ".venv-update", config.THUMBNAIL_DIR, config.PEOPLE_DIR)
+        "data", "static", ".venv", ".venv-update", "python", "models", config.THUMBNAIL_DIR, config.PEOPLE_DIR)
         if folder}
 
 

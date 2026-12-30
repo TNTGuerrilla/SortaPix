@@ -28,7 +28,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 UPDATES = "data/updates"
 UPDATE_EXIT = 75
-HOST, PORT = "0.0.0.0", 8000
+PORT = 8000
+MODELS = "models"
 
 PARTIAL = ".sortapix-part"
 INSTALLING = "installing"
@@ -362,6 +363,12 @@ def when_launcher_ends(stop, obey=None):
     threading.Thread(target=watch, name="launcher-watch", daemon=True).start()
 
 
+def host_for(settings):
+    """Where the server listens: for the home network, or only for this
+    computer."""
+    return "127.0.0.1" if settings.get("OTHER_DEVICES", True) is False else "0.0.0.0"
+
+
 def serve(open_browser=False, for_icon=False):
     """The server itself. Returns its exit code."""
     global with_icon
@@ -370,10 +377,11 @@ def serve(open_browser=False, for_icon=False):
     import uvicorn
 
     from backend import from_icon, host_link, updates
+    from config import settings
 
     # The icon keeps a log. A line for each picture would push out the rest, and
     # addresses have in them what people searched for.
-    server = uvicorn.Server(uvicorn.Config("backend.api:app", host=HOST, port=PORT, access_log=not for_icon))
+    server = uvicorn.Server(uvicorn.Config("backend.api:app", host=host_for(settings), port=PORT, access_log=not for_icon))
     updating = threading.Event()
     asked = queue.SimpleQueue()
 
@@ -496,6 +504,9 @@ def main(arguments):
     use_utf8_output()
     # Everything is found relative to this folder, wherever the terminal is.
     os.chdir(ROOT)
+    if (ROOT / "release.json").exists():
+        # An installed copy keeps its models with it, so that they go with it.
+        os.environ.setdefault("HF_HUB_CACHE", str(ROOT / MODELS))
     if "--users" in arguments:
         from backend import users_terminal
 
@@ -515,6 +526,15 @@ def main(arguments):
         from backend.first_start import link_from_terminal
 
         link_from_terminal()
+        return 0
+    if "--quit" in arguments or "--start-with-windows" in arguments:
+        if sys.platform != "win32":
+            return 1
+        import tray
+
+        if "--quit" in arguments:
+            return 0 if tray.quit_running(ROOT) else 1
+        tray.set_start_with_windows(ROOT, True)
         return 0
     if "--tray" in arguments:
         if sys.platform == "win32":
