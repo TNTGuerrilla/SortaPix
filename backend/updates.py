@@ -44,7 +44,7 @@ USERS_SETTINGS = ("THUMBNAIL_DIR",)
 restart_to_install = None
 
 router = APIRouter()
-_progress = {}  # "working": what is being done now, "error": why the last try failed
+_progress = {}  # "working": what is being done now, "part": percent, "error": why the last try failed
 _starting = threading.Lock()
 _folder_in_use = threading.Lock()
 _command, _stopped, _command_lock = None, False, threading.Lock()
@@ -106,8 +106,10 @@ async def check_weekly(initial_delay=60, interval=3600):
 
 # Preparing
 
-def _say(text):
-    _progress["working"] = text
+def _say(version, part, until, text):
+    """An update is `part` percent done, and this step goes until `until`."""
+    _progress.update(working=f"{text}.", part=part)
+    launcher.show_progress(version, part, until, text)
 
 
 def _users_folders():
@@ -200,7 +202,7 @@ def _run(*command):
         raise UpdateError(f"The new packages could not be installed. {reason}")
 
 
-def _prepare_packages(new):
+def _prepare_packages(new, version):
     """Install changed packages beside the current ones, without touching
     those. Returns what the launcher has to exchange, or None."""
     match = re.search(r"\+cu(\d+)$", _installed_torch())
@@ -223,7 +225,7 @@ def _prepare_packages(new):
     beside = _beside(prefix)
     if beside.exists():
         shutil.rmtree(beside)
-    _say("Installing packages. This can take several minutes.")
+    _say(version, 35, 60, "Installing packages. This can take several minutes")
     _run(sys.executable, "-m", "venv", beside)
     python = beside / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
     _run(python, "-m", "pip", "install", "--disable-pip-version-check", "--no-input", "-r", new / file)
@@ -252,18 +254,19 @@ def prepare(release):
             shutil.rmtree(new)
         # Of the checksum, which the download is then compared with.
         releases.check_signature(release)
-        _say("Downloading.")
-        releases.download(release, file, lambda percent: _say(f"Downloading: {percent}%"))
-        _say("Checking the download.")
+        version = release.version
+        _say(version, 0, 30, "Downloading")
+        releases.download(release, file, lambda percent: _say(version, percent * 3 // 10, 31, f"Downloading: {percent}%"))
+        _say(version, 31, 35, "Checking the download")
         names = _unpack(file, release, new)
         file.unlink()
-        packages = _prepare_packages(new)
+        packages = _prepare_packages(new, version)
         users_folders, kept = _users_folders(), {name.casefold() for name in names}
         launcher.write_json(folder / "ready.json", {
             "version": release.version, "files": names, "packages": packages, "database": "data/media/metadata.db",
             "remove": sorted(name for name in _old_files()
                              if _is_program_file(name, users_folders) and name.casefold() not in kept)})
-    _say("Restarting SortaPix to finish the update.")
+    _say(version, 60, 62, "Restarting SortaPix to finish the update")
     restart_to_install()
 
 
@@ -315,7 +318,8 @@ def _last_result(offered):
 def status(request: Request):
     offered = available()
     return {"version": VERSION, "available": offered and {"version": offered.version, "page": offered.page},
-            "obstacle": _obstacle(request), "working": _progress.get("working"), "error": _progress.get("error"),
+            "obstacle": _obstacle(request), "working": _progress.get("working"),
+            "part": _progress.get("part"), "error": _progress.get("error"),
             "result": _last_result(offered), "automatic": settings.get("CHECK_FOR_UPDATES", True) is not False,
             "checked": _state().get("checked")}
 
@@ -343,7 +347,8 @@ def _install(release):
         prepare(release)
     except Exception as e:
         print(f"[UPDATE] The update to {release.version} could not be prepared: {type(e).__name__}: {e}")
-        _progress.update(error=str(e), working=None)
+        _progress.update(error=str(e), working=None, part=None)
+        launcher.show_progress(release.version, failed=str(e) or type(e).__name__)
         _tell_the_icon(launcher.NOT_PREPARING)
 
 
@@ -356,7 +361,7 @@ def begin():
     with _starting:
         release = available()
         if release and not _progress.get("working"):
-            _progress.update(error=None, working="Starting.")
+            _progress.update(error=None, working="Starting.", part=0)
             threading.Thread(target=_install, args=(release,), name="update", daemon=True).start()
 
 

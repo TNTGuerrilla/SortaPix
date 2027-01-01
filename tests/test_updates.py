@@ -434,6 +434,18 @@ def test_the_icon_knows_while_an_update_is_prepared(app, monkeypatch, capsys):
     updates._install(release)
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == launcher.PREPARING and lines[-1] == launcher.NOT_PREPARING
+    assert json.loads(lines[-2].removeprefix(launcher.PROGRESS)) == {"version": "1.2.0", "failed": "division by zero"}
+
+
+def test_each_step_of_preparing_gets_further(app, pip, monkeypatch, capsys):
+    monkeypatch.setattr(launcher, "with_icon", True)
+    updates.prepare(updates.check())
+    steps = [json.loads(line.removeprefix(launcher.PROGRESS)) for line in capsys.readouterr().out.splitlines()
+             if line.startswith(launcher.PROGRESS)]
+    parts = [step["part"] for step in steps]
+    assert parts == sorted(parts) and len(set(parts)) > 3
+    assert all(step["part"] < step["until"] <= 100 and step["text"] for step in steps)
+    assert updates._progress["part"] == parts[-1]
 
 
 def test_leftovers_are_deleted_at_the_next_start(app, pip):

@@ -70,6 +70,7 @@ STAND_IN = """
         if "--watched" in sys.argv:
             note("watched")
         print("installing")
+        {install}
 """
 OBEYS = """for line in sys.stdin:
             note(line.strip())
@@ -78,11 +79,12 @@ OBEYS = """for line in sys.stdin:
 
 
 class Trial:
-    def __init__(self, root, serve):
-        self.root, self.states = root, []
-        (root / "main_web.py").write_text(textwrap.dedent(STAND_IN).format(repo=str(REPO), serve=serve))
+    def __init__(self, root, serve, install="pass"):
+        self.root, self.states, self.steps = root, [], []
+        (root / "main_web.py").write_text(textwrap.dedent(STAND_IN).format(repo=str(REPO), serve=serve, install=install))
         self.log = tray.Log(root / "sortapix.log")
-        self.runner = tray.Runner(root, self.log, self.states.append, lambda: self.states.append("before the update"))
+        self.runner = tray.Runner(root, self.log, self.states.append, lambda: self.states.append("before the update"),
+                                  self.steps.append)
 
     def start(self, *options):
         self.ended = []
@@ -113,7 +115,7 @@ def trial(tmp_path, monkeypatch):
     # With letters that this PC's own alphabet may not have.
     root = tmp_path / "a folder & \u732b's"
     root.mkdir()
-    return lambda serve=OBEYS: Trial(root, serve)
+    return lambda serve=OBEYS, **options: Trial(root, serve, **options)
 
 
 @pytest.mark.parametrize("wanted", ["quit", "restart", "pause"])
@@ -198,6 +200,31 @@ def test_an_update_is_installed_after_other_programs_were_closed(trial):
     assert it.notes() == ["serve --for-icon", "install", "watched"]
     states = [state for state in it.states if state != tray.RUNNING]
     assert states == [tray.UPDATING, "before the update"]
+
+
+STEPS = 'launcher.with_icon = True; launcher.show_progress("1.2.0", {part}, {until}, "Step {part}")'
+
+
+@pytest.mark.parametrize("code, result, last", [
+    (0, {"ok": True, "message": "Fine."}, {"part": 94, "until": 100, "text": "Starting SortaPix", "waiting": True}),
+    (1, {"ok": False, "message": "It broke."}, {"failed": "It broke."}),
+    (1, {"ok": True, "message": "An earlier one."}, {"failed": tray.INSTALL_FAILED}),
+])
+def test_the_steps_of_an_update_are_shown_and_not_logged(trial, code, result, last):
+    it = trial(f"print(launcher.PREPARING); {STEPS.format(part=10, until=20)}; sys.exit({launcher.UPDATE_EXIT})",
+               install=f"{STEPS.format(part=70, until=80)}; sys.exit({code})")
+    launcher.write_json(it.root / launcher.UPDATES / "result.json", result)
+    it.start()
+    assert it.end() == "updated"
+    assert it.steps == [None, {"version": "1.2.0", "part": 10, "until": 20, "text": "Step 10"},
+                        {"version": "1.2.0", "part": 70, "until": 80, "text": "Step 70"}, last]
+    assert "Step" not in (it.root / "sortapix.log").read_text(encoding="utf-8")
+
+
+def test_the_window_closes_when_the_server_ends_while_it_prepares_an_update(trial):
+    it = trial("print(launcher.PREPARING); raise SystemExit(3)")
+    it.start()
+    assert it.end() == "failed" and it.steps == [None, None]
 
 
 def test_a_helper_that_keeps_the_output_open_holds_nothing_up(trial):
@@ -419,7 +446,7 @@ class Whole:
     """The whole program with its real window, which starts a stand-in server."""
 
     def __init__(self, root, serve, **options):
-        (root / "main_web.py").write_text(textwrap.dedent(STAND_IN).format(repo=str(REPO), serve=serve))
+        (root / "main_web.py").write_text(textwrap.dedent(STAND_IN).format(repo=str(REPO), serve=serve, install="pass"))
         self.root, self.notices, self.again = root, [], "still running"
         made = threading.Event()
 
@@ -619,6 +646,40 @@ def test_a_users_window_that_cannot_open_says_so(whole):
     it.choose("users")
     it.until(lambda: it.said)
     assert "users and passwords" in it.said[0]
+
+
+WINDOW = """
+    import sys
+    from pathlib import Path
+    with open(Path(__file__).parent / "notes.txt", "a") as file:
+        file.write("opened\\n")
+        for line in {lines}:
+            file.write(line)
+            file.flush()
+"""
+
+
+def test_the_update_window_opens_once_for_each_update(tmp_path):
+    main = tmp_path / "main_web.py"
+    main.write_text(textwrap.dedent(WINDOW).format(lines="sys.stdin"))
+    window = tray.UpdateWindow(tmp_path, tray.Log(tmp_path / "sortapix.log"))
+    for step in (None, {"part": 1}, {"part": 2}, None, {"part": 3}):
+        window.show(step)
+        time.sleep(0.5)
+    window.close()
+    window._program.wait(10)
+    assert (tmp_path / "notes.txt").read_text().split("\n")[:-1] == ["opened", '{"part": 1}', '{"part": 2}', "opened", '{"part": 3}']
+
+
+def test_an_update_goes_on_when_its_window_is_closed(tmp_path):
+    (tmp_path / "main_web.py").write_text(textwrap.dedent(WINDOW).format(lines="()"))
+    window = tray.UpdateWindow(tmp_path, tray.Log(tmp_path / "sortapix.log"))
+    window.show({"part": 1})
+    window._program.wait(10)
+    for part in range(3):
+        window.show({"part": part})
+    window.close()
+    assert (tmp_path / "notes.txt").read_text() == "opened\n", "it must not come back"
 
 
 def test_only_one_runs_and_a_start_waits_for_the_one_that_ends(tmp_path, monkeypatch):

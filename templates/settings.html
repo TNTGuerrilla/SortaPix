@@ -89,6 +89,9 @@
 <div class="settings-card" id="updates" style="background: var(--bg-secondary); border: 1px solid var(--wireframe); border-radius: 16px; padding: 32px; max-width: 800px; margin-top: 24px;">
     <h2 style="font-size: 18px; font-weight: 500; margin-bottom: 8px;">Updates</h2>
     <p id="update-text" role="status" style="font-size: 14px; color: var(--text-secondary); margin-bottom: 8px;"></p>
+    <div id="update-bar" role="progressbar" aria-label="Update" aria-valuemin="0" aria-valuemax="100" style="height: 8px; border-radius: 4px; background: var(--wireframe); overflow: hidden; margin: 12px 0;" hidden>
+        <div id="update-done" style="height: 100%; width: 0; border-radius: 4px; background: var(--accent-primary); transition: width 0.8s ease-out;"></div>
+    </div>
     <p id="update-note" style="font-size: 14px; color: var(--text-secondary); margin-bottom: 8px; overflow-wrap: anywhere;" hidden></p>
     <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 16px;">
         <button type="button" id="update-install" style="background: var(--accent-primary); color: var(--bg-primary); border: 1px solid transparent; padding: 12px 24px; border-radius: 24px; cursor: pointer; font: 500 14px/20px Roboto, sans-serif;" hidden>Install</button>
@@ -143,6 +146,14 @@
     // Updates
     const part = name => document.getElementById(`update-${name}`);
     let updating = false;
+    let updatePart = null;
+
+    function showUpdatePart(percent) {
+        updatePart = percent;
+        part('bar').hidden = percent === null;
+        part('bar').setAttribute('aria-valuenow', Math.round(percent || 0));
+        part('done').style.width = `${percent || 0}%`;
+    }
 
     function showUpdates(status) {
         const offered = status.available;
@@ -153,6 +164,7 @@
                         : 'It has not looked for a newer version yet.'));
         const note = status.working ? 'You can close this page. SortaPix is not available for a few minutes while it restarts.'
             : status.error || (status.result && status.result.message) || (offered && status.obstacle) || '';
+        showUpdatePart(status.working ? status.part || 0 : null);
         part('note').textContent = note;
         part('note').hidden = !note;
         part('install').hidden = !offered || !!status.obstacle || !!status.working;
@@ -177,6 +189,8 @@
         }
         updating = true;
         part('text').textContent = 'SortaPix is restarting with the new version. This can take a few minutes.';
+        // Nobody can say how far it is until it answers again, so the bar gets slower and never arrives.
+        showUpdatePart(Math.max(updatePart || 0, 60) + (97 - Math.max(updatePart || 0, 60)) * 0.1);
         setTimeout(followUpdate, 2000);
     }
 

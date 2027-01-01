@@ -43,6 +43,7 @@ PORT_TAKEN = (f"SortaPix cannot start\n\nAnother program on this computer uses p
 STOPPED = "SortaPix has stopped because of an error\n\nWhat happened is in this file:\n{log}"
 CANCELS_UPDATE = ("SortaPix is preparing an update\n\nStopping SortaPix now cancels that. You can install the update "
                   "again later.")
+INSTALL_FAILED = "Installing it stopped because of an error. What happened is in this file: " + LOG
 STILL_ENDING = "SortaPix is still ending\n\nIt was closed a moment ago. Wait a minute, and start it again."
 
 
@@ -123,8 +124,9 @@ def _start(root, *arguments, **options):
 class Runner:
     """Runs the server once, and what an update needs after it."""
 
-    def __init__(self, root, log, tell, before_update=lambda: None):
+    def __init__(self, root, log, tell, before_update=lambda: None, progress=lambda step: None):
         self.root, self.log, self.tell, self.before_update = root, log, tell, before_update
+        self.progress = progress  # gets None when an update begins, and then each step
         self._lock, self._server, self._wanted = threading.Lock(), None, None
         self._early = []  # asked for before there was a server
         self.preparing = False  # whether the server is getting an update ready
@@ -185,13 +187,25 @@ class Runner:
         server = self._server
         threading.Thread(target=self._notice_when_ready, args=(server,), daemon=True).start()
         code = self._follow(server, self._notice_update)
-        self.preparing = False
+        cut_off, self.preparing = self.preparing and code != launcher.UPDATE_EXIT, False
+        if cut_off:
+            self.progress(None)  # closes the window
         if code == launcher.UPDATE_EXIT:
             self.tell(UPDATING)
             self.before_update()
             # -S leaves the packages alone, which are about to be exchanged.
-            self._follow(_start(self.root, "-S", "main_web.py", "--install-update", "--watched", stdin=subprocess.PIPE))
-            return "quit" if self._wanted == "quit" else "updated"
+            code = self._follow(_start(self.root, "-S", "main_web.py", "--install-update", "--for-icon", "--watched",
+                                       stdin=subprocess.PIPE), self._notice_progress)
+            if self._wanted == "quit":
+                return "quit"
+            if code == 0:
+                self.progress({"part": 94, "until": 100, "text": "Starting SortaPix", "waiting": True})
+            else:
+                result = launcher.read_json(self.root / launcher.UPDATES / "result.json")
+                # One that says it worked is from an earlier update.
+                known = isinstance(result, dict) and not result.get("ok")
+                self.progress({"failed": str(result.get("message")) if known else INSTALL_FAILED})
+            return "updated"
         with self._lock:
             if self._wanted is not None:
                 return self._taken()
@@ -206,7 +220,16 @@ class Runner:
         for text, preparing in ((launcher.PREPARING, True), (launcher.NOT_PREPARING, False)):
             if line.endswith(text):
                 self.preparing = preparing
-        return False
+                if preparing:
+                    self.progress(None)
+        return self._notice_progress(line)
+
+    def _notice_progress(self, line):
+        _, found, step = line.partition(launcher.PROGRESS)
+        if found:
+            with contextlib.suppress(ValueError):
+                self.progress(json.loads(step))
+        return bool(found)
 
     def _follow(self, program, notice=lambda line: False):
         # In a thread, because something it started could keep the output open.
@@ -627,6 +650,34 @@ class UsersWindow:
                 self._program.wait(5)
 
 
+class UpdateWindow:
+    """A program of its own, see backend/update_window.py, which shows how far an
+    update is. It outlives this one, which starts itself anew at the end."""
+
+    def __init__(self, root, log):
+        self.root, self.log, self._program = root, log, None
+
+    def show(self, step):
+        """None is the begin of an update. Someone who has closed the window does
+        not get it again before the next one."""
+        if step is None:
+            self.close()
+            self._program = None
+            return
+        with contextlib.suppress(OSError, ValueError):
+            if self._program is None:
+                self._program = _start(self.root, "-S", "main_web.py", "--update-window", stdin=subprocess.PIPE)
+                threading.Thread(target=self.log.follow, args=(self._program.stdout,), daemon=True).start()
+            self._program.stdin.write(f"{json.dumps(step)}\n".encode())
+            self._program.stdin.flush()
+
+    def close(self):
+        """It then ends, unless it still has something to show."""
+        if self._program is not None:
+            with contextlib.suppress(OSError, ValueError):
+                self._program.stdin.close()
+
+
 # All of it
 
 class App:
@@ -635,8 +686,10 @@ class App:
         self.log = Log(root / LOG)
         self.icon = Icon(root, self.choose, self.end_with_windows, lambda: self.stop("quit"), self.started_again)
         self.users = UsersWindow(root, self.log, self.pause)
+        self.updating = UpdateWindow(root, self.log)
         # That window may have packages open which the update exchanges.
-        self.runner = Runner(root, self.log, self.tell, before_update=self.users.close)
+        self.runner = Runner(root, self.log, self.tell, before_update=self.users.close,
+                             progress=self.updating.show)
         self.again = None  # with which options to start anew after this one has ended
         self._wanted_again = False
         self._asking = None
@@ -712,6 +765,7 @@ class App:
         finally:
             self.runner.stop("quit")
             self.users.close()
+            self.updating.close()
             self.icon.call(self.icon.close)
 
     def run(self):

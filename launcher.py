@@ -45,6 +45,18 @@ with_icon = False
 # What a server prints for the icon, which asks before it stops one then.
 PREPARING, NOT_PREPARING = "[ICON] An update is being prepared.", "[ICON] No update is being prepared any more."
 
+# Followed by JSON with how far an update is. The icon shows it in a window.
+PROGRESS = "[ICON] Progress: "
+
+
+def show_progress(version, part=None, until=None, text=None, failed=None):
+    """Tell the icon that an update is `part` percent done, and how far the step
+    that begins now goes, or why it `failed`."""
+    if with_icon:
+        about = {"version": version, "failed": failed} if failed else {"version": version, "part": part, "until": until, "text": text}
+        # In one piece, or what another thread prints could end up inside it.
+        print(f"{PROGRESS}{json.dumps(about)}\n", end="", flush=True)
+
 
 def how_to(what):
     """What someone at this computer does to "open" SortaPix in a browser that
@@ -235,6 +247,7 @@ def _finish(root, journal, ok, message):
 
 def _undo(root, journal, reason):
     if journal["stage"] == "exchange":
+        show_progress(journal["version"], 94, 99, "It did not work. Putting the previous version back")
         _put_back(root, journal)
     _finish(root, journal, False, f"The update to {journal['version']} did not work, so the previous version was "
                                   f"put back. {reason}")
@@ -267,9 +280,11 @@ def _install(root):
     write_json(folder / "journal.json", journal)
     _delete(folder / "ready.json")
     try:
+        show_progress(plan["version"], 62, 68, "Backing up")
         journal["existing"] = _back_up(root, journal)
         journal["stage"] = "exchange"
         write_json(folder / "journal.json", journal)
+        show_progress(plan["version"], 68, 78, "Installing")
         for name in journal["files"]:
             _put(folder / "new" / name, root / name)
         for name in journal["remove"]:
@@ -278,6 +293,7 @@ def _install(root):
         if journal["packages"]:
             _exchange_packages(journal["packages"])
         print("[UPDATE] Trying the new version.", flush=True)
+        show_progress(plan["version"], 78, 94, "Trying the new version")
         _try_new_version(root)
     except (Exception, KeyboardInterrupt) as e:
         _undo(root, journal, str(e) or type(e).__name__)
@@ -510,6 +526,7 @@ def _choose_place_for_models(root):
 
 def main(arguments):
     """What main_web.py does. Returns the exit code."""
+    global with_icon
     use_utf8_output()
     # Everything is found relative to this folder, wherever the terminal is.
     os.chdir(ROOT)
@@ -567,6 +584,11 @@ def main(arguments):
         return 0
     if "--serve" in arguments:
         return serve(open_browser="--open-browser" in arguments, for_icon="--for-icon" in arguments)
+    if "--update-window" in arguments:
+        from backend import update_window
+
+        update_window.run()
+        return 0
     if "--watched" in arguments:
         when_launcher_ends(lambda: os._exit(1))
     if "--message" in arguments:
@@ -576,5 +598,6 @@ def main(arguments):
     if "--trial" in arguments:
         return trial()
     if "--install-update" in arguments:
+        with_icon = "--for-icon" in arguments
         return 0 if install() else 1
     return supervise()

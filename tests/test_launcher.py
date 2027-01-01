@@ -412,6 +412,11 @@ def test_users_are_changed_for_this_folder_wherever_the_terminal_is(tmp_path):
     assert done.stdout.splitlines()[-1:] == [str(repo / "data" / "auth.json")], done.stderr
 
 
+def test_installing_says_how_far_it_is_only_to_the_icon(app, monkeypatch, capsys):
+    assert launcher.install(app)
+    assert launcher.PROGRESS not in capsys.readouterr().out, "in a terminal, that would only be in the way"
+
+
 def test_trying_a_version_starts_no_work_on_the_library(monkeypatch):
     """The update may still be undone, and with it the database."""
     import asyncio
