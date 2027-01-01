@@ -10,8 +10,9 @@ from backend.survey import look, survey
 from database import folders, viewer
 
 # How long to wait after startup before the first automatic sweep, and how
-# often to repeat it afterwards.
-SCAN_INITIAL_DELAY_SEC = 3600
+# often to repeat it afterwards. The first comes soon, since it goes on with
+# what a restart cut off.
+SCAN_INITIAL_DELAY_SEC = 60
 SCAN_INTERVAL_SEC = 3600
 # How often to check whether the folders are connected, and how long one may
 # take to answer. A drive that sleeps needs some seconds to start.
@@ -269,10 +270,14 @@ async def _analyze_folder(folder_id, folder_path, paths, broadcast_new_media):
 
 
 async def periodic_scan(initial_delay=SCAN_INITIAL_DELAY_SEC, interval_sec=SCAN_INTERVAL_SEC):
+    from backend import first_start
+
     await asyncio.sleep(initial_delay)
     while True:
         try:
-            await asyncio.shield(scan_unprocessed())
+            # Until then, someone is still choosing the folders.
+            if await asyncio.to_thread(first_start.finished):
+                await asyncio.shield(scan_unprocessed())
         except asyncio.CancelledError:
             raise
         except Exception as e:

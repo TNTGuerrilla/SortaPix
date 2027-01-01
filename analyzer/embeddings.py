@@ -100,8 +100,9 @@ def _download(cfg):
         print(f"[EMBED WARN] The first attempt to download {repo} failed: {e}")
 
 
-def repair_cache_links(root=None):
-    """Turn the links in the Hugging Face cache into plain files. Returns how many.
+def repair_cache_links(repo, root=None):
+    """Turn the links to the files of a repo in the Hugging Face cache into plain
+    files. Returns how many. Only one repo, as other programs may use the cache.
 
     The Hub library stores each file once, in blobs/, and makes the snapshot
     file a symbolic link to it. Windows can refuse to follow such a link ("The
@@ -115,9 +116,7 @@ def repair_cache_links(root=None):
         from huggingface_hub import constants
         root = constants.HF_HUB_CACHE
     repaired = 0
-    for folder, _, names in os.walk(os.path.join(os.fspath(root), "")):
-        if os.sep + "snapshots" + os.sep not in folder + os.sep:
-            continue
+    for folder, _, names in os.walk(os.path.join(os.fspath(root), "models--" + repo.replace("/", "--"), "snapshots")):
         for name in names:
             path = os.path.join(folder, name)
             if not os.path.islink(path):
@@ -158,7 +157,7 @@ def _build(value, keep):
     cfg = open_clip.get_pretrained_cfg(name, pretrained)
     _download(cfg)
     path = open_clip.download_pretrained(cfg)
-    repair_cache_links()
+    repair_cache_links(cfg["hf_hub"].rstrip("/"))
     if not str(path).endswith(".safetensors"):
         model, _, preprocess = open_clip.create_model_and_transforms(name, pretrained=pretrained)
         _drop_other_tower(model, keep)
@@ -310,9 +309,10 @@ def _tokenizer(name):
     """
     import open_clip
 
-    repair_cache_links()
     text_cfg = open_clip.get_model_config(name).get("text_cfg", {})
     repo = text_cfg.get("hf_tokenizer_name")
+    if repo:
+        repair_cache_links(repo)
     cached = [_cached_tokenizer_file(repo, f) for f in ("tokenizer.json", "tokenizer_config.json")] if repo else [None]
     if all(cached):
         import open_clip.tokenizer
@@ -327,7 +327,7 @@ def _tokenizer(name):
         return open_clip.get_tokenizer(name)
     except Exception:
         # A first run downloads the tokenizer files here, as links.
-        if not repair_cache_links():
+        if not repo or not repair_cache_links(repo):
             raise
         return open_clip.get_tokenizer(name)
 

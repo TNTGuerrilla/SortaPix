@@ -1,13 +1,9 @@
 ### utils/ocr_extractor.py
 import cv2
 import pytesseract
-from config import TESSERACT_PATH
+import config
 from utils.image import read_photo
 from utils.text_words import words
-
-# Configure Tesseract path if specified in config
-if TESSERACT_PATH:
-    pytesseract.pytesseract.tesseract_cmd = TESSERACT_PATH
 
 # Tesseract can take minutes over a full-resolution photo with no text in it.
 # On the test photos, this size took under 3 seconds each and read as many words.
@@ -43,6 +39,7 @@ def classify(image_path=None, image=None):
             return []
 
         gray = shrink(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY))
+        pytesseract.pytesseract.tesseract_cmd = config.find_tesseract() or "tesseract"
         try:
             found = pytesseract.image_to_data(gray, timeout=TIMEOUT_SECONDS, output_type=pytesseract.Output.DICT)
         except RuntimeError as e:

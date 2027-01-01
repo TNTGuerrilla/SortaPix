@@ -11,6 +11,8 @@ CONFIG_FILE = "./data/config.json"
 RAM_BUFFER = 3000 * 1024 * 1024  # 3000 MB
 DB_PATH = "./data/media/metadata.db"
 PEOPLE_DIR = "./data/people"
+# Where the installer of Tesseract for Windows puts it.
+TESSERACT_USUAL_PLACE = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
 
 
 def resolve_analysis_threads(configured=None, cpu_count=None):
@@ -50,10 +52,8 @@ def resolve_analysis_workers(configured=None, cpu_count=None, total_memory=None,
 
 
 def load_settings():
-    # Auto-detect Tesseract installation (Windows default)
-    tesseract_default = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
-    tesseract_path = tesseract_default if os.path.exists(tesseract_default) else None
-    
+    tesseract_path = TESSERACT_USUAL_PLACE if os.path.exists(TESSERACT_USUAL_PLACE) else None
+
     default = {
         "THUMBNAIL_DIR": "./static/thumbs",
         "TESSERACT_PATH": tesseract_path,
@@ -80,7 +80,11 @@ def load_settings():
     }
     if os.path.exists(CONFIG_FILE):
         with open(CONFIG_FILE, "r") as f:
-            return {**default, **json.load(f)}
+            saved = json.load(f)
+        # Saved before Tesseract was installed, as the setup wizard does.
+        if not saved.get("TESSERACT_PATH"):
+            saved.pop("TESSERACT_PATH", None)
+        return {**default, **saved}
     return default
 
 def save_settings(new_settings):
@@ -97,6 +101,15 @@ def save_settings(new_settings):
 settings = load_settings()
 
 THUMBNAIL_DIR = settings["THUMBNAIL_DIR"]
-TESSERACT_PATH = settings.get("TESSERACT_PATH")
+
+
+def find_tesseract():
+    """The program that reads text, or None to let the system look for it.
+    Looked up each time, so that installing it needs no restart."""
+    for path in (settings.get("TESSERACT_PATH"), TESSERACT_USUAL_PLACE):
+        if path and os.path.exists(path):
+            return path
+    return None
+
 
 ANALYSIS_THREADS = resolve_analysis_threads(settings.get("ANALYSIS_THREADS"))

@@ -469,17 +469,17 @@ def test_cache_links_become_real_files(linked_cache):
     point", which Python reports as Errno 22) even though the download is
     whole. The snapshot file must be a plain file that holds the same bytes."""
     root, link, blob, links = linked_cache
-    assert embeddings.repair_cache_links(root) == 1
+    assert embeddings.repair_cache_links("timm/Some-Model", root) == 1
     assert not links
     assert link.read_bytes() == b"weights"
     assert blob.read_bytes() == b"weights"  # the blob stays for the library
-    assert embeddings.repair_cache_links(root) == 0
+    assert embeddings.repair_cache_links("timm/Some-Model", root) == 0
 
 
 def test_a_link_that_points_nowhere_is_left_alone(linked_cache):
     root, link, blob, links = linked_cache
     blob.unlink()
-    assert embeddings.repair_cache_links(root) == 0
+    assert embeddings.repair_cache_links("timm/Some-Model", root) == 0
     assert links
 
 
@@ -489,5 +489,11 @@ def test_repair_copes_when_hard_links_are_not_possible(linked_cache, monkeypatch
     def refuse(*args, **kwargs):
         raise OSError("no hard links here")
     monkeypatch.setattr(os, "link", refuse)
-    assert embeddings.repair_cache_links(root) == 1
+    assert embeddings.repair_cache_links("timm/Some-Model", root) == 1
     assert not links and link.read_bytes() == b"weights"
+
+
+def test_models_of_other_programs_in_a_shared_cache_are_left_alone(linked_cache):
+    root, _link, _blob, links = linked_cache
+    assert embeddings.repair_cache_links("timm/Another-Model", root) == 0
+    assert links

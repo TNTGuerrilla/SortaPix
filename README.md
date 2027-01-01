@@ -216,7 +216,7 @@ Until you finish these steps, SortaPix opens on no other device, so that nobody 
 ### 13. Start Using the App
 
 - Put new photos and videos into one of your folders, or drag them onto the page to upload.
-- Click "Detect New Media" to analyze and categorize your files. New files are also picked up by an automatic scan every hour.
+- Click "Detect New Media" to analyze and categorize your files. New files are also picked up by an automatic scan, a minute after SortaPix starts and then every hour.
 - Use Search, Albums, People, Custom Tags, and Map to browse your media.
 - Use the options menu (three dots) on each photo or video to rename, view similar, hide, etc.
 

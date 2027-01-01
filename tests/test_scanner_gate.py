@@ -389,3 +389,35 @@ def test_missing_photos_are_noticed_without_the_models(tmp_path, monkeypatch):
     _install_fake_app(monkeypatch, [])
     asyncio.run(scanner.scan_unprocessed())
     assert len(photos.not_shown()) == 1
+
+
+def _sweeps_after_a_start(monkeypatch, set_up):
+    """(how long the first sweep waits, how many of them there are)."""
+    from backend import first_start
+
+    waits, sweeps = [], []
+
+    async def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 2:
+            raise asyncio.CancelledError
+
+    async def sweep():
+        sweeps.append("scan")
+
+    monkeypatch.setattr(first_start, "finished", lambda: set_up)
+    monkeypatch.setattr(scanner, "scan_unprocessed", sweep)
+    monkeypatch.setattr(scanner.asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(scanner.periodic_scan())
+    return waits[0], len(sweeps)
+
+
+def test_a_scan_that_a_restart_cut_off_goes_on_soon(monkeypatch):
+    """It waited an hour, so that a PC that is never on for so long had none."""
+    wait, sweeps = _sweeps_after_a_start(monkeypatch, set_up=True)
+    assert wait <= 60 and sweeps == 1
+
+
+def test_nothing_is_scanned_by_itself_during_the_setup(monkeypatch):
+    assert _sweeps_after_a_start(monkeypatch, set_up=False)[1] == 0
