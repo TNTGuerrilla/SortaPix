@@ -256,7 +256,7 @@ def prepare(release):
         releases.check_signature(release)
         version = release.version
         _say(version, 0, 30, "Downloading")
-        releases.download(release, file, lambda percent: _say(version, percent * 3 // 10, 31, f"Downloading: {percent}%"))
+        releases.download(release, file, lambda percent: _say(version, percent * 3 // 10, 31, "Downloading"))
         _say(version, 31, 35, "Checking the download")
         names = _unpack(file, release, new)
         file.unlink()
