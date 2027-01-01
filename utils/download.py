@@ -50,6 +50,11 @@ def https_context():
 def download_if_missing(url, dest_path, sha256=None):
     """Download url to dest_path unless it is already there, and return the path.
 
+    `url` can be a list of addresses, tried in order: when one cannot be
+    reached, or gives a file that fails its checksum, the next is tried. A
+    plain http address is only used with a checksum, since nothing else
+    protects such a download.
+
     The file is written under a temporary name and renamed on success, so an
     interrupted download is not mistaken for a complete file later. An
     existing file is trusted as is, so a start does not re-hash every model.
@@ -58,29 +63,42 @@ def download_if_missing(url, dest_path, sha256=None):
     if dest_path.exists():
         return dest_path
 
+    urls = [url] if isinstance(url, str) else list(url)
+    if sha256 is None and any(address.lower().startswith("http://") for address in urls):
+        raise ValueError(f"{dest_path.name} cannot be downloaded over plain http without a checksum")
+
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     print(f"[DL] Downloading {dest_path.name}...")
     partial = dest_path.with_name(dest_path.name + ".part")
-    try:
-        digest = hashlib.sha256()
-        with urllib.request.urlopen(url, timeout=60, context=https_context()) as response, open(partial, "wb") as handle:
-            size = int(response.headers.get("content-length") or 0)
-            report(dest_path.name, 0, size)
-            for chunk in iter(lambda: response.read(CHUNK_BYTES), b""):
-                digest.update(chunk)
-                handle.write(chunk)
-                report(dest_path.name, handle.tell(), size)
-        if sha256 is not None and digest.hexdigest() != sha256:
-            raise ValueError(f"{dest_path.name} failed its checksum: expected {sha256}, "
-                             f"got {digest.hexdigest()}")
-        os.replace(partial, dest_path)
-    except Exception:
-        if partial.exists():
-            try:
-                os.remove(partial)
-            except OSError:
-                pass
-        ended(dest_path.name, failed=True)
-        raise
-    ended(dest_path.name)
-    return dest_path
+    error = None
+    for address in urls:
+        try:
+            _fetch(address, partial, dest_path.name, sha256)
+            os.replace(partial, dest_path)
+            ended(dest_path.name)
+            return dest_path
+        except Exception as e:
+            error = e
+            if len(urls) > 1:
+                print(f"[DL] {address} did not work: {e}")
+        finally:
+            if partial.exists():
+                try:
+                    os.remove(partial)
+                except OSError:
+                    pass
+    ended(dest_path.name, failed=True)
+    raise error
+
+
+def _fetch(url, partial, name, sha256):
+    digest = hashlib.sha256()
+    with urllib.request.urlopen(url, timeout=60, context=https_context()) as response, open(partial, "wb") as handle:
+        size = int(response.headers.get("content-length") or 0)
+        report(name, 0, size)
+        for chunk in iter(lambda: response.read(CHUNK_BYTES), b""):
+            digest.update(chunk)
+            handle.write(chunk)
+            report(name, handle.tell(), size)
+    if sha256 is not None and digest.hexdigest() != sha256:
+        raise ValueError(f"{name} failed its checksum: expected {sha256}, got {digest.hexdigest()}")

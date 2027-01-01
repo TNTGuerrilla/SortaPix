@@ -82,3 +82,42 @@ def test_an_existing_file_is_not_downloaded_again(tmp_path):
 
     assert download_if_missing("http://invalid.invalid/model.bin", dest, sha256="0" * 64) == dest
     assert dest.read_bytes() == b"already here"
+
+
+def test_the_next_address_is_tried_when_one_cannot_be_reached(tmp_path):
+    source = tmp_path / "source.bin"
+    source.write_bytes(CONTENT)
+    dest = tmp_path / "model.bin"
+
+    download_if_missing([(tmp_path / "nowhere.bin").as_uri(), source.as_uri()], dest,
+                        sha256=hashlib.sha256(CONTENT).hexdigest())
+
+    assert dest.read_bytes() == CONTENT
+
+
+def test_a_file_from_a_wrong_address_is_passed_over_for_the_next(tmp_path):
+    wrong, right = tmp_path / "wrong.bin", tmp_path / "right.bin"
+    wrong.write_bytes(b"something else")
+    right.write_bytes(CONTENT)
+    dest = tmp_path / "model.bin"
+
+    download_if_missing([wrong.as_uri(), right.as_uri()], dest, sha256=hashlib.sha256(CONTENT).hexdigest())
+
+    assert dest.read_bytes() == CONTENT
+
+
+def test_a_plain_http_address_needs_a_checksum(tmp_path, monkeypatch):
+    """Nothing protects a plain http download, so only its hash can."""
+    def unreachable(*args, **kwargs):
+        raise AssertionError("no request may be made")
+    monkeypatch.setattr(urllib.request, "urlopen", unreachable)
+
+    with pytest.raises(ValueError, match="checksum"):
+        download_if_missing("http://example.invalid/model.bin", tmp_path / "model.bin")
+
+
+def test_when_every_address_fails_the_last_error_is_raised(tmp_path):
+    dest = tmp_path / "model.bin"
+    with pytest.raises(OSError):
+        download_if_missing([(tmp_path / "a.bin").as_uri(), (tmp_path / "b.bin").as_uri()], dest)
+    assert not dest.exists()

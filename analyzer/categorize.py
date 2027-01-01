@@ -197,6 +197,9 @@ PLACES_DIR = Path("places365")
 PLACES_DIR.mkdir(exist_ok=True)
 PLACES_MODEL = PLACES_DIR / "resnet18_places365.pth.tar"
 PLACES_LABELS = PLACES_DIR / "categories_places365.txt"
+PLACES_URLS = ("https://places2.csail.mit.edu/models_places365/resnet18_places365.pth.tar",
+               "http://places2.csail.mit.edu/models_places365/resnet18_places365.pth.tar")
+PLACES_SHA256 = "2f4759217d470da2b803f8f66cd4488a066406b555a5fb95ee9a4663f9f05588"
 
 def learn_face(label, image, box, source=None):
     """Learn the face the user boxed in a photo as one more reference for label.
@@ -242,7 +245,9 @@ def learn_face(label, image, box, source=None):
 
 
 def _load_scene():
-    download_if_missing("https://places2.csail.mit.edu/models_places365/resnet18_places365.pth.tar", PLACES_MODEL)
+    # The host's https port has been closed at times, while its http port still
+    # answers. The hash makes that safe.
+    download_if_missing(PLACES_URLS, PLACES_MODEL, PLACES_SHA256)
     download_if_missing("https://raw.githubusercontent.com/csailvision/places365/master/categories_places365.txt", PLACES_LABELS)
 
     scene_model = models.resnet18(weights=None, num_classes=365)
