@@ -4,7 +4,7 @@ import os
 import psutil
 
 # Raised for each release. See tools/build_release.py.
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 
 # Centralized config values
 CONFIG_FILE = "./data/config.json"

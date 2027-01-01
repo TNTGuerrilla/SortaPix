@@ -8,6 +8,7 @@ when the first search asks for it. Both are built from the same open_clip
 checkpoint, and each keeps only its own tower.
 """
 import os
+import shutil
 import threading
 
 import numpy as np
@@ -99,6 +100,46 @@ def _download(cfg):
         print(f"[EMBED WARN] The first attempt to download {repo} failed: {e}")
 
 
+def repair_cache_links(root=None):
+    """Turn the links in the Hugging Face cache into plain files. Returns how many.
+
+    The Hub library stores each file once, in blobs/, and makes the snapshot
+    file a symbolic link to it. Windows can refuse to follow such a link ("The
+    path cannot be traversed because it contains an untrusted mount point"),
+    which Python reports as [Errno 22] Invalid argument, although the download
+    is whole. A hard link to the blob costs no space; where that is not
+    possible the file is copied. The blob stays, so the library still finds
+    everything where it expects it. A link whose blob is missing is left alone.
+    """
+    if root is None:
+        from huggingface_hub import constants
+        root = constants.HF_HUB_CACHE
+    repaired = 0
+    for folder, _, names in os.walk(os.path.join(os.fspath(root), "")):
+        if os.sep + "snapshots" + os.sep not in folder + os.sep:
+            continue
+        for name in names:
+            path = os.path.join(folder, name)
+            if not os.path.islink(path):
+                continue
+            blob = os.path.normpath(os.path.join(folder, os.readlink(path)))
+            if not os.path.isfile(blob):
+                continue
+            temporary = path + ".plain"
+            try:
+                try:
+                    os.link(blob, temporary)
+                except OSError:
+                    shutil.copyfile(blob, temporary)
+                os.replace(temporary, path)
+                repaired += 1
+            except OSError as e:
+                print(f"[EMBED WARN] Could not replace the link {path}: {e}")
+                if os.path.exists(temporary):
+                    os.remove(temporary)
+    return repaired
+
+
 def _build(value, keep):
     """Build one tower ("image" or "text") with only that tower's weights.
 
@@ -117,6 +158,7 @@ def _build(value, keep):
     cfg = open_clip.get_pretrained_cfg(name, pretrained)
     _download(cfg)
     path = open_clip.download_pretrained(cfg)
+    repair_cache_links()
     if not str(path).endswith(".safetensors"):
         model, _, preprocess = open_clip.create_model_and_transforms(name, pretrained=pretrained)
         _drop_other_tower(model, keep)
@@ -268,6 +310,7 @@ def _tokenizer(name):
     """
     import open_clip
 
+    repair_cache_links()
     text_cfg = open_clip.get_model_config(name).get("text_cfg", {})
     repo = text_cfg.get("hf_tokenizer_name")
     cached = [_cached_tokenizer_file(repo, f) for f in ("tokenizer.json", "tokenizer_config.json")] if repo else [None]
@@ -280,7 +323,13 @@ def _tokenizer(name):
             tokenizer_mode=text_cfg.get("tokenizer_mode"),
             **text_cfg.get("tokenizer_kwargs", {}),
         )
-    return open_clip.get_tokenizer(name)
+    try:
+        return open_clip.get_tokenizer(name)
+    except Exception:
+        # A first run downloads the tokenizer files here, as links.
+        if not repair_cache_links():
+            raise
+        return open_clip.get_tokenizer(name)
 
 
 def _load_text_model(value):

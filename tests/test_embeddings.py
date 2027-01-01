@@ -1,4 +1,5 @@
 """SigLIP 2 embeddings: setting handling (fast) and real ranking (slow)."""
+import os
 import numpy as np
 import pytest
 
@@ -435,3 +436,58 @@ def test_text_tower_loads_offline_from_the_cache(monkeypatch):
                             text=True, timeout=300)
     assert result.returncode == 0, result.stderr[-3000:]
     assert "shape (768,)" in result.stdout
+
+
+@pytest.fixture
+def linked_cache(tmp_path, monkeypatch):
+    """A Hugging Face cache laid out as the Hub library does: the snapshot file
+    is a link to a blob. Links need Developer Mode on Windows, so the link layer
+    is simulated: the snapshot file is a plain file that os reports as a link
+    until something replaces it. Returns (cache root, link, blob)."""
+    repo = tmp_path / "models--timm--Some-Model"
+    blob = repo / "blobs" / "abc123"
+    link = repo / "snapshots" / "rev" / "open_clip_model.safetensors"
+    blob.parent.mkdir(parents=True)
+    link.parent.mkdir(parents=True)
+    blob.write_bytes(b"weights")
+    link.write_bytes(b"")  # what a followed-but-unreadable link looks like
+    links = {os.fspath(link)}
+    target = os.path.join("..", "..", "blobs", "abc123")
+    real_replace = os.replace
+
+    def replace(src, dst, *args, **kwargs):
+        links.discard(os.fspath(dst))
+        return real_replace(src, dst, *args, **kwargs)
+    monkeypatch.setattr(os.path, "islink", lambda path: os.fspath(path) in links)
+    monkeypatch.setattr(os, "readlink", lambda path: target)
+    monkeypatch.setattr(os, "replace", replace)
+    return tmp_path, link, blob, links
+
+
+def test_cache_links_become_real_files(linked_cache):
+    """Windows can refuse to follow a link in the cache ("untrusted mount
+    point", which Python reports as Errno 22) even though the download is
+    whole. The snapshot file must be a plain file that holds the same bytes."""
+    root, link, blob, links = linked_cache
+    assert embeddings.repair_cache_links(root) == 1
+    assert not links
+    assert link.read_bytes() == b"weights"
+    assert blob.read_bytes() == b"weights"  # the blob stays for the library
+    assert embeddings.repair_cache_links(root) == 0
+
+
+def test_a_link_that_points_nowhere_is_left_alone(linked_cache):
+    root, link, blob, links = linked_cache
+    blob.unlink()
+    assert embeddings.repair_cache_links(root) == 0
+    assert links
+
+
+def test_repair_copes_when_hard_links_are_not_possible(linked_cache, monkeypatch):
+    root, link, _, links = linked_cache
+
+    def refuse(*args, **kwargs):
+        raise OSError("no hard links here")
+    monkeypatch.setattr(os, "link", refuse)
+    assert embeddings.repair_cache_links(root) == 1
+    assert not links and link.read_bytes() == b"weights"
