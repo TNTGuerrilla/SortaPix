@@ -121,6 +121,23 @@ def _start(root, *arguments, **options):
                             stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW, **options)
 
 
+def _step_in(line):
+    """What launcher.show_progress() printed, or None. The names of photos are
+    printed too, and may say anything."""
+    if not line.startswith(launcher.PROGRESS):
+        return None
+    try:
+        step = json.loads(line.removeprefix(launcher.PROGRESS))
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(step, dict) or not isinstance(step.get("version"), str):
+        return None
+    if isinstance(step.get("failed"), str):
+        return step
+    fits = all(type(step.get(name)) is int and 0 <= step[name] <= 100 for name in ("part", "until"))
+    return step if fits and isinstance(step.get("text"), str) else None
+
+
 class Runner:
     """Runs the server once, and what an update needs after it."""
 
@@ -222,14 +239,13 @@ class Runner:
                 self.preparing = preparing
                 if preparing:
                     self.progress(None)
-        return self._notice_progress(line)
+        return self.preparing and self._notice_progress(line)
 
     def _notice_progress(self, line):
-        _, found, step = line.partition(launcher.PROGRESS)
-        if found:
-            with contextlib.suppress(ValueError):
-                self.progress(json.loads(step))
-        return bool(found)
+        step = _step_in(line)
+        if step:
+            self.progress(step)
+        return bool(step)
 
     def _follow(self, program, notice=lambda line: False):
         # In a thread, because something it started could keep the output open.

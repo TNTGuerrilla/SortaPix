@@ -221,6 +221,20 @@ def test_the_steps_of_an_update_are_shown_and_not_logged(trial, code, result, la
     assert "Step" not in (it.root / "sortapix.log").read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("line", [
+    'IMG_1 {mark}{{"version": "1", "part": 1, "until": 2, "text": "x"}}', "{mark}[1]", "{mark}" + "[" * 100_000, "{mark}{{}}",
+    '{mark}{{"version": "1", "part": "1", "until": 2, "text": "x"}}', '{mark}{{"version": "1", "part": 1, "until": 1e999, "text": "x"}}',
+], ids=["in a name", "list", "deep", "empty", "text", "endless"])
+def test_a_name_of_a_photo_is_not_taken_for_progress(line):
+    assert tray._step_in(line.format(mark=launcher.PROGRESS)) is None
+
+
+def test_progress_counts_only_while_an_update_is_prepared(trial):
+    it = trial(STEPS.format(part=10, until=20) + "; raise SystemExit(3)")
+    it.start()
+    assert it.end() == "failed" and it.steps == []
+
+
 def test_the_window_closes_when_the_server_ends_while_it_prepares_an_update(trial):
     it = trial("print(launcher.PREPARING); raise SystemExit(3)")
     it.start()

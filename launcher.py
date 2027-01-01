@@ -54,8 +54,9 @@ def show_progress(version, part=None, until=None, text=None, failed=None):
     that begins now goes, or why it `failed`."""
     if with_icon:
         about = {"version": version, "failed": failed} if failed else {"version": version, "part": part, "until": until, "text": text}
-        # In one piece, or what another thread prints could end up inside it.
-        print(f"{PROGRESS}{json.dumps(about)}\n", end="", flush=True)
+        # In one piece, or what another thread prints could end up inside it, and
+        # on a line of its own, even after a progress bar that has not ended its.
+        print(f"\n{PROGRESS}{json.dumps(about)}\n", end="", flush=True)
 
 
 def how_to(what):
