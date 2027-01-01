@@ -312,7 +312,7 @@ After five wrong passwords, SortaPix makes that visitor wait, longer each time.
 
 1. Downloads the new version, and checks that the maker of SortaPix has signed it. A changed or fake version is not installed, even if someone managed to put it on the releases page.
 2. Installs changed Python packages beside the current ones. This needs free space, about 3 GB, or 10 GB with graphics card support, and keeps whichever of the two you have.
-3. Restarts, backs up the program and the database to `data/updates/backup`, and tries the new version. If it does not start, or the power fails, the previous version and database are put back.
+3. Restarts, backs up the program and the database to `data/updates/backup`, and tries the new version. If it does not start, or the power fails, the previous version and database are put back. On Windows, a small window shows how far the update is, and the Settings page shows it too.
 
 Your photos, settings, and people are not touched. SortaPix is not available for a few minutes while it restarts.
 
